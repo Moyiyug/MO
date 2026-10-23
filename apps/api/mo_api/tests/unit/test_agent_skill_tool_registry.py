@@ -66,6 +66,7 @@ def test_initial_skill_versions_and_allowlists() -> None:
         "report-critic",
         "notebook-qa",
         "guided-tutor",
+        "proposal-mentor",
     }
     assert {skill.version for skill in catalog.all()} == {"1"}
 

@@ -1,0 +1,670 @@
+"""开题项目 (research proposal) stage machine.
+
+The mentor model never moves the project by itself: every change goes through a tool here, and
+the code checks stage, round caps, question counts, references and gates. A rejected call raises
+``ProposalError`` and is logged (kind="tool", ok=False) so call correctness can be measured.
+
+Stages: intake → landscape → converge → vet → contract. Depth (fast | deep) is frozen at creation
+and can only be upgraded.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlmodel import Session, select
+
+from ..storage.agent_tables import ConversationTable, ProposalEventTable, ProposalProjectTable
+
+STAGES = ("intake", "landscape", "converge", "vet", "contract")
+STAGE_ZH = {"intake": "起点", "landscape": "全景", "converge": "收敛", "vet": "质询", "contract": "契约"}
+DEPTH = {
+    "fast": {"stage_rounds": 2, "total_rounds": 8, "per_round": 5, "directions": (2, 3), "papers": 10, "repos": 5, "checkpoint_per_gap": 4, "why_followups": False},
+    "deep": {"stage_rounds": 4, "total_rounds": 16, "per_round": 7, "directions": (3, 4), "papers": 25, "repos": 10, "checkpoint_per_gap": 6, "why_followups": True},
+}
+LANDSCAPE_LABELS = ("interested", "irrelevant", "confusing")
+CRITIQUE_KINDS = ("novelty", "feasibility", "falsifiability", "scope", "contrarian")
+CONTRACT_FIELDS = ("research_question", "scope", "inclusion_criteria", "exclusion_criteria", "success_criteria", "assumptions", "unknowns", "must_cover")
+TEMPLATES = ("research_landscape", "reproduction_review", "method_selection", "experiment_planning")
+
+
+_CODE_HOST = re.compile(r"^https?://(www\.)?(github\.com|gitlab\.com|huggingface\.co/spaces)/", re.I)
+
+
+def _seed_papers(state: dict[str, Any], limit: int = 8) -> list[str]:
+    by_id = {i.get("id"): i for i in state.get("scan") or []}
+    order: list[str] = []
+    for want in ("interested", None, "confusing"):
+        for card in state.get("landscape") or []:
+            if card.get("label") == want:
+                order += [r for r in card.get("refs") or [] if r not in order]
+    order += [i for i in by_id if i not in order]
+    urls: list[str] = []
+    for ref in order:
+        item = by_id.get(ref) or {}
+        url = str(item.get("url") or "")
+        if item.get("kind") == "paper" and url and not _CODE_HOST.search(url) and url not in urls:
+            urls.append(url)
+    return urls[:limit]
+
+
+class ProposalError(Exception):
+    def __init__(self, code: str, message: str, resolution: str = "") -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.resolution = resolution
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _id(prefix: str) -> str:
+    return f"{prefix}{uuid.uuid4().hex[:6]}"
+
+
+def _empty_state() -> dict[str, Any]:
+    return {
+        "intake": {"motivation": "", "constraints": [], "seeds": [], "audience": ""},
+        "frontier": None,
+        "rounds": {s: 0 for s in STAGES},
+        "answered": [],
+        "scan": [],
+        "landscape": [],
+        "gaps": [],
+        "knowledge_map": {"nodes": []},
+        "directions": [],
+        "chosen_direction": None,
+        "contract": {f: ([] if f != "research_question" else "") for f in CONTRACT_FIELDS} | {"version": 0},
+        "contract_versions": [],
+        "task_proposals": [],
+        "stale": [],
+    }
+
+
+class ProposalService:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    # ---- rows -------------------------------------------------------------------------------
+    def create(self, conversation_id: str, *, seed: str = "", depth: str = "fast") -> ProposalProjectTable:
+        if depth not in DEPTH:
+            raise ProposalError("INVALID_DEPTH", "depth must be fast or deep")
+        conv = self.session.get(ConversationTable, conversation_id)
+        if conv is None:
+            raise ProposalError("NOT_FOUND", "notebook not found")
+        conv.kind = "proposal"
+        self.session.add(conv)
+        row = ProposalProjectTable(
+            id=uuid.uuid4().hex, conversation_id=conversation_id, depth=depth, seed=seed.strip()[:2000], state=_empty_state()
+        )
+        if row.seed:
+            row.state["intake"]["motivation"] = ""
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        self._event(row, "created", {"depth": depth, "seed": row.seed})
+        return row
+
+    def get(self, conversation_id: str) -> ProposalProjectTable | None:
+        return self.session.exec(
+            select(ProposalProjectTable)
+            .where(ProposalProjectTable.conversation_id == conversation_id)
+            .order_by(ProposalProjectTable.created_at.desc())
+        ).first()
+
+    def require(self, conversation_id: str) -> ProposalProjectTable:
+        row = self.get(conversation_id)
+        if row is None:
+            raise ProposalError("NO_PROPOSAL", "this notebook has no 开题 project", "Create one from the 开题 page")
+        return row
+
+    def list(self) -> list[ProposalProjectTable]:
+        return list(self.session.exec(select(ProposalProjectTable).order_by(ProposalProjectTable.updated_at.desc())).all())
+
+    def _save(self, row: ProposalProjectTable, state: dict[str, Any], kind: str, payload: dict[str, Any]) -> ProposalProjectTable:
+        row.state = copy.deepcopy(state)
+        row.round_count = sum(int(v) for v in state["rounds"].values())
+        row.updated_at = _now()
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        self._event(row, kind, payload)
+        return row
+
+    def _event(self, row: ProposalProjectTable, kind: str, payload: dict[str, Any]) -> None:
+        self.session.add(ProposalEventTable(
+            id=uuid.uuid4().hex, project_id=row.id, conversation_id=row.conversation_id, stage=row.stage, kind=kind, payload=payload,
+        ))
+        self.session.commit()
+
+    def log_tool(self, conversation_id: str, tool: str, *, ok: bool, code: str | None = None) -> None:
+        row = self.get(conversation_id)
+        if row is not None:
+            self._event(row, "tool", {"tool": tool, "ok": ok, "code": code})
+
+    def limits(self, row: ProposalProjectTable) -> dict[str, Any]:
+        return DEPTH[row.depth]
+
+    # ---- views ------------------------------------------------------------------------------
+    def view(self, row: ProposalProjectTable) -> dict[str, Any]:
+        state = copy.deepcopy(row.state)
+        lim = self.limits(row)
+        return {
+            "id": row.id,
+            "conversation_id": row.conversation_id,
+            "depth": row.depth,
+            "stage": row.stage,
+            "status": row.status,
+            "seed": row.seed,
+            "round_count": row.round_count,
+            "limits": {k: (list(v) if isinstance(v, tuple) else v) for k, v in lim.items()},
+            "stages": [
+                {"id": s, "label": STAGE_ZH[s], "state": self._stage_state(row, s), "rounds": state["rounds"].get(s, 0)}
+                for s in STAGES
+            ],
+            "gate": self.gate(row),
+            **state,
+            "created_at": row.created_at.isoformat(),
+            "updated_at": row.updated_at.isoformat(),
+        }
+
+    def _stage_state(self, row: ProposalProjectTable, stage: str) -> str:
+        cur = STAGES.index(row.stage)
+        idx = STAGES.index(stage)
+        if stage in (row.state.get("stale") or []):
+            return "stale"
+        return "done" if idx < cur else "active" if idx == cur else "todo"
+
+    def gate(self, row: ProposalProjectTable) -> dict[str, Any]:
+        """Whether the current stage may advance, and why not (shown to the user and the model)."""
+        s = row.state
+        stage = row.stage
+        if stage == "intake":
+            ok = bool((s["intake"].get("motivation") or "").strip())
+            return {"ok": ok, "reason": None if ok else "还没记录研究动机"}
+        if stage == "landscape":
+            ok = any(i.get("label") == "interested" for i in s["landscape"])
+            return {"ok": ok, "reason": None if ok else "至少把一个方向标为“感兴趣”"}
+        if stage == "converge":
+            ok = bool((s["contract"].get("research_question") or "").strip())
+            return {"ok": ok, "reason": None if ok else "研究问题草案还没写进契约"}
+        if stage == "vet":
+            ok = bool(s.get("chosen_direction"))
+            return {"ok": ok, "reason": None if ok else "还没选定一个方向"}
+        return {"ok": False, "reason": "已是最后一步：确认契约并派生任务"}
+
+    def compact_state(self, row: ProposalProjectTable) -> str:
+        """Short state for the mentor prompt tail (never in the cached prefix)."""
+        s = row.state
+        lim = self.limits(row)
+        lines = [
+            f"开题阶段 {STAGE_ZH[row.stage]}（{row.stage}）；档位 {row.depth}；本阶段已问 {s['rounds'].get(row.stage, 0)}/{lim['stage_rounds']} 轮，全程 {row.round_count}/{lim['total_rounds']} 轮；每轮最多 {lim['per_round']} 题",
+            f"推进条件：{'已满足' if self.gate(row)['ok'] else self.gate(row)['reason']}",
+        ]
+        if row.seed:
+            lines.append(f"种子想法：{row.seed[:200]}")
+        it = s["intake"]
+        if it.get("motivation"):
+            lines.append(f"动机：{it['motivation'][:160]}；约束：{'；'.join(it.get('constraints') or [])[:160]}")
+        fr = s.get("frontier")
+        if fr and fr.get("open"):
+            lines.append("待回答问题：" + "；".join(f"{q['id']} {q['question']}" for q in fr["questions"]))
+        if s["answered"]:
+            lines.append("已答：" + "；".join(f"{a['id']}={a['answer'][:40]}{'(默认)' if a.get('source') == 'default' else ''}" for a in s["answered"][-8:]))
+        if s["landscape"]:
+            lines.append("全景：" + "；".join(f"{i['id']} {i['title'][:30]}[{i.get('label') or '未标'}]" for i in s["landscape"][:12]))
+        if s["scan"]:
+            lines.append(f"扫描候选 {len(s['scan'])} 条（引用用 scan id，如 {s['scan'][0]['id']}）")
+        if s["gaps"]:
+            lines.append("背景缺口：" + "；".join(f"{g['concept']}[{g['status']}]" for g in s["gaps"]))
+        nodes = s["knowledge_map"]["nodes"]
+        if nodes:
+            lines.append("知识地图：" + "；".join(f"{n['id']} {n['label']}[{n['status']}]" for n in nodes))
+        if s["directions"]:
+            lines.append("方向：" + "；".join(f"{d['id']} {d['title'][:30]}（批评 {len(d['critiques'])}）" for d in s["directions"]))
+        if s.get("chosen_direction"):
+            lines.append(f"已选方向：{s['chosen_direction']}")
+        c = s["contract"]
+        if c.get("research_question"):
+            lines.append(f"契约 v{c.get('version', 0)} 研究问题：{c['research_question'][:160]}")
+        if s["task_proposals"]:
+            lines.append("任务提议：" + "；".join(f"{t['id']} {t['title'][:30]}{'(已派生)' if t.get('task_id') else ''}" for t in s["task_proposals"]))
+        return "\n".join(lines)
+
+    # ---- tools (validated) ------------------------------------------------------------------
+    def _stage_is(self, row: ProposalProjectTable, *allowed: str) -> None:
+        if row.stage not in allowed:
+            raise ProposalError(
+                "WRONG_STAGE",
+                f"this action belongs to stage {'/'.join(allowed)}, current stage is {row.stage}",
+                "Follow the current stage; use proposal.advance or proposal.go_back to move",
+            )
+
+    def record_intake(self, cid: str, *, motivation: str, constraints: list[str] | None = None, seeds: list[str] | None = None, audience: str = "") -> dict:
+        constraints, seeds = list(constraints or []), list(seeds or [])
+        row = self.require(cid)
+        self._stage_is(row, "intake")
+        if not motivation.strip():
+            raise ProposalError("EMPTY_MOTIVATION", "motivation is required")
+        s = copy.deepcopy(row.state)
+        for url in seeds:
+            if not re.match(r"^(https?://|arxiv:|10\.)", url.strip()):
+                raise ProposalError("INVALID_SEED", f"seed must be a URL, arXiv id or DOI: {url[:60]}")
+        s["intake"] = {"motivation": motivation.strip()[:1000], "constraints": [c.strip()[:200] for c in constraints if c.strip()][:8],
+                       "seeds": [u.strip() for u in seeds][:10], "audience": audience.strip()[:200]}
+        self._save(row, s, "intake", s["intake"])
+        return s["intake"]
+
+    def ask_frontier(self, cid: str, questions: list[dict[str, Any]]) -> dict:
+        row = self.require(cid)
+        lim = self.limits(row)
+        s = copy.deepcopy(row.state)
+        if s.get("frontier") and s["frontier"].get("open"):
+            raise ProposalError("FRONTIER_OPEN", "the previous questions are not answered yet", "Wait for the user's answers or record them with proposal.record_answers")
+        if s["rounds"].get(row.stage, 0) >= lim["stage_rounds"]:
+            raise ProposalError("STAGE_ROUND_LIMIT", f"stage {row.stage} already used {lim['stage_rounds']} rounds", "Summarize and call proposal.advance")
+        if row.round_count >= lim["total_rounds"]:
+            raise ProposalError("TOTAL_ROUND_LIMIT", f"the project already used {lim['total_rounds']} rounds", "Move on with defaults; draft the contract")
+        if not questions:
+            raise ProposalError("NO_QUESTIONS", "ask at least one question")
+        if len(questions) > lim["per_round"]:
+            raise ProposalError("TOO_MANY_QUESTIONS", f"at most {lim['per_round']} questions per round in {row.depth} mode")
+        out = []
+        for q in questions:
+            text = str(q.get("question") or "").strip()
+            rec = str(q.get("recommended_answer") or "").strip()
+            if not text or not rec:
+                raise ProposalError("QUESTION_WITHOUT_RECOMMENDATION", "every question needs text and a recommended answer")
+            out.append({
+                "id": f"{row.stage[0]}{s['rounds'][row.stage] + 1}-{len(out) + 1}",
+                "question": text[:300],
+                "options": [str(o)[:120] for o in (q.get("options") or [])][:6],
+                "recommended_answer": rec[:200],
+                "why": str(q.get("why") or "")[:300],
+                "kind": q.get("kind") if q.get("kind") in ("choice", "text", "why") else ("choice" if q.get("options") else "text"),
+            })
+        s["rounds"][row.stage] = s["rounds"].get(row.stage, 0) + 1
+        s["frontier"] = {"stage": row.stage, "round": s["rounds"][row.stage], "questions": out, "open": True}
+        self._save(row, s, "ask_frontier", {"count": len(out)})
+        return s["frontier"]
+
+    def record_answers(self, cid: str, answers: list[dict[str, Any]]) -> dict:
+        row = self.require(cid)
+        s = copy.deepcopy(row.state)
+        fr = s.get("frontier")
+        if not fr or not fr.get("open"):
+            raise ProposalError("NO_OPEN_QUESTIONS", "there are no open questions to answer")
+        by_id = {q["id"]: q for q in fr["questions"]}
+        given = {}
+        for a in answers:
+            qid = str(a.get("id") or a.get("question_id") or "")
+            if qid not in by_id:
+                raise ProposalError("UNKNOWN_QUESTION", f"unknown question id {qid}", "Use the ids from the open frontier")
+            given[qid] = a
+        for qid, q in by_id.items():
+            a = given.get(qid)
+            text = str((a or {}).get("answer") or "").strip()
+            source = (a or {}).get("source") or "user"
+            if not text or text in {"不知道", "不确定", "你定", "帮我定"}:
+                text, source = q["recommended_answer"], "default"
+            s["answered"].append({"id": qid, "stage": fr["stage"], "question": q["question"], "answer": text[:600], "source": source})
+            if source == "default":
+                s["contract"]["assumptions"] = list(dict.fromkeys([*s["contract"]["assumptions"], f"{q['question'][:60]} → {text[:80]}（默认，用户未确认）"]))
+        fr["open"] = False
+        s["frontier"] = fr
+        if fr["stage"] == "intake" and not s["intake"].get("motivation"):
+            first = next((a for a in s["answered"] if a["stage"] == "intake" and a["source"] == "user"), None)
+            if first:
+                s["intake"]["motivation"] = first["answer"][:1000]
+        self._save(row, s, "answers", {"count": len(by_id), "defaults": sum(1 for a in s["answered"][-len(by_id):] if a["source"] == "default")})
+        return {"answered": s["answered"][-len(by_id):]}
+
+    def record_scan(self, cid: str, items: list[dict[str, Any]]) -> list[dict]:
+        row = self.require(cid)
+        self._stage_is(row, "landscape", "vet")
+        s = copy.deepcopy(row.state)
+        start = len(s["scan"])
+        new = []
+        for i, it in enumerate(items):
+            new.append({"id": f"P{start + i + 1}", "kind": it.get("kind", "paper"), "title": str(it.get("title") or "")[:240],
+                        "url": it.get("url"), "year": it.get("year"), "summary": str(it.get("summary") or "")[:400]})
+        s["scan"].extend(new)
+        self._save(row, s, "scan", {"count": len(new)})
+        return new
+
+    def _known_refs(self, s: dict[str, Any]) -> set[str]:
+        return {x["id"] for x in s["scan"]} | {x["id"] for x in s["landscape"]}
+
+    def add_landscape_items(self, cid: str, items: list[dict[str, Any]]) -> list[dict]:
+        row = self.require(cid)
+        self._stage_is(row, "landscape")
+        s = copy.deepcopy(row.state)
+        refs = {x["id"]: x for x in s["scan"]}
+        added = []
+        for it in items:
+            rep = [r for r in (it.get("refs") or []) if r]
+            bad = [r for r in rep if r not in refs]
+            if bad:
+                raise ProposalError("UNKNOWN_REF", f"refs not in the scan: {', '.join(bad)}", "Cite only P# ids returned by proposal.scan_landscape")
+            if not str(it.get("title") or "").strip():
+                raise ProposalError("EMPTY_TITLE", "landscape item needs a title")
+            entry = {"id": f"L{len(s['landscape']) + 1}", "family": str(it.get("family") or "其他")[:60], "title": str(it["title"])[:120],
+                     "summary": str(it.get("summary") or "")[:400], "refs": rep[:3],
+                     "representative": [refs[r]["title"] for r in rep[:3]], "label": None}
+            s["landscape"].append(entry)
+            added.append(entry)
+        self._save(row, s, "landscape", {"count": len(added)})
+        return added
+
+    def label_landscape(self, cid: str, item_id: str, label: str | None) -> dict:
+        row = self.require(cid)
+        if label is not None and label not in LANDSCAPE_LABELS:
+            raise ProposalError("INVALID_LABEL", "label must be interested, irrelevant or confusing")
+        s = copy.deepcopy(row.state)
+        item = next((i for i in s["landscape"] if i["id"] == item_id), None)
+        if item is None:
+            raise ProposalError("UNKNOWN_ITEM", f"unknown landscape item {item_id}")
+        item["label"] = label
+        if label == "confusing" and not any(g["concept"] == item["title"] for g in s["gaps"]):
+            s["gaps"].append({"id": _id("g"), "concept": item["title"], "reason": "全景阶段标为看不懂", "status": "open", "origin": item_id})
+        self._save(row, s, "label", {"item": item_id, "label": label})
+        return item
+
+    def flag_background_gap(self, cid: str, concept: str, reason: str) -> dict:
+        row = self.require(cid)
+        s = copy.deepcopy(row.state)
+        concept = concept.strip()[:80]
+        if not concept:
+            raise ProposalError("EMPTY_CONCEPT", "concept is required")
+        existing = next((g for g in s["gaps"] if g["concept"] == concept), None)
+        if existing:
+            return existing
+        gap = {"id": _id("g"), "concept": concept, "reason": reason.strip()[:200], "status": "open", "origin": "mentor"}
+        s["gaps"].append(gap)
+        self._save(row, s, "gap", gap)
+        return gap
+
+    def build_knowledge_map(self, cid: str, nodes: list[dict[str, Any]]) -> dict:
+        row = self.require(cid)
+        if not 3 <= len(nodes) <= 6:
+            raise ProposalError("MAP_SIZE", "the knowledge map needs 3-6 nodes")
+        s = copy.deepcopy(row.state)
+        ids = [str(n.get("id") or "").strip() for n in nodes]
+        if len(set(ids)) != len(ids) or not all(ids):
+            raise ProposalError("MAP_IDS", "node ids must be unique and non-empty")
+        out = []
+        for n in nodes:
+            pre = [p for p in (n.get("prereqs") or [])]
+            bad = [p for p in pre if p not in ids or p == n["id"]]
+            if bad:
+                raise ProposalError("MAP_PREREQ", f"unknown prerequisite {bad[0]}")
+            q = n.get("question") or {}
+            options = [str(o)[:160] for o in (q.get("options") or [])]
+            ans = q.get("answer_index")
+            if not str(q.get("stem") or "").strip() or len(options) < 2 or not isinstance(ans, int) or not 0 <= ans < len(options):
+                raise ProposalError("MAP_QUESTION", f"node {n['id']} needs a stem, ≥2 options and a valid answer_index")
+            out.append({"id": n["id"], "label": str(n.get("label") or n["id"])[:60], "summary": str(n.get("summary") or "")[:300],
+                        "prereqs": pre, "status": "untested", "attempts": 0, "last_answer": None,
+                        "question": {"stem": str(q["stem"])[:400], "options": options[:5], "answer_index": ans, "explain": str(q.get("explain") or "")[:500]}})
+        # acyclic check
+        graph = {n["id"]: set(n["prereqs"]) for n in out}
+        seen: set[str] = set()
+        while graph:
+            free = [k for k, v in graph.items() if not (v - seen)]
+            if not free:
+                raise ProposalError("MAP_CYCLE", "prerequisite edges must not form a cycle")
+            for k in free:
+                seen.add(k)
+                graph.pop(k)
+        s["knowledge_map"] = {"nodes": out}
+        for n in out:
+            if not any(g["concept"] == n["label"] for g in s["gaps"]):
+                s["gaps"].append({"id": _id("g"), "concept": n["label"], "reason": "知识地图节点（待检查）", "status": "open", "origin": n["id"]})
+        self._save(row, s, "knowledge_map", {"count": len(out)})
+        return s["knowledge_map"]
+
+    def answer_checkpoint(self, cid: str, node_id: str, choice: int | None) -> dict:
+        """Deterministic grading; a wrong or 不知道 answer becomes a background gap and an assumption."""
+        from .notebook_mastery import MasteryService
+
+        row = self.require(cid)
+        s = copy.deepcopy(row.state)
+        node = next((n for n in s["knowledge_map"]["nodes"] if n["id"] == node_id), None)
+        if node is None:
+            raise ProposalError("UNKNOWN_NODE", f"unknown knowledge-map node {node_id}")
+        q = node["question"]
+        if choice is not None and not 0 <= choice < len(q["options"]):
+            raise ProposalError("INVALID_CHOICE", "choice is out of range")
+        correct = choice == q["answer_index"]
+        node["attempts"] += 1
+        node["last_answer"] = choice
+        node["status"] = "mastered" if correct else "gap"
+        gap = next((g for g in s["gaps"] if g["concept"] == node["label"]), None)
+        if gap is None:
+            gap = {"id": _id("g"), "concept": node["label"], "reason": "检查题", "status": "open", "origin": node_id}
+            s["gaps"].append(gap)
+        gap["status"] = "mastered" if correct else "gap"
+        note = f"背景缺口：{node['label']}（检查题未通过，结论里涉及它的部分需补背景）"
+        assumptions = [a for a in s["contract"]["assumptions"] if a != note]
+        if not correct:
+            assumptions.append(note)
+        s["contract"]["assumptions"] = assumptions
+        MasteryService(self.session).record(
+            cid, term=node["label"], status="mastered" if correct else "review", source="proposal",
+            misconception=None if correct or choice is None else f"选了「{q['options'][choice]}」",
+        )
+        self._save(row, s, "checkpoint", {"node": node_id, "correct": correct})
+        return {
+            "node_id": node_id, "correct": correct, "status": node["status"],
+            "answer_index": q["answer_index"], "explain": q["explain"],
+            "your_answer": None if choice is None else q["options"][choice],
+            "correct_answer": q["options"][q["answer_index"]],
+        }
+
+    def propose_directions(self, cid: str, directions: list[dict[str, Any]]) -> list[dict]:
+        row = self.require(cid)
+        self._stage_is(row, "vet")
+        lo, hi = self.limits(row)["directions"]
+        if not lo <= len(directions) <= hi + 1:
+            raise ProposalError("DIRECTION_COUNT", f"propose {lo}-{hi} directions in {row.depth} mode")
+        s = copy.deepcopy(row.state)
+        s["directions"] = [{"id": f"D{i + 1}", "title": str(d.get("title") or "")[:120], "summary": str(d.get("summary") or "")[:500],
+                            "research_question": str(d.get("research_question") or "")[:300], "critiques": [], "recommended": bool(d.get("recommended"))}
+                           for i, d in enumerate(directions)]
+        if any(not d["title"] for d in s["directions"]):
+            raise ProposalError("EMPTY_TITLE", "every direction needs a title")
+        s["chosen_direction"] = None
+        self._save(row, s, "directions", {"count": len(directions)})
+        return s["directions"]
+
+    def critique_direction(self, cid: str, direction_id: str, *, kind: str, text: str, severity: str = "medium", evidence: list[str] | None = None) -> dict:
+        evidence = list(evidence or [])
+        row = self.require(cid)
+        self._stage_is(row, "vet")
+        s = copy.deepcopy(row.state)
+        d = next((x for x in s["directions"] if x["id"] == direction_id), None)
+        if d is None:
+            raise ProposalError("UNKNOWN_DIRECTION", f"unknown direction {direction_id}")
+        if kind not in CRITIQUE_KINDS:
+            raise ProposalError("INVALID_KIND", f"kind must be one of {', '.join(CRITIQUE_KINDS)}")
+        if severity not in ("low", "medium", "high"):
+            raise ProposalError("INVALID_SEVERITY", "severity must be low, medium or high")
+        refs = self._known_refs(s)
+        if kind in ("novelty", "contrarian") and not evidence:
+            raise ProposalError("CRITIQUE_WITHOUT_EVIDENCE", "novelty and contrarian critiques must cite scan/landscape ids", "Run proposal.scan_landscape first and cite P#/L# ids")
+        bad = [e for e in evidence if e not in refs]
+        if bad:
+            raise ProposalError("UNKNOWN_REF", f"evidence not found: {', '.join(bad)}")
+        c = {"id": f"{direction_id}-c{len(d['critiques']) + 1}", "kind": kind, "severity": severity, "text": text.strip()[:500], "evidence": evidence[:4], "resolution": None}
+        d["critiques"].append(c)
+        self._save(row, s, "critique", {"direction": direction_id, "kind": kind})
+        return c
+
+    def resolve_critique(self, cid: str, critique_id: str, resolution: str) -> dict:
+        row = self.require(cid)
+        if resolution not in ("accepted", "rebutted", "assumption"):
+            raise ProposalError("INVALID_RESOLUTION", "resolution must be accepted, rebutted or assumption")
+        s = copy.deepcopy(row.state)
+        for d in s["directions"]:
+            for c in d["critiques"]:
+                if c["id"] == critique_id:
+                    c["resolution"] = resolution
+                    if resolution == "assumption":
+                        s["contract"]["assumptions"] = list(dict.fromkeys([*s["contract"]["assumptions"], f"{d['title'][:40]}：{c['text'][:100]}（质询未解决，记为假设）"]))
+                    self._save(row, s, "resolve", {"critique": critique_id, "resolution": resolution})
+                    return c
+        raise ProposalError("UNKNOWN_CRITIQUE", f"unknown critique {critique_id}")
+
+    def choose_direction(self, cid: str, direction_id: str) -> dict:
+        row = self.require(cid)
+        self._stage_is(row, "vet")
+        s = copy.deepcopy(row.state)
+        d = next((x for x in s["directions"] if x["id"] == direction_id), None)
+        if d is None:
+            raise ProposalError("UNKNOWN_DIRECTION", f"unknown direction {direction_id}")
+        s["chosen_direction"] = direction_id
+        if d.get("research_question"):
+            s["contract"]["research_question"] = d["research_question"]
+        for c in d["critiques"]:
+            if c["resolution"] is None and c["severity"] != "low":
+                s["contract"]["unknowns"] = list(dict.fromkeys([*s["contract"]["unknowns"], f"{c['text'][:100]}（未处理的{c['kind']}质询）"]))
+        self._save(row, s, "choose", {"direction": direction_id})
+        return d
+
+    def draft_contract(self, cid: str, fields: dict[str, Any], *, by_user: bool = False) -> dict:
+        row = self.require(cid)
+        if not by_user:
+            self._stage_is(row, "converge", "vet", "contract")
+        s = copy.deepcopy(row.state)
+        unknown = [k for k in fields if k not in CONTRACT_FIELDS]
+        if unknown:
+            raise ProposalError("UNKNOWN_FIELD", f"unknown contract fields: {', '.join(unknown)}")
+        c = s["contract"]
+        for k, v in fields.items():
+            if k == "research_question":
+                c[k] = str(v or "").strip()[:400]
+            else:
+                items = v if isinstance(v, list) else [v]
+                c[k] = [str(x).strip()[:300] for x in items if str(x).strip()][:12]
+        s["contract"] = c
+        self._save(row, s, "contract_draft", {"fields": sorted(fields)})
+        return c
+
+    def propose_tasks(self, cid: str, tasks: list[dict[str, Any]]) -> list[dict]:
+        row = self.require(cid)
+        self._stage_is(row, "contract")
+        if not 1 <= len(tasks) <= 4:
+            raise ProposalError("TASK_COUNT", "propose 1-4 tasks")
+        s = copy.deepcopy(row.state)
+        if not s["contract"].get("research_question"):
+            raise ProposalError("NO_CONTRACT", "draft the contract's research question first")
+        out = []
+        for i, t in enumerate(tasks):
+            mode = t.get("research_mode") or ("repo" if t.get("repo_urls") else "paper_only")
+            if mode not in ("repo", "paper_only"):
+                raise ProposalError("INVALID_MODE", "research_mode must be repo or paper_only")
+            template = t.get("template") or ("research_landscape" if mode == "paper_only" else "method_selection")
+            if template not in TEMPLATES:
+                raise ProposalError("INVALID_TEMPLATE", f"template must be one of {', '.join(TEMPLATES)}")
+            repos = [u for u in (t.get("repo_urls") or []) if u][:5]
+            if mode == "paper_only" and repos:
+                raise ProposalError("MODE_CONFLICT", "a paper_only task cannot carry repo_urls")
+            # Code-host links are not papers: a paper_only task listing GitHub repos as
+            # paper_urls would make the paper pipeline fetch READMEs (role-play run 4).
+            papers = [u for u in (t.get("paper_urls") or []) if u and not _CODE_HOST.search(str(u))][:10]
+            goal = str(t.get("goal") or "").strip()
+            if not goal:
+                raise ProposalError("EMPTY_GOAL", "every task needs a goal")
+            out.append({"id": f"T{i + 1}", "title": str(t.get("title") or goal)[:80], "goal": goal[:1000], "template": template,
+                        "research_mode": mode, "repo_urls": repos, "paper_urls": papers, "task_id": None})
+        s["task_proposals"] = out
+        self._save(row, s, "task_proposals", {"count": len(out)})
+        return out
+
+    def advance(self, cid: str, *, force: bool = False) -> dict:
+        row = self.require(cid)
+        gate = self.gate(row)
+        idx = STAGES.index(row.stage)
+        if idx == len(STAGES) - 1:
+            raise ProposalError("LAST_STAGE", "already at the contract stage")
+        if not gate["ok"] and not force:
+            raise ProposalError("GATE_NOT_MET", gate["reason"] or "gate not met", "Help the user meet the gate; never advance on your own judgment")
+        s = copy.deepcopy(row.state)
+        if s.get("frontier") and s["frontier"].get("open"):
+            s["frontier"]["open"] = False
+        s["stale"] = [x for x in s.get("stale", []) if x != row.stage]
+        row.stage = STAGES[idx + 1]
+        self._save(row, s, "advance", {"to": row.stage, "forced": force})
+        return {"stage": row.stage}
+
+    def go_back(self, cid: str, stage: str) -> dict:
+        row = self.require(cid)
+        if stage not in STAGES or STAGES.index(stage) >= STAGES.index(row.stage):
+            raise ProposalError("INVALID_BACK", "go_back only moves to an earlier stage")
+        s = copy.deepcopy(row.state)
+        # Later stages may now be out of date: mark them, keep their content.
+        s["stale"] = list(dict.fromkeys([*s.get("stale", []), *STAGES[STAGES.index(stage) + 1: STAGES.index(row.stage) + 1]]))
+        if s.get("frontier") and s["frontier"].get("open"):
+            s["frontier"]["open"] = False
+        row.stage = stage
+        self._save(row, s, "back", {"to": stage})
+        return {"stage": stage, "stale": s["stale"]}
+
+    def upgrade_depth(self, cid: str, depth: str) -> dict:
+        row = self.require(cid)
+        if depth not in DEPTH:
+            raise ProposalError("INVALID_DEPTH", "depth must be fast or deep")
+        if row.depth == "deep" and depth == "fast":
+            raise ProposalError("DEPTH_DOWNGRADE", "depth can only be upgraded (fast → deep)")
+        row.depth = depth
+        self._save(row, row.state, "depth", {"depth": depth})
+        return {"depth": depth}
+
+    # ---- contract → tasks -------------------------------------------------------------------
+    def contract_snapshot(self, row: ProposalProjectTable) -> dict[str, Any]:
+        c = dict(row.state["contract"])
+        c["direction"] = next((d["title"] for d in row.state["directions"] if d["id"] == row.state.get("chosen_direction")), None)
+        c["background_gaps"] = [g["concept"] for g in row.state["gaps"] if g["status"] == "gap"]
+        return c
+
+    def derive_tasks(self, cid: str, proposal_ids: list[str], *, task_service) -> list[dict]:
+        """User action (not a model tool): freeze contract vN and create one task per proposal."""
+        from ..models.task import TaskCreateRequest
+
+        row = self.require(cid)
+        self._stage_is(row, "contract")
+        s = copy.deepcopy(row.state)
+        chosen = [t for t in s["task_proposals"] if t["id"] in proposal_ids]
+        if not chosen:
+            raise ProposalError("NO_TASKS", "pick at least one task proposal")
+        version = int(s["contract"].get("version") or 0) + 1
+        s["contract"]["version"] = version
+        snapshot = self.contract_snapshot(row) | {"version": version}
+        s["contract_versions"].append({"version": version, "contract": snapshot, "at": _now().isoformat()})
+        created = []
+        for t in chosen:
+            if t.get("task_id"):
+                continue
+            papers = list(t["paper_urls"])
+            if t["research_mode"] == "paper_only" and not papers:
+                # A paper_only task with no seeds produced an empty report (real run): seed it
+                # with the scanned papers the user marked interesting, then other landscape refs.
+                papers = _seed_papers(s)
+                t["paper_urls"] = papers
+            req = TaskCreateRequest(
+                goal=t["goal"], repo_urls=t["repo_urls"], paper_urls=papers, template=t["template"],
+                research_mode=t["research_mode"], proposal_id=row.id, contract_version=version,
+                research_contract={k: snapshot.get(k) for k in (*CONTRACT_FIELDS, "direction")},
+            )
+            task = task_service.create_task(req)
+            task_id = getattr(task, "task_id", None) or task["task_id"]
+            t["task_id"] = task_id
+            created.append({"proposal_id": t["id"], "task_id": task_id, "research_mode": t["research_mode"]})
+        self._save(row, s, "derive", {"version": version, "tasks": created})
+        return created

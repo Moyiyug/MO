@@ -1,4 +1,4 @@
-import { FlaskConical, NotebookTabs, Plus, Settings } from 'lucide-react'
+import { Compass, FlaskConical, NotebookTabs, Plus, Settings } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation, useMatch } from 'react-router-dom'
 
 import { RouteTransition } from '@/components/common/motion/RouteTransition'
@@ -36,6 +36,10 @@ export function GlobalShell() {
           <NavLink to={routePaths.agent.list()} className="m3-rail-item">
             <span className="m3-rail-pill" aria-hidden="true"><NotebookTabs /></span>
             笔记本
+          </NavLink>
+          <NavLink to={routePaths.proposals()} className="m3-rail-item">
+            <span className="m3-rail-pill" aria-hidden="true"><Compass /></span>
+            开题
           </NavLink>
           <NavLink to={routePaths.tasks.list()} aria-label="研究任务" className="m3-rail-item">
             <span className="m3-rail-pill" aria-hidden="true"><FlaskConical /></span>

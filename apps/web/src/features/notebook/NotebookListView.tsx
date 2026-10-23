@@ -113,7 +113,7 @@ function NotebookCard({ item, titleById }: { item: NotebookSummary; titleById: R
         <span className="mo-nb-card-icon">{item.task_titles.length ? <ScrollText aria-hidden="true" /> : <FolderGit2 aria-hidden="true" />}</span>
         <b className="mo-nb-card-title">{title}</b>
         <small className="mo-nb-card-meta">
-          {relativeTime(item.updated_at)} · {item.source_count} 个来源{item.note_count ? ` · ${item.note_count} 条笔记` : ''}
+          {item.kind === 'proposal' ? '开题 · ' : ''}{relativeTime(item.updated_at)} · {item.source_count} 个来源{item.note_count ? ` · ${item.note_count} 条笔记` : ''}
         </small>
         {topics.length ? (
           <span className="mo-nb-card-topics">

@@ -111,6 +111,7 @@ class NotebookSummary(BaseModel):
     note_count: int
     message_count: int
     task_titles: list[str] = Field(default_factory=list)
+    kind: str = "notebook"
     created_at: datetime
     updated_at: datetime
 

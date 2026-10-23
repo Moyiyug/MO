@@ -1,0 +1,80 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { ProposalView } from '@/types/proposal'
+
+import { ProposalPanel } from './ProposalPanel'
+
+vi.mock('@xyflow/react', () => ({
+  ReactFlowProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  ReactFlow: ({ nodes, onNodeClick }: { nodes: { id: string; data: { node: { label: string } } }[]; onNodeClick: (e: unknown, n: unknown) => void }) => (
+    <div>{nodes.map((n) => <button key={n.id} type="button" onClick={() => onNodeClick({}, n)}>node-{n.data.node.label}</button>)}</div>
+  ),
+  Background: () => null, Controls: () => null, MiniMap: () => null, Handle: () => null,
+  Position: { Left: 'left', Right: 'right' }, MarkerType: { ArrowClosed: 'arrowclosed' },
+}))
+
+const base = (over: Partial<ProposalView> = {}): ProposalView => ({
+  id: 'p', conversation_id: 'c1', depth: 'fast', stage: 'intake', status: 'active', seed: 'RAG', round_count: 1,
+  limits: { stage_rounds: 2, total_rounds: 8, per_round: 5, directions: [2, 3] },
+  stages: (['intake', 'landscape', 'converge', 'vet', 'contract'] as const).map((id, i) => ({ id, label: ['起点', '全景', '收敛', '质询', '契约'][i], state: i === 0 ? 'active' : 'todo', rounds: 0 })),
+  gate: { ok: false, reason: '还没记录研究动机' }, intake: {}, frontier: null, answered: [], scan: [], landscape: [], gaps: [],
+  knowledge_map: { nodes: [] }, directions: [], chosen_direction: null,
+  contract: { research_question: '', scope: [], inclusion_criteria: [], exclusion_criteria: [], success_criteria: [], assumptions: [], unknowns: [], must_cover: [] },
+  contract_versions: [], task_proposals: [], stale: [], rounds: {}, ...over,
+})
+
+function renderPanel(view: ProposalView, onAsk = vi.fn()) {
+  const qc = new QueryClient()
+  render(
+    <QueryClientProvider client={qc}><MemoryRouter>
+      <ProposalPanel view={view} viewing={view.stage} busy={false} onAsk={onAsk} />
+    </MemoryRouter></QueryClientProvider>,
+  )
+  return onAsk
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('ProposalPanel', () => {
+  it('submits frontier answers; 不知道 sends an empty answer for the default', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(base()), { status: 200 }))
+    renderPanel(base({ frontier: { stage: 'intake', round: 1, open: true, questions: [
+      { id: 'i1-1', question: '关注哪类任务?', options: ['问答', '摘要'], recommended_answer: '问答', why: '最常见', kind: 'choice' },
+      { id: 'i1-2', question: '时间?', options: [], recommended_answer: '3 个月', why: '', kind: 'text' },
+    ] } }))
+    fireEvent.click(screen.getByRole('radio', { name: '摘要' }))
+    fireEvent.click(screen.getByRole('button', { name: /不知道，用推荐：3 个月/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/api/proposals/c1/answers')
+    expect(JSON.parse(init.body as string).answers).toEqual([{ id: 'i1-1', answer: '摘要' }, { id: 'i1-2', answer: '不知道' }])
+  })
+
+  it('offers a forced skip when the gate is not met', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(base()), { status: 200 }))
+    renderPanel(base())
+    expect(screen.getByText('还没记录研究动机')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /跳过，继续/ }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).toEqual({ force: true })
+  })
+
+  it('knowledge map: a wrong answer shows both answers and sends them to the Agent', async () => {
+    const node = { id: 'n1', label: '向量索引', summary: '', prereqs: [], status: 'untested' as const, attempts: 0, last_answer: null,
+      question: { stem: 'ANN 是?', options: ['近似最近邻', '人工神经网络'] } }
+    const after = base({ stage: 'landscape', knowledge_map: { nodes: [{ ...node, status: 'gap', attempts: 1 }] },
+      result: { node_id: 'n1', correct: false, status: 'gap', answer_index: 0, explain: 'ANN = approximate nearest neighbor', your_answer: '人工神经网络', correct_answer: '近似最近邻' } })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(after), { status: 200 }))
+    const onAsk = renderPanel(base({ stage: 'landscape', knowledge_map: { nodes: [node] } }))
+    fireEvent.click(screen.getAllByRole('button', { name: /知识地图/ })[0])
+    fireEvent.click(await screen.findByRole('radio', { name: /人工神经网络/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+    expect(await screen.findByText(/你的答案：人工神经网络；正确答案：近似最近邻/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /让 Agent 讲解/ }))
+    expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('我的答案：人工神经网络'), { explain: true })
+  })
+})

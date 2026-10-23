@@ -44,10 +44,16 @@ import { maskTaskIds, notebookTitle } from './notebookText'
 import { SourcesPanel } from './SourcesPanel'
 import { StudioPanel, type ResearchAction } from './StudioPanel'
 import { useChunkIndex } from './useChunkIndex'
+import { useProposal } from '@/api/proposals'
+import { ProposalPanel } from '@/features/proposal/ProposalPanel'
+import { ProposalStageRail } from '@/features/proposal/ProposalStageRail'
+import { ProposalEmptyState } from '@/features/proposal/ProposalEmptyState'
+import { useProposalAction } from '@/api/proposals'
+import type { ProposalStage } from '@/types/proposal'
 
 const ANSWER_READABLE = { disclosure: 'answer' } as const
 
-type SkillId = 'report-critic' | 'literature-scout' | 'task-workflow'
+type SkillId = 'report-critic' | 'literature-scout' | 'task-workflow' | 'notebook-qa'
 
 export interface NotebookLayoutProps {
   conversationId: string
@@ -101,6 +107,17 @@ export function NotebookLayout({
   const [createTaskOpen, setCreateTaskOpen] = useState(false)
   const [openNoteId, setOpenNoteId] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
+  const isProposal = conversation.kind === 'proposal'
+  const proposal = useProposal(conversationId, isProposal, isProposal && activeTurn)
+  const proposalAction = useProposalAction(conversationId)
+  const [viewingStage, setViewingStage] = useState<ProposalStage | null>(null)
+  const proposalStage = proposal.data?.stage
+  useEffect(() => { setViewingStage(null) }, [proposalStage])
+  const proposalSeq = messages[messages.length - 1]?.seq ?? 0
+  const refetchProposal = proposal.refetch
+  useEffect(() => {
+    if (isProposal) void refetchProposal()
+  }, [isProposal, proposalSeq, activeTurn, refetchProposal])
 
   const titleById = useMemo(
     () => Object.fromEntries((taskOptions.data ?? []).map((task) => [task.task_id, task.title])),
@@ -226,7 +243,9 @@ export function NotebookLayout({
     />
   ) : null
 
-  const emptyState = (
+  const emptyState = isProposal ? (
+    <ProposalEmptyState seed={proposal.data?.seed ?? ''} disabled={activeTurn || archived || runBlocked} onSend={(text) => void send(text)} />
+  ) : (
     <NotebookGuidePanel
       hasSources={sourceList.length > 0}
       loading={sources.isLoading || guide.isLoading}
@@ -250,8 +269,13 @@ export function NotebookLayout({
           archived={archived}
         />
       </HeaderPortal>
-      <div className={`mo-nb-grid ${leftOpen ? '' : 'no-left'} ${rightOpen ? '' : 'no-right'}`}>
-        {leftOpen ? (
+      <div className={`mo-nb-grid ${isProposal ? 'mo-nb-grid--proposal' : `${leftOpen ? '' : 'no-left'} ${rightOpen ? '' : 'no-right'}`}`}>
+        {isProposal ? (
+          proposal.data ? (
+            <ProposalStageRail view={proposal.data} viewing={viewingStage ?? proposal.data.stage} onView={setViewingStage}
+              busy={proposalAction.isPending} onUpgrade={() => proposalAction.mutate({ type: 'depth', depth: 'deep' })} />
+          ) : <aside className="mo-nb-col"><LoaderBlock phase="正在读取开题进度" /></aside>
+        ) : leftOpen ? (
           <SourcesPanel
             notebookId={conversationId}
             sources={sourceList}
@@ -392,7 +416,12 @@ export function NotebookLayout({
         </section>
         )}
 
-        {rightOpen ? (
+        {isProposal ? (
+          proposal.data ? (
+            <ProposalPanel view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived}
+              onAsk={(text, opts) => void send(text, opts?.explain ? { skill: 'notebook-qa' } : {})} />
+          ) : <aside className="mo-nb-col" />
+        ) : rightOpen ? (
           <StudioPanel
             notebookId={conversationId}
             notes={notes.data ?? []}

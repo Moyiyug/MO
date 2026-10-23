@@ -83,6 +83,7 @@ def _conversation(row: ConversationTable) -> Conversation:
     return Conversation(
         id=row.id,
         title=row.title,
+        kind=getattr(row, "kind", None) or "notebook",
         status=ConversationStatus(row.status),
         last_message_seq=row.last_message_seq,
         last_event_seq=row.last_event_seq,

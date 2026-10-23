@@ -285,6 +285,7 @@ export interface NotebookSummary {
   note_count: number
   message_count: number
   task_titles: string[]
+  kind?: string
   created_at: string
   updated_at: string
 }

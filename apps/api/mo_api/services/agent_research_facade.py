@@ -60,6 +60,21 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
         "Use the returned answer and passages; cite them inline as [S#.#] (with page when given) and put the same labels in claim evidence_ids. "
         "status=fallback means the deep read did not run (time/cost cap): answer from the returned page excerpts and say what stays uncovered.",
     ),
+    "proposal.get_state": ("The 开题 project state was read.", "Continue with the current stage only."),
+    "proposal.record_intake": ("The motivation and constraints were recorded.", "Confirm briefly; then ask the next frontier or suggest moving to 全景."),
+    "proposal.ask_frontier": ("The question cards are shown to the user in the side panel.", "In one or two sentences point the user to the cards (they can pick 不知道 → 推荐). Do not repeat the questions; STOP and wait."),
+    "proposal.record_answers": ("The answers were recorded; unanswered ones took their recommended default.", "Summarize what changed and say which defaults became assumptions."),
+    "proposal.scan_landscape": ("A bounded scan returned candidate work with P# ids.", "Group them into method families with proposal.add_landscape_items; cite only returned P# ids."),
+    "proposal.add_landscape_items": ("The method-family map was updated.", "Ask the user to label cards 感兴趣/不相关/看不懂 in the panel."),
+    "proposal.flag_background_gap": ("The background gap was noted.", "Offer the knowledge-map check (optional)."),
+    "proposal.build_knowledge_map": ("The knowledge map with diagnostic questions is shown in the panel.", "Tell the user they can answer the node questions or skip; never grade in chat."),
+    "proposal.propose_directions": ("Candidate directions are shown in the comparison table.", "Critique each with evidence, then let the user choose."),
+    "proposal.critique_direction": ("The critique was added.", "Continue vetting; the user can accept, rebut or mark it as an assumption."),
+    "proposal.choose_direction": ("The chosen direction was recorded.", "Suggest drafting the contract and moving on."),
+    "proposal.draft_contract": ("The contract draft was updated.", "Point to the contract panel; mention open assumptions."),
+    "proposal.propose_tasks": ("Task proposals are shown under the contract.", "Tell the user to derive the ones they want with the button; you never create tasks yourself."),
+    "proposal.advance": ("The project moved to the next stage.", "Start the new stage's first step."),
+    "proposal.go_back": ("The project returned to an earlier stage; later stages are marked possibly stale.", "Ask what to revise."),
     "learning.get_state": ("The guided-learning state was read.", "Continue with the current phase only."),
     "learning.plan": ("A guided-learning route was planned and the first lesson prepared.", "Show the lesson (conclusion first, cited) and its check question; wait for the learner's answer."),
     "learning.record_answer": ("The learner's answer was graded by the guided-learning state machine.", "Relay feedback/hint/remediation from the returned state; never reveal hidden answers before the state does."),
@@ -325,6 +340,68 @@ class AgentDomainServiceFacade:
             "expected_plan_fingerprint": plan.fingerprint,
         }
 
+    async def _proposal(self, action: str, arguments: dict[str, Any]) -> AgentToolResult[dict[str, Any]]:
+        """开题 tools: ProposalService validates stage, caps and references; the model only drives it."""
+        from .proposal_service import ProposalError, ProposalService
+
+        cid = arguments.pop("notebook_id")
+        arguments.pop("idempotency_key", None)
+        service = ProposalService(self.session)
+        try:
+            if action == "proposal.get_state":
+                row = service.require(cid)
+                data: Any = {"state": service.compact_state(row), "view": _proposal_public(service.view(row))}
+            elif action == "proposal.record_intake":
+                data = service.record_intake(cid, **arguments)
+            elif action == "proposal.ask_frontier":
+                data = service.ask_frontier(cid, arguments["questions"])
+            elif action == "proposal.record_answers":
+                data = service.record_answers(cid, arguments["answers"])
+            elif action == "proposal.scan_landscape":
+                data = await _proposal_scan(service, cid, arguments["query"], include_repos=arguments.get("include_repos", True))
+            elif action == "proposal.add_landscape_items":
+                data = {"items": service.add_landscape_items(cid, arguments["items"])}
+            elif action == "proposal.flag_background_gap":
+                data = service.flag_background_gap(cid, arguments["concept"], arguments.get("reason") or "")
+            elif action == "proposal.build_knowledge_map":
+                kmap = service.build_knowledge_map(cid, arguments["nodes"])
+                data = {"nodes": [{k: v for k, v in n.items() if k != "question"} for n in kmap["nodes"]]}
+            elif action == "proposal.propose_directions":
+                dirs = arguments["directions"]
+                created = service.propose_directions(cid, dirs)
+                rejected = []
+                for made, given in zip(created, dirs):
+                    for crit in given.get("critiques") or []:
+                        try:
+                            service.critique_direction(cid, made["id"], **crit)
+                        except ProposalError as exc:
+                            rejected.append({"direction": made["id"], "kind": crit.get("kind"), "code": exc.code, "message": str(exc)})
+                data = {"directions": service.require(cid).state["directions"]}
+                if rejected:
+                    data["rejected_critiques"] = rejected
+            elif action == "proposal.critique_direction":
+                data = service.critique_direction(cid, **arguments)
+            elif action == "proposal.choose_direction":
+                data = service.choose_direction(cid, arguments["direction_id"])
+            elif action == "proposal.draft_contract":
+                data = service.draft_contract(cid, {k: v for k, v in arguments.items() if v is not None})
+            elif action == "proposal.propose_tasks":
+                data = {"tasks": service.propose_tasks(cid, arguments["tasks"])}
+            elif action == "proposal.advance":
+                data = service.advance(cid)
+            elif action == "proposal.go_back":
+                data = service.go_back(cid, arguments["stage"])
+            else:
+                return _failure("TOOL_NOT_FOUND", "Domain action is not registered", "Select a registered domain action")
+        except ProposalError as exc:
+            service.log_tool(cid, action, ok=False, code=exc.code)
+            return _failure(exc.code, exc.message, exc.resolution or "Call proposal.get_state and follow the current stage")
+        service.log_tool(cid, action, ok=True)
+        if action != "proposal.get_state":
+            row = service.require(cid)
+            data = {"result": data, "state": service.compact_state(row)}
+        return _success(action, data)
+
     async def _learning(self, action: str, arguments: dict[str, Any]) -> AgentToolResult[dict[str, Any]]:
         """Guided-learning tools: the phase machine in GuidedService decides; tools only drive it."""
         from .notebook_guided import GuidedError, GuidedService
@@ -527,6 +604,8 @@ class AgentDomainServiceFacade:
                 return _success(action, out, evidence_ids=evidence_ids)
             if action.startswith("learning."):
                 return await self._learning(action, arguments)
+            if action.startswith("proposal."):
+                return await self._proposal(action, arguments)
             if action == "plan_manage.get_plan":
                 return self._get_plan(action, task_id)
             if action == "plan_manage.submit_clarifications":
@@ -1020,3 +1099,52 @@ def _with_section_update(
         ),
     }
     return data
+
+
+def _proposal_public(view: dict[str, Any]) -> dict[str, Any]:
+    """Model-facing view: hide checkpoint answers so the mentor cannot leak them."""
+    out = dict(view)
+    km = dict(out.get("knowledge_map") or {})
+    km["nodes"] = [{k: v for k, v in n.items() if k != "question"} | {"stem": n["question"]["stem"]} for n in km.get("nodes", [])]
+    out["knowledge_map"] = km
+    return out
+
+
+async def _proposal_scan(service, cid: str, query: str, *, include_repos: bool) -> dict[str, Any]:
+    """Bounded landscape scan (depth decides how many papers/repos)."""
+    import asyncio
+
+    from ..adapters.model_gateway.gateway import get_model_gateway
+    from .notebook_discover import discover_papers, discover_repos
+
+    row = service.require(cid)
+    lim = service.limits(row)
+    gateway = get_model_gateway()
+
+    async def papers():
+        try:
+            items, _note = await discover_papers(query, [row.seed][:1], gateway=gateway, limit=lim["papers"])
+            return items
+        except Exception:  # noqa: BLE001
+            return []
+
+    async def repos():
+        if not include_repos:
+            return []
+        try:
+            items, _note = await discover_repos(query, [], gateway=gateway, limit=lim["repos"])
+            return items
+        except Exception:  # noqa: BLE001
+            return []
+
+    paper_items, repo_items = await asyncio.gather(papers(), repos())
+    items = [
+        {"kind": "paper", "title": p["title"], "url": p.get("url"), "year": p.get("year"), "summary": p.get("reason") or p.get("venue") or ""}
+        for p in paper_items
+    ] + [
+        {"kind": "repo", "title": r["title"], "url": r.get("url"), "summary": r.get("description") or ""}
+        for r in repo_items
+    ]
+    added = service.record_scan(cid, items)
+    return {"items": [{k: v for k, v in i.items() if k in ("id", "kind", "title", "year", "summary")} for i in added],
+            "note": None if added else "扫描没有返回结果（检索源不可用或查询过窄），换个说法再试或请用户贴链接。"}

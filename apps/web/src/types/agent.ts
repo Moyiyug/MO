@@ -174,6 +174,7 @@ export interface ConversationEventQuery {
 export interface Conversation {
   id: string
   title: string | null
+  kind?: 'notebook' | 'proposal' | string
   status: ConversationStatus
   last_message_seq: number
   last_event_seq: number

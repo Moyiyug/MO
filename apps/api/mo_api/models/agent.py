@@ -131,6 +131,7 @@ class ApprovalDecisionRequest(BaseModel):
 class Conversation(BaseModel):
     id: str
     title: str | None = None
+    kind: str = "notebook"
     status: ConversationStatus
     last_message_seq: int = 0
     last_event_seq: int = 0

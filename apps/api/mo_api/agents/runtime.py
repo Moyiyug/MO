@@ -90,7 +90,7 @@ _CODE_TOKEN = re.compile(
 )
 
 
-_FORCED_ONLY_SKILLS = frozenset({"guided-tutor"})
+_FORCED_ONLY_SKILLS = frozenset({"guided-tutor", "proposal-mentor"})
 
 # Deterministic routing for intents the LLM router gets wrong. A chapter rewrite asked
 # in plain words went to task-workflow, which cannot regenerate: the model kept calling
@@ -654,6 +654,27 @@ def history_projection_note(older: list[Any]) -> str:
     return "\n".join(lines)
 
 
+def _validation_hint(exc: Exception) -> str:
+    """Name the failing fields (never values) so the model can fix the call in one retry."""
+    errors = getattr(exc, "errors", None)
+    if not callable(errors):
+        return ""
+    try:
+        parts = [
+            f"{'.'.join(str(x) for x in item.get('loc', ()))}: {item.get('msg', '')}"
+            for item in errors()[:4]
+        ]
+    except Exception:
+        return ""
+    return ("; problems: " + " | ".join(parts))[:400] if parts else ""
+
+
+_PROPOSAL_CONSENT_TOOLS = frozenset({"proposal.advance", "proposal.choose_direction"})
+_PROPOSAL_CONSENT = re.compile(
+    r"下一步|下一阶段|继续|进入|推进|往下|往前|可以了|差不多了|就这样|行吧|好的|没问题|开始吧|我选|选\s*D\d|就选|定了|next|go on|continue|move on",
+    re.IGNORECASE,
+)
+
 PENDING_MARK = "（待核实）"
 _SENTENCE_END = re.compile(r"[。！？!?；;\n]")
 
@@ -1005,11 +1026,14 @@ class AgentTurnRuntime:
                         parsed_args = definition.args_model.model_validate(
                             proposed.arguments
                         )
-                    except Exception:
+                    except Exception as exc:
                         error = AgentToolError(
                             code="INVALID_TOOL_ARGUMENTS",
                             message="Tool arguments did not match the registered schema",
-                            resolution="Correct the arguments using the published JSON schema",
+                            resolution=(
+                                "Correct the arguments using the published JSON schema"
+                                + _validation_hint(exc)
+                            ),
                             retryable=True,
                         )
                         self._reject(turn, call, error)
@@ -1106,6 +1130,25 @@ class AgentTurnRuntime:
                         # Check before the card: a guessed key used to fail only after the
                         # user approved (real run: 'validation_plan' -> ARTIFACT_NOT_FOUND).
                         self._reject(turn, call, bad_key)
+                        continue
+                    if proposed.name in _PROPOSAL_CONSENT_TOOLS and not _PROPOSAL_CONSENT.search(
+                        self._turn_user_text(turn_id)
+                    ):
+                        # Moving the stage or picking a direction is the user's decision; the
+                        # model used to advance right after recording answers (role-play run 2).
+                        self._reject(
+                            turn,
+                            call,
+                            AgentToolError(
+                                code="USER_CONSENT_REQUIRED",
+                                message="The user has not asked to move on or named a choice in this message",
+                                resolution=(
+                                    "Do not call this tool now. Summarize the current stage in Chinese "
+                                    "and ask the user whether to move on (or which direction to pick)."
+                                ),
+                                retryable=False,
+                            ),
+                        )
                         continue
                     if decision.requires_approval and self._unresolved_task_choice(
                         turn_id, proposed.arguments.get("task_id")
@@ -2065,6 +2108,9 @@ class AgentTurnRuntime:
             if self.notebook is not None:
                 if retrieved:
                     blocks.append(retrieved)
+                proposal_state = self._proposal_state(turn.conversation_id)
+                if proposal_state:
+                    blocks.append("开题项目状态（代码维护；以此为准）：\n" + proposal_state)
                 if self._guided_on(turn.conversation_id):
                     try:
                         from ..services.notebook_guided import GuidedService
@@ -2259,7 +2305,22 @@ class AgentTurnRuntime:
 
     def _forced_skill(self, turn: Any) -> tuple[str, str] | None:
         """Guided mode bypasses skill routing: every chat turn goes to the guided tutor."""
+        if self._proposal_state(turn.conversation_id) is not None:
+            return ("proposal-mentor", "1")
         return ("guided-tutor", "1") if self._guided_on(turn.conversation_id) else None
+
+    def _proposal_state(self, conversation_id: str) -> str | None:
+        """Compact 开题 state when this notebook is a proposal project, else None."""
+        if self.notebook is None:
+            return None
+        try:
+            from ..services.proposal_service import ProposalService
+
+            service = ProposalService(self.notebook.session)
+            row = service.get(conversation_id)
+            return service.compact_state(row) if row is not None else None
+        except Exception:
+            return None
 
     def _has_notebook_sources(self, conversation_id: str) -> bool:
         if self.notebook is None:

@@ -13,6 +13,7 @@ export const routePaths = {
   root: () => '/',
   welcome: () => '/welcome',
   settings: () => '/settings',
+  proposals: () => '/proposals',
   settingsSection: (section: string) => `/settings/${segment(section)}`,
   agent: {
     list: () => '/agent',

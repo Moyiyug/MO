@@ -311,6 +311,7 @@ class NotebookService:
                 note_count=note_counts.get(row.id, 0),
                 message_count=row.last_message_seq,
                 task_titles=titles_for(row.id),
+                kind=row.kind or "notebook",
                 created_at=row.created_at,
                 updated_at=row.updated_at,
             )

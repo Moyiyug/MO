@@ -96,6 +96,138 @@ class LearningAdvanceArgs(_LearningMutation):
     action: Literal["begin", "next", "skip", "hint", "reveal"] = "next"
 
 
+class ProposalQuestion(BaseModel):
+    question: str = Field(min_length=2, max_length=300)
+    options: list[str] = Field(default_factory=list, max_length=6)
+    recommended_answer: str = Field(min_length=1, max_length=200, description="Your recommended answer; used when the user says 不知道")
+    why: str = Field(default="", max_length=300, description="Why this matters / why you recommend it")
+    kind: Literal["choice", "text", "why"] = "choice"
+
+
+class ProposalAskArgs(_LearningMutation):
+    questions: list[ProposalQuestion] = Field(min_length=1, max_length=7)
+
+
+class ProposalAnswer(BaseModel):
+    id: str = Field(min_length=1, max_length=20, description="Question id from the open frontier, e.g. i1-2")
+    answer: str = Field(default="", max_length=600, description="The user's exact answer; empty or 不知道 takes the recommended default")
+
+
+class ProposalAnswersArgs(_LearningMutation):
+    answers: list[ProposalAnswer] = Field(min_length=1, max_length=7)
+
+
+class ProposalIntakeArgs(_LearningMutation):
+    motivation: str = Field(min_length=2, max_length=1000)
+    constraints: list[str] = Field(default_factory=list, max_length=8)
+    seeds: list[str] = Field(default_factory=list, max_length=10, description="Paper/repo URLs, arXiv ids or DOIs the user already has")
+    audience: str = Field(default="", max_length=200)
+
+
+class ProposalScanArgs(_LearningMutation):
+    query: str = Field(min_length=2, max_length=300, description="What to scan for (field + angle)")
+    include_repos: bool = True
+
+
+class ProposalLandscapeItem(BaseModel):
+    family: str = Field(min_length=1, max_length=60, description="Method family name")
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(default="", max_length=400)
+    refs: list[str] = Field(default_factory=list, max_length=6, description="P# ids from proposal.scan_landscape")
+
+
+class ProposalLandscapeArgs(_LearningMutation):
+    items: list[ProposalLandscapeItem] = Field(
+        min_length=1, max_length=20, description="One card per method family (group papers; usually 4-8 cards)"
+    )
+
+
+class ProposalGapArgs(_LearningMutation):
+    concept: str = Field(min_length=1, max_length=80)
+    reason: str = Field(default="", max_length=200)
+
+
+class ProposalMapQuestion(BaseModel):
+    stem: str = Field(min_length=2, max_length=400)
+    options: list[str] = Field(min_length=2, max_length=5)
+    answer_index: int = Field(ge=0, le=4)
+    explain: str = Field(default="", max_length=500)
+
+
+class ProposalMapNode(BaseModel):
+    id: str = Field(min_length=1, max_length=20)
+    label: str = Field(min_length=1, max_length=60)
+    summary: str = Field(default="", max_length=300)
+    prereqs: list[str] = Field(default_factory=list, max_length=5)
+    question: ProposalMapQuestion
+
+
+class ProposalMapArgs(_LearningMutation):
+    nodes: list[ProposalMapNode] = Field(min_length=3, max_length=6)
+
+
+class ProposalInlineCritique(BaseModel):
+    kind: Literal["novelty", "feasibility", "falsifiability", "scope", "contrarian"]
+    severity: Literal["low", "medium", "high"] = "medium"
+    text: str = Field(min_length=2, max_length=500)
+    evidence: list[str] = Field(default_factory=list, max_length=4, description="P#/L# ids; required for novelty and contrarian")
+
+
+class ProposalDirection(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(default="", max_length=500)
+    research_question: str = Field(default="", max_length=300)
+    recommended: bool = False
+    critiques: list["ProposalInlineCritique"] = Field(
+        default_factory=list, max_length=4,
+        description="At least one critique per direction, filed in the same call (saves tool calls)",
+    )
+
+
+class ProposalDirectionsArgs(_LearningMutation):
+    directions: list[ProposalDirection] = Field(min_length=2, max_length=5)
+
+
+class ProposalCritiqueArgs(_LearningMutation):
+    direction_id: str = Field(min_length=1, max_length=10)
+    kind: Literal["novelty", "feasibility", "falsifiability", "scope", "contrarian"]
+    severity: Literal["low", "medium", "high"] = "medium"
+    text: str = Field(min_length=2, max_length=500)
+    evidence: list[str] = Field(default_factory=list, max_length=4, description="P#/L# ids; required for novelty and contrarian")
+
+
+class ProposalChooseArgs(_LearningMutation):
+    direction_id: str = Field(min_length=1, max_length=10)
+
+
+class ProposalContractArgs(_LearningMutation):
+    research_question: str | None = Field(default=None, max_length=400)
+    scope: list[str] | None = None
+    inclusion_criteria: list[str] | None = None
+    exclusion_criteria: list[str] | None = None
+    success_criteria: list[str] | None = None
+    assumptions: list[str] | None = None
+    unknowns: list[str] | None = None
+    must_cover: list[str] | None = None
+
+
+class ProposalTask(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    goal: str = Field(min_length=2, max_length=1000)
+    template: Literal["research_landscape", "reproduction_review", "method_selection", "experiment_planning"] = "research_landscape"
+    research_mode: Literal["repo", "paper_only"] = "paper_only"
+    repo_urls: list[str] = Field(default_factory=list, max_length=5)
+    paper_urls: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ProposalTasksArgs(_LearningMutation):
+    tasks: list[ProposalTask] = Field(min_length=1, max_length=4)
+
+
+class ProposalBackArgs(_LearningMutation):
+    stage: Literal["intake", "landscape", "converge", "vet"]
+
+
 class SubmitClarificationsArgs(MutatingTaskArgs):
     answers: list[dict[str, str]] = Field(min_length=1)
 
@@ -240,6 +372,21 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("learning.record_answer", LearningAnswerArgs, "low", True, "Submit the learner's answer to the current check question; the state machine grades it and returns feedback, a hint, or the remediation"),
         ("learning.update_mastery", LearningMasteryArgs, "low", True, "Record mastery (mastered / review) of one concept; shared with flashcards and quiz"),
         ("learning.advance", LearningAdvanceArgs, "low", True, "Move the guided-learning route: begin, next, skip (我懂了，跳过), hint, or reveal (直接告诉我)"),
+        ("proposal.get_state", EmptyArgs, "low", False, "Read this 开题 project's full state (stage, open questions, landscape, gaps, map, directions, contract)"),
+        ("proposal.record_intake", ProposalIntakeArgs, "low", True, "Stage intake: record the user's motivation, constraints and seed sources"),
+        ("proposal.ask_frontier", ProposalAskArgs, "low", True, "Ask the current round of frontier questions as cards (each with a recommended answer). The code caps rounds and questions per depth; then STOP and wait"),
+        ("proposal.record_answers", ProposalAnswersArgs, "low", True, "Record the user's answers (typed in chat) to the open frontier questions; 不知道/empty → recommended default as an assumption"),
+        ("proposal.scan_landscape", ProposalScanArgs, "low", True, "Stage landscape/vet: bounded scan of papers (and repos) for the field; returns P# ids to cite. Never invent papers"),
+        ("proposal.add_landscape_items", ProposalLandscapeArgs, "low", True, "Stage landscape: put scanned work on the method-family map; refs must be P# ids"),
+        ("proposal.flag_background_gap", ProposalGapArgs, "low", True, "Note a concept the user seems not to know (background gap)"),
+        ("proposal.build_knowledge_map", ProposalMapArgs, "low", True, "Build a 3-6 node prerequisite knowledge map, each node with one basic diagnostic question (options + answer_index). The user answers in the map; never grade in chat"),
+        ("proposal.propose_directions", ProposalDirectionsArgs, "low", True, "Stage vet: propose candidate research directions (count capped by depth)"),
+        ("proposal.critique_direction", ProposalCritiqueArgs, "low", True, "Stage vet: add one critique to a direction; novelty/contrarian critiques must cite P#/L# evidence"),
+        ("proposal.choose_direction", ProposalChooseArgs, "low", True, "Stage vet: record the direction the USER chose"),
+        ("proposal.draft_contract", ProposalContractArgs, "low", True, "Stage converge/vet/contract: write fields of the research contract draft (question, scope, inclusion/exclusion, success criteria, assumptions, unknowns, must_cover)"),
+        ("proposal.propose_tasks", ProposalTasksArgs, "low", True, "Stage contract: split the contract into 1-4 task proposals (repo or paper_only). The user derives them with a button"),
+        ("proposal.advance", _LearningMutation, "low", True, "Move to the next stage. Only when the stage gate in the state is met AND the user agreed"),
+        ("proposal.go_back", ProposalBackArgs, "low", True, "Return to an earlier stage when the user wants to revise it"),
         ("plan_manage.get_plan", TaskIdArgs, "low", False, "Read the latest plan"),
         ("plan_manage.submit_clarifications", SubmitClarificationsArgs, "low", True, "Submit plan clarifications"),
         ("plan_manage.approve_plan", ApprovePlanArgs, "medium", True, "Approve the current plan"),
@@ -271,7 +418,7 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
                 mutating=mutating,
                 handler=(
                     _notebook_handler(facade, name)
-                    if name.startswith(("source_read.", "learning."))
+                    if name.startswith(("source_read.", "learning.", "proposal."))
                     else _handler(facade, name)
                 ),
             )

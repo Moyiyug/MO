@@ -336,7 +336,7 @@ class PlanService:
             )
 
         # F-015：进入执行前必须至少有一个待调研仓库（候选选择或种子）
-        if not task.repo_urls:
+        if not task.repo_urls and getattr(task, "research_mode", "repo") != "paper_only":
             raise PlanConflictError(
                 "请先在候选清单中选择至少一个仓库，或在创建任务时提供仓库 URL"
             )
