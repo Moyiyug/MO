@@ -1166,7 +1166,15 @@ class ModelGateway:
                     code="MODEL_RESPONSE_INVALID",
                 ) from None
         try:
-            return ModelAssistantTurn(content=field(message, "content"), tool_calls=calls)
+            reasoning = field(message, "reasoning_content")
+            if not isinstance(reasoning, str) or not reasoning.strip():
+                extra = field(message, "provider_specific_fields") or {}
+                reasoning = extra.get("reasoning_content") if isinstance(extra, dict) else None
+            return ModelAssistantTurn(
+                content=field(message, "content"),
+                tool_calls=calls,
+                reasoning_content=reasoning if isinstance(reasoning, str) and reasoning.strip() else None,
+            )
         except Exception:
             raise ModelCallError(
                 "model returned an invalid response",

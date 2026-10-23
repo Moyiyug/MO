@@ -27,6 +27,9 @@ MUTATING_TERMINAL = {
 NEUTRAL = {"agent.switch_skill"}
 TASK_ID = "ee73883140564334bf74dddf212bc018"
 REPO_NOTEBOOK = "369afe41bea74542b9bccc0a525e4c5a"
+PAPER_NOTEBOOK = "9f8b4632e37f4157ace6389fe31dae71"  # hnswlib repo + HNSW paper (arXiv 1603.09320)
+YOLO_NOTEBOOK = "062d78202a934725a7bf1b2bd8c225d8"  # ultralytics/yolov5 repo
+_CLONE_FROM = {"repo": REPO_NOTEBOOK, "guided": REPO_NOTEBOOK, "paper": PAPER_NOTEBOOK, "yolo": YOLO_NOTEBOOK}
 
 
 def _copy_db(src: str, dst_dir: Path) -> Path:
@@ -71,8 +74,8 @@ def _fixture(engine, db: Path, kind: str, guided_nb: dict) -> tuple[str, str | N
         nb = conv.id
         if kind == "task":
             NotebookService(session).add_task(nb, TASK_ID)
-    if kind in {"repo", "guided"}:
-        _clone_sources(db, REPO_NOTEBOOK, nb)
+    if kind in _CLONE_FROM:
+        _clone_sources(db, _CLONE_FROM[kind], nb)
     if kind == "guided":
         with Session(engine) as session:
             service = NotebookService(session)
@@ -88,8 +91,12 @@ async def _run_case(engine, db: Path, case: dict, guided_nb: dict, timeout: floa
     from mo_api.services.conversation_service import _build_runtime
     from mo_api.storage.agent_repository import AgentRepository
 
+    from mo_api.adapters.model_gateway.gateway import push_usage_sink, reset_usage_sink
+
     nb, bound = _fixture(engine, db, case["fixture"], guided_nb)
     started = time.time()
+    usage: list[dict] = []
+    usage_token = push_usage_sink(usage)
     with Session(engine) as session:
         repo = AgentRepository(session)
         accepted = repo.accept_user_message(nb, content=case["msg"], idempotency_key=uuid.uuid4().hex, bound_task_id=bound)
@@ -99,6 +106,8 @@ async def _run_case(engine, db: Path, case: dict, guided_nb: dict, timeout: floa
             await asyncio.wait_for(runtime.run(accepted.turn.id), timeout)
         except Exception as exc:  # noqa: BLE001
             error = f"{type(exc).__name__}: {str(exc)[:120]}"
+        finally:
+            reset_usage_sink(usage_token)
         turn = repo.get_turn(accepted.turn.id)
         calls = repo.list_tool_calls_for_turn(accepted.turn.id)
         messages, _ = repo.page_messages(nb, limit=200)
@@ -108,6 +117,10 @@ async def _run_case(engine, db: Path, case: dict, guided_nb: dict, timeout: floa
             "skill": turn.skill_id, "status": turn.status.value, "error_code": turn.error_code, "exception": error,
             "calls": [{"tool": c.tool_name, "status": c.status.value, "code": c.error_code, "skill": c.skill_id} for c in calls],
             "reply": (reply or "")[:240], "reply_full": reply or "", "seconds": round(time.time() - started, 1),
+            "model_calls": len(usage),
+            "cache_hit": sum(u.get("prompt_cache_hit_tokens") or 0 for u in usage),
+            "cache_miss": sum(u.get("prompt_cache_miss_tokens") or 0 for u in usage),
+            "prompt_tokens": sum(u.get("prompt_tokens") or 0 for u in usage),
         }
 
 
@@ -141,6 +154,8 @@ def _score(case: dict, result: dict) -> dict:
         "mistakes": sum(1 for c in result["calls"] if c["code"] in MISTAKE_CODES),
         "failed": result["status"] == "failed" or bool(result["exception"]),
         "fallback": "无法安全归类" in (result.get("reply_full") or result["reply"]),
+        "want_page": bool(case.get("want_page")),
+        "page_cite": bool(re.search(r"(·|\b)p\.?\s?\d+|第\s?\d+\s?页", result.get("reply_full") or "")),
     }
 
 
@@ -170,11 +185,25 @@ def _report(label: str, cases: list[dict], results: list[dict]) -> tuple[str, di
         "failed_turns": sum(s["failed"] for _, s in scored),
         "fallback_replies": sum(s["fallback"] for _, s in scored),
     }
+    secs = sorted(r.get("seconds") or 0 for r, _ in scored)
+    if secs:
+        metrics["latency_avg_s"] = sum(secs) / len(secs)
+        metrics["latency_p50_s"] = secs[len(secs) // 2]
+        metrics["latency_p90_s"] = secs[min(len(secs) - 1, int(len(secs) * 0.9))]
+    if any("model_calls" in r for r, _ in scored):
+        metrics["model_steps_per_turn"] = sum(r.get("model_calls") or 0 for r, _ in scored) / n
+        hit = sum(r.get("cache_hit") or 0 for r, _ in scored)
+        miss = sum(r.get("cache_miss") or 0 for r, _ in scored)
+        metrics["cache_hit_rate"] = hit / (hit + miss) if hit + miss else 0.0
+        metrics["prompt_tokens_per_turn"] = sum(r.get("prompt_tokens") or 0 for r, _ in scored) / n
+    paper = [s for _, s in scored if s["want_page"]]
+    if paper:
+        metrics["paper_page_cite_rate"] = sum(s["page_cite"] for s in paper) / len(paper)
     lines = [f"# Agent tool-calling eval — {label}", "",
              f"Run {time.strftime('%Y-%m-%d %H:%M')} (UTC+8), {n} cases, real model.", "",
              "| metric | value |", "|---|---|"]
     for key, value in metrics.items():
-        lines.append(f"| {key} | {value:.1%} |" if isinstance(value, float) and key not in {"avg_calls_per_turn"} else f"| {key} | {value:.2f} |" if isinstance(value, float) else f"| {key} | {value} |")
+        lines.append(f"| {key} | {value:.1%} |" if isinstance(value, float) and key not in {"avg_calls_per_turn", "model_steps_per_turn", "prompt_tokens_per_turn"} and not key.startswith("latency") else f"| {key} | {value:.2f} |" if isinstance(value, float) else f"| {key} | {value} |")
     per_cat = defaultdict(list)
     for r, s in scored:
         per_cat[r["cat"]].append(s)
@@ -195,6 +224,7 @@ def _report(label: str, cases: list[dict], results: list[dict]) -> tuple[str, di
         if s["failed"]: problems.append(f"failed {r['error_code'] or r['exception']}")
         if s["mistakes"]: problems.append(f"{s['mistakes']} refusals")
         if s["fallback"]: problems.append("fallback reply")
+        if s["want_page"] and not s["page_cite"]: problems.append("no page cite")
         if problems:
             calls = " → ".join(f"{c['tool'].split('.')[-1]}{'×' + c['code'] if c['code'] else ''}" for c in r["calls"]) or "—"
             lines.append(f"| {r['id']} | {r['msg'][:28]} | {case.get('skill')} | {r['skill']} | {calls} | {'; '.join(problems)} |")
@@ -218,7 +248,7 @@ async def main() -> None:
         Path(args.out).write_text(md)
         print(md)
         return
-    work = Path(f"/tmp/mo_eval/{args.label}")
+    work = Path(os.environ.get("MO_EVAL_WORK", "/workspace/p5/agent-rt/eval")) / args.label
     db = _copy_db(args.db, work)
     os.environ["DATABASE_URL"] = f"sqlite:///{db}"
     os.environ.setdefault("RUNTIME_DIR", str(work))

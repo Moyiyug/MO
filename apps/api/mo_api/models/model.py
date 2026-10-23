@@ -109,3 +109,6 @@ class ModelToolCall(BaseModel):
 class ModelAssistantTurn(BaseModel):
     content: str | None = None
     tool_calls: list[ModelToolCall] = Field(default_factory=list)
+    # DeepSeek thinking mode: the reasoning behind a tool-call step must be sent back with
+    # that step's assistant message in later requests of the same turn.
+    reasoning_content: str | None = None

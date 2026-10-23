@@ -23,7 +23,7 @@ from ..models.agent import (
 )
 from .guards import TurnToolGuard
 from .tools.result_budget import tool_context_content
-from .model_protocol import AgentModelClient, AgentModelTurn
+from .model_protocol import UNCLASSIFIED_REPLY_TEXT, AgentModelClient, AgentModelTurn
 from .policy import (
     tool_not_allowed,
     NOTEBOOK_EVIDENCE_SCOPE,
@@ -36,6 +36,23 @@ from .policy import (
 from .skills.catalog import SkillCatalog
 from .tools.contracts import AgentToolContext, AgentToolDefinition
 from .tools.registry import AgentToolRegistry, sanitize_summary
+
+_REASONING_KEEP_CHARS = 6000
+# A sentence about missing / planned / hypothetical reproduction ("报告缺少实测数据", "需要复现")
+# does not assert that a run succeeded (eval qa04, rd02, m01).
+_NOT_DONE_WORDS = re.compile(
+    r"缺少|缺乏|没有|无|未|非实测|而非|无法|不能|需要|需|应该|应当|建议|如果|若要|计划|待|是否|"
+    r"难度|推断|静态|评估|估计|预计|"
+    r"lack|missing|without|not yet|need|should|would|plan|if ",
+    re.I,
+)
+# Positive wording of a run that happened; the model sets claims_reproduction_success on any
+# sentence that merely mentions reproduction ("复现难度 0.53"), which used to fail the turn.
+_REPRODUCTION_WORDS = re.compile(
+    r"(复现|跑通|运行|实测|测试)已?(成功|通过|完成|了|结果为|得到)|成功(复现|跑通|运行)|已(经)?(复现|跑通|实测)|实测(得|为|显示)|"
+    r"reproduced|replicated|ran successfully|successfully (ran|reproduc)",
+    re.IGNORECASE,
+)
 
 
 _USER_FACING_CODES: dict[str, str] = {
@@ -504,6 +521,11 @@ _GUIDED_ANSWER_NUDGE = (
 )
 # A source answer that cites nothing (eval nb03 every run, nb02/nb04/qa01 sometimes): the
 # notebook has excerpts, the reply makes research statements, but no [S#.#]/[E#] marker.
+_FORMAT_REPAIR_NOTE = (
+    "Your previous final reply could not be parsed: it mixed prose with a separate JSON object. "
+    "Reply again with exactly one raw JSON object {content, response_kind, claims} and nothing "
+    "outside it; put the whole answer (with its [S#.#] citations) inside content."
+)
 _CITE_NUDGE = (
     "Runtime notice: your answer above cites no source. Rewrite the same answer grounded in the "
     "notebook excerpts: end each point with its [S#.#] citation (or [E##] for task evidence). Plain-"
@@ -713,6 +735,7 @@ class AgentTurnRuntime:
                 )
             skill = self.skills.get(turn.skill_id, turn.skill_version)
             nudges_used = 0
+            format_repairs = 0
             interim_persisted = False
             switched_skill = False
             self._runtime_notes = []
@@ -807,6 +830,16 @@ class AgentTurnRuntime:
                         }
                     )
                 if not normalized.tool_calls:
+                    if (
+                        format_repairs < 1
+                        and (normalized.content or "").strip() == UNCLASSIFIED_REPLY_TEXT
+                    ):
+                        # dsh/Codex "respond to model": an unparsable final reply (prose plus a
+                        # second, different envelope) gets one factual format note and a retry
+                        # instead of the generic fallback reaching the user (eval cp01).
+                        format_repairs += 1
+                        self._runtime_notes.append(_FORMAT_REPAIR_NOTE)
+                        continue
                     if nudges_used < 1 and skill.id == "guided-tutor" and self._guided_answer_unrecorded(turn_id):
                         # The learner answered the check question but the model judged it
                         # itself (eval gl04): the state machine never saw the answer.
@@ -838,6 +871,7 @@ class AgentTurnRuntime:
                 ):
                     self._persist_interim(turn_id, normalized)
                     interim_persisted = True
+                self._keep_reasoning(turn_id, normalized)
                 for index, proposed in enumerate(normalized.tool_calls):
                     turn = self.repository.get_turn(turn_id)
                     call = self.repository.record_tool_call(
@@ -1630,8 +1664,22 @@ class AgentTurnRuntime:
             evidence[evidence_id] = EvidenceDescriptor(
                 id=evidence_id, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="notebook_source"
             )
+        for claim in reply.claims:
+            # The model sometimes sets claims_reproduction_success on a plain code-reading
+            # claim ("loss is computed in ComputeLoss"). Without any reproduction wording the
+            # flag is a protocol slip, not a reproduction claim: clear it instead of failing the
+            # whole turn (eval cp02). A sentence that does claim reproduction is still refused.
+            if claim.claims_reproduction_success and (
+                not _REPRODUCTION_WORDS.search(claim.text or "")
+                or _NOT_DONE_WORDS.search(claim.text or "")
+            ):
+                claim.claims_reproduction_success = False
         gate_errors = validate_assistant_claims(reply.claims, evidence=evidence)
         if any(error.code == "RUN_LOG_REQUIRED" for error in gate_errors):
+            logging.getLogger(__name__).warning(
+                "RUN_LOG_REQUIRED claims=%r",
+                [c.text[:160] for c in reply.claims if c.claims_reproduction_success],
+            )
             # Do this before the pending rewrite. Relabeling would hide a
             # reproduction-success sentence that no run log supports.
             raise _ClaimGateError("RUN_LOG_REQUIRED")
@@ -1798,6 +1846,13 @@ class AgentTurnRuntime:
                 blocks_before[item.user_message_id] = list(state["blocks"])
             for anchor, text in state.get("notes") or []:
                 notes_at.setdefault(int(anchor), []).append(text)
+        reasoning: dict[str, dict[str, str]] = {
+            item.id: dict(
+                ((self.repository.get_turn(turn.id).continuation if item.id == turn.id and hasattr(self.repository, "get_turn")
+                  else item.continuation) or {}).get("reasoning") or {}
+            )
+            for item in turns
+        }
         messages: list[dict[str, Any]] = []
         start = history_window_start(db_messages, turn.user_message_id)
         if start:
@@ -1811,7 +1866,7 @@ class AgentTurnRuntime:
                 messages.append({"role": "system", "content": text})
             for text in blocks_before.get(message.id, []):
                 messages.append({"role": "system", "content": text})
-            messages.extend(self._normalize_message(message))
+            messages.extend(self._normalize_message(message, reasoning))
         for anchor in sorted(notes_at):
             messages.extend({"role": "system", "content": text} for text in notes_at[anchor])
         return [*prefix, *messages]
@@ -2101,23 +2156,56 @@ class AgentTurnRuntime:
         except Exception:
             return True
 
+    def _keep_reasoning(self, turn_id: str, reply: AgentModelTurn) -> None:
+        """Store a thinking step's reasoning under its first provider call id (DeepSeek
+        thinking mode wants it back on that assistant message; dsh replays reasoning items in
+        its wire history). Capped; bookkeeping only, never shown."""
+        text = (reply.reasoning_content or "").strip()
+        first = next((c.id for c in reply.tool_calls if c.id), None)
+        updater = getattr(self.repository, "update_turn_continuation", None)
+        if not text or not first or updater is None:
+            return
+        try:
+            stored = dict((self.repository.get_turn(turn_id).continuation or {}).get("reasoning") or {})
+            stored[first] = text[:_REASONING_KEEP_CHARS]
+            updater(turn_id, {"reasoning": stored})
+        except Exception:  # noqa: BLE001 - replay without reasoning still works
+            return
+
     def _messages(self, conversation_id: str) -> list[dict[str, Any]]:
         normalized: list[dict[str, Any]] = []
+        reasoning: dict[str, dict[str, str]] = {}
         for message in self._db_messages(conversation_id):
-            normalized.extend(self._normalize_message(message))
+            normalized.extend(self._normalize_message(message, reasoning))
         return normalized
 
-    def _normalize_message(self, message: Any) -> list[dict[str, Any]]:
+    def _turn_reasoning(self, turn_id: str | None, cache: dict[str, dict[str, str]]) -> dict[str, str]:
+        if not turn_id:
+            return {}
+        if turn_id not in cache:
+            try:
+                cache[turn_id] = dict((self.repository.get_turn(turn_id).continuation or {}).get("reasoning") or {})
+            except Exception:  # noqa: BLE001
+                cache[turn_id] = {}
+        return cache[turn_id]
+
+    def _normalize_message(self, message: Any, reasoning: dict[str, dict[str, str]] | None = None) -> list[dict[str, Any]]:
         """One stored message as provider messages (a tool result is replayed with its call)."""
         normalized: list[dict[str, Any]] = []
         provider_call_id: str | None = None
         if message.role is MessageRole.TOOL and message.tool_call_id:
             call = self.repository.get_tool_call(message.tool_call_id)
             provider_call_id = call.idempotency_key
+            thought = (
+                self._turn_reasoning(getattr(message, "turn_id", None), reasoning).get(provider_call_id or "")
+                if reasoning is not None
+                else None
+            )
             normalized.append(
                 {
                     "role": "assistant",
                     "content": None,
+                    **({"reasoning_content": thought} if thought else {}),
                     "tool_calls": [
                         {
                             "id": provider_call_id,
