@@ -55,6 +55,13 @@ class TaskCreateRequest(BaseModel):
     output_language: OutputLanguage = OutputLanguage.ZH
     template: str | None = None
     permissions: TaskPermissions = Field(default_factory=default_task_permissions)
+    # repo: code repositories are the research object; paper_only: papers/docs only, no repo gate.
+    research_mode: Literal["repo", "paper_only"] = "repo"
+    proposal_id: str | None = Field(default=None, max_length=64)
+    contract_version: int | None = Field(default=None, ge=1)
+    # Research contract from a 开题 (or the create form): research_question, success_criteria,
+    # scope, exclusion_criteria, assumptions, unknowns. Feeds the plan and the report.
+    research_contract: dict = Field(default_factory=dict)
 
     @field_validator("repo_urls")
     @classmethod
@@ -88,6 +95,10 @@ class TaskResponse(BaseModel):
     output_language: OutputLanguage
     template: str | None = None
     permissions: TaskPermissions
+    research_mode: Literal["repo", "paper_only"] = "repo"
+    proposal_id: str | None = None
+    contract_version: int | None = None
+    research_contract: dict = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
     execution_context: dict | None = None

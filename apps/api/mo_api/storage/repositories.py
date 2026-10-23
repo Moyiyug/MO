@@ -71,6 +71,10 @@ def _to_response(
         output_language=OutputLanguage(row.output_language),
         template=row.template,
         permissions=TaskPermissions(**(row.permissions or {})),
+        research_mode=row.research_mode or "repo",
+        proposal_id=row.proposal_id,
+        contract_version=row.contract_version,
+        research_contract=dict(row.research_contract or {}),
         created_at=row.created_at,
         updated_at=updated_at or row.created_at,
     )

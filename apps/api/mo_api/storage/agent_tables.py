@@ -23,6 +23,8 @@ class ConversationTable(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow, index=True)
     updated_at: datetime = Field(default_factory=_utcnow, index=True)
     archived_at: datetime | None = Field(default=None, index=True)
+    # notebook | proposal (开题). A proposal is a notebook with the 开题 mentor and stage panel.
+    kind: str = Field(default="notebook", index=True)
 
 
 class ConversationMessageTable(SQLModel, table=True):
@@ -313,3 +315,41 @@ class NetworkSettingsTable(SQLModel, table=True):
     fake_ip_ranges: str = ""
     learned_fake_ip_ranges: str = ""
     updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class ProposalProjectTable(SQLModel, table=True):
+    """One 开题 project inside a proposal notebook (services/proposal_service.py).
+
+    The stage machine lives in code; ``state`` holds questions, landscape, directions, critiques,
+    gaps, the knowledge map and contract versions as JSON (same pattern as guided learning).
+    """
+
+    __tablename__ = "proposal_projects"
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(index=True)
+    # fast | deep
+    depth: str = "fast"
+    # intake | landscape | converge | vet | contract
+    stage: str = "intake"
+    status: str = Field(default="active", index=True)
+    seed: str = ""
+    round_count: int = 0
+    state: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    busy: str | None = None
+    busy_since: datetime | None = None
+    error: str | None = None
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class ProposalEventTable(SQLModel, table=True):
+    """Append-only log of a 开题 project (answers, stage moves, critiques, contracts, tasks)."""
+
+    __tablename__ = "proposal_events"
+    id: str = Field(primary_key=True)
+    project_id: str = Field(index=True)
+    conversation_id: str = Field(index=True)
+    stage: str = ""
+    kind: str
+    payload: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow)

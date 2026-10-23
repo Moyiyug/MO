@@ -28,6 +28,11 @@ class TaskTable(SQLModel, table=True):
     permissions: dict = Field(default_factory=dict, sa_column=Column(JSON))
     status: str = Field(index=True)
     created_at: datetime = Field(default_factory=_utcnow)
+    # repo | paper_only
+    research_mode: str = "repo"
+    proposal_id: str | None = Field(default=None, index=True)
+    contract_version: int | None = None
+    research_contract: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
 
 class PlanTable(SQLModel, table=True):

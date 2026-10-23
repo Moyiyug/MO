@@ -122,6 +122,10 @@ class TaskService:
             template=payload.template,
             permissions=payload.permissions.model_dump(),
             status=TaskStatus.PLANNING.value,
+            research_mode=payload.research_mode,
+            proposal_id=payload.proposal_id,
+            contract_version=payload.contract_version,
+            research_contract=dict(payload.research_contract or {}),
         )
         return self.repo.create(row)
 
@@ -163,6 +167,8 @@ class TaskService:
             output_language=source.output_language,
             template=source.template,
             permissions=permissions,
+            research_mode=source.research_mode,
+            research_contract=dict(source.research_contract or {}),
         )
         return self.create_task(payload)
 
