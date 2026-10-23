@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from collections.abc import Callable, Mapping
 
 from mo_api.models.paper import NO_GOOD_PAPERS, PaperCard, PaperScoutResult
@@ -64,7 +66,6 @@ def _summary(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
     text = (
         f"本次找到 {found} 篇达标论文（原始论文 {counts['original']} 篇、"
         f"综述 {counts['survey']} 篇、基准评测 {counts['benchmark']} 篇、应用案例 {counts['application']} 篇）。"
-        "应用案例是把这个工具用在别的领域的论文，只作参考，不是对工具原理的解释。"
     )
     present = {
         {"arxiv": "arxiv", "openalex": "openalex", "s2": "semantic_scholar", "doi": "crossref"}.get(
@@ -77,7 +78,7 @@ def _summary(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
         for name, status in result.source_status.items()
         if status != "ok" and name not in present
     ]
-    if down:
+    if down and found < 3:  # with three or more papers found, a down source changes nothing for the reader
         text += "论文来源暂不可用：" + "、".join(down) + "。"
     if found < 3:
         text += f"只找到 {found} 篇达标论文，没有为了凑数放宽标准。"
@@ -109,30 +110,53 @@ def _card_block(
         when.append(safe(card.venue))
     suffix = f"（{'，'.join(when)}）" if when else ""
     lines = [f"#### [{role}] {title}{''.join(marks)}{suffix}"]
-    if pick is not None and pick.reason:
+    application = role == "应用案例"
+    if pick is not None and pick.reason and not application and not _MECHANICAL_REASON.search(pick.reason):
         lines.append(f"- 为什么选它：{safe(pick.reason)}")
-    if card.fulltext_kind == "abstract_only":
-        lines.append("- 提示：只读到摘要，这篇论文的数字不会进入方法对比表。")
     for name, label in _FIELDS:
+        if application:
+            continue  # an application paper is context only: its title and one numbered quote
+        if role in ("综述", "基准评测") and name == "rationale":
+            continue  # design rationale belongs to the original paper, not to a survey or benchmark
         line = _field_line(result, card, name, label, safe, ref_labels)
+        if line and role != "原始论文" and not _has_fact(getattr(card, name).text):
+            continue  # secondary papers show hard facts only (numbers, names), not paraphrase
         if line:
             lines.append(line)
     numbers = _numbers(card, safe)
     if numbers:
         lines.extend(["", numbers])
+    # 2026-10-23: at most two verbatim quotes per paper, numbered ones first, never the same twice
+    quotes: list[tuple[bool, str]] = []
+    seen: set[str] = set()
     for name, _label in _FIELDS:
         field = getattr(card, name)
         if field is None or not field.verified or not field.quote:
             continue
+        key = " ".join(field.quote.split())[:80]
+        if any(key in other or other in key for other in seen):
+            continue
+        seen.add(key)
         section = f"（{'摘要' if field.section == 'Abstract' else safe(field.section)}）" if field.section else ""
-        lines.extend(["", f"> 原文：\"{safe(field.quote)}\"{section}"])
+        if not re.search(r"\d", field.quote):
+            continue  # a quote without a number restates the field line above it
+        quotes.append((True, f"> 原文：\"{safe(field.quote)}\"{section}"))
+    for _numbered, line in quotes[: 1 if role == "应用案例" else 2]:
+        lines.extend(["", line])
     return "\n".join(lines)
+
+
+# retrieval bookkeeping ("关键词搜索命中；标题含 X") is not a reason a reader can use
+_MECHANICAL_REASON = re.compile(r"检索得到|搜索命中|标题含")
+_PLACEHOLDER = re.compile(r"只读到摘要|^见原文|请看下方原文|^（含具体数字|^片段未给出|^原文未(?:给出|说明)|^未(?:给出|提及|说明)")
 
 
 def _field_line(result, card, name, label, safe: Callable[[str], str], ref_labels=None) -> str:
     field = getattr(card, name)
     if field is None or not field.verified or not (field.text or "").strip():
         return ""  # nothing verified: leave the field out instead of printing a placeholder
+    if _PLACEHOLDER.search(field.text.strip()):
+        return ""  # "见原文 / 请看下方原文 / 片段未给出…" says nothing
     return f"- {label}：{safe(field.text)}{_badge(result, card.paper_key, f'card#{name}', safe, ref_labels)}"
 
 
@@ -162,12 +186,11 @@ def _rejected(result: PaperScoutResult, safe: Callable[[str], str]) -> str:
     rows = list(result.rejected_preview or [])
     if not rows:
         return ""
-    lines = [f"<details><summary>没选的论文和原因（{len(rows)}）</summary>"]
+    lines = [f"#### 没选的论文和原因（{len(rows)}）", "", "| 论文 | 原因 |", "|:---|:---|"]
     for row in rows:
-        title = safe(str(row.get("title") or ""))
-        reason = safe(str(row.get("reason_zh") or row.get("reason_code") or ""))
-        lines.append(f"- {title} — {reason}")
-    lines.append("</details>")
+        title = _cell(safe, str(row.get("title") or ""))
+        reason = _cell(safe, str(row.get("reason_zh") or row.get("reason_code") or ""))
+        lines.append(f"| {title} | {reason} |")
     return "\n".join(lines)
 
 
@@ -198,3 +221,9 @@ def _repo_name(url: str) -> str:
     if tail.lower().endswith(".git"):
         tail = tail[:-4]
     return tail or url
+
+
+def _has_fact(text: str | None) -> bool:
+    from .final_polish import is_concrete
+
+    return bool(text) and is_concrete(text)

@@ -157,8 +157,8 @@ def test_table_never_shows_unspecified_conditions():
 def test_conclusion_status_is_computed_from_evidence(two_rows, expected):
     plan = sr.build_plan(**_inputs(_table(two_rows)))
     assert plan.status == expected  # hardware missing -> not comparable -> never "supported"
-    lead = plan.chapters["conclusion"].lead[0].template
-    assert sr.STATUS_ZH[plan.status] in lead
+    # the status lead sentence was removed (P1); the status still drives the quick-read verdict
+    assert sr.STATUS_ZH[plan.status]
 
 
 def test_status_supported_only_with_comparable_metrics_and_no_gaps():

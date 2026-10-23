@@ -39,12 +39,14 @@ def test_initial_skill_versions_and_allowlists() -> None:
             "research_read.search_repositories@1",
             "task_manage.find_tasks@1",
             "source_read.search_sources@1",
+            "source_read.ask_papers@1",
         }
     )
     assert catalog.get("evidence-qa", "1").allowed_tools == frozenset(
         {
             "task_manage.find_tasks@1",
             "source_read.search_sources@1",
+            "source_read.ask_papers@1",
             "research_read.list_evidence@1",
             "research_read.search_repositories@1",
             "research_read.get_artifacts@1",

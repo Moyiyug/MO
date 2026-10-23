@@ -756,6 +756,8 @@ class SlotRepairBatch(BaseModel):
 class SlotVerbalization(BaseModel):
     """JSON answer of the ``section_verbalize`` stage. Forgiving: trims instead of failing."""
 
+    # P3 (2026-10-23): chapter heading written from this chapter's own slots; server-checked
+    title: str | None = None
     lead: list[SlotSentence] = Field(default_factory=list, max_length=3)
     paragraphs: list[SlotParagraph] = Field(default_factory=list, max_length=4)
     _truncated: bool = PrivateAttr(default=False)  # provider stopped at the token limit

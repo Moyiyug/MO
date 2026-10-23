@@ -25,11 +25,12 @@ from ..storage.tables import ReportRegenerationPlanTable
 
 
 # A rewritten chapter is not one call: the pipeline also spends a few calls per operation
-# (outline, comparison table, batched slot repair, claim stance check + recheck, final polish)
+# (outline, comparison table, batched slot repair, claim stance check + recheck, final polish,
+# and since Phase B the targeted-rewrite pass; a section rerun also re-polishes the whole report)
 # and may repair a chapter once. One call per chapter (the old proposal) ran a normal full
 # regeneration out of budget (REPORT_BUDGET_EXHAUSTED) before the last chapters were written.
-REGEN_FIXED_CALLS_FULL = 8
-REGEN_FIXED_CALLS_SECTION = 5
+REGEN_FIXED_CALLS_FULL = 10
+REGEN_FIXED_CALLS_SECTION = 14
 REGEN_CALLS_PER_SECTION = 2
 REGEN_MAX_LOGICAL_CALLS = 48
 REGEN_MAX_TRANSPORT_ATTEMPTS = 96

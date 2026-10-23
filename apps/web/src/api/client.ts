@@ -1,6 +1,8 @@
 const BASE = import.meta.env.VITE_API_BASE_URL as string | undefined
 
 export const DEFAULT_API_TIMEOUT_MS = 10_000
+/** Report/section/artifact regeneration runs model calls synchronously (typically 40-90 s). */
+export const REGENERATION_TIMEOUT_MS = 15 * 60_000
 
 if (!BASE) {
   console.warn(

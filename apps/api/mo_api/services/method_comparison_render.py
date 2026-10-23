@@ -97,7 +97,7 @@ def render_comparison_markdown(
         out.append(
             "> 现有资料没有给出可核对的"
             + "、".join(COLUMN_TITLES_ZH[c] for c in empty_metrics)
-            + "数字，表中暂不列出这些列；需要时可按验证计划自行补测。"
+            + "数字，表中不列这些列。"
         )
     notes = [n for n in table.comparability if not n.comparable]
     if notes:
@@ -114,15 +114,27 @@ def render_comparison_markdown(
                 for c in table.conflicts
             )
         )
-    if table.scenarios:
+    # a scenario line is kept only when it says why (concrete rationale) or cites evidence;
+    # "场景：X。" alone repeats the table
+    scenarios = [s for s in table.scenarios
+                 if _concrete_rationale(s.rationale) or any(e in reader_ref for e in s.evidence_ids)]
+    if scenarios and len(table.rows) > 1:  # one method: "pick X" for every scenario says nothing
         names = {r.method_id: r.name for r in table.rows}
         out.append(
-            "**按场景的建议**\n"
+            "#### 按场景的建议\n\n"
             + "\n".join(
-                f"- {_cell_text(safe(s.scenario))}：{'、'.join(_cell_text(safe(names.get(m, m))) for m in s.method_ids)}。{_cell_text(safe(s.rationale))}"
+                f"- {_cell_text(safe(s.scenario))}：{'、'.join(_cell_text(safe(names.get(m, m))) for m in s.method_ids)}。{_cell_text(safe(s.rationale)) if _concrete_rationale(s.rationale) else ''}"
                 + "".join(f"[{reader_ref[e]}]" for e in s.evidence_ids if e in reader_ref)
                 + (f"（注意：{_cell_text(safe(s.caveat))}）" if s.caveat else "")
-                for s in table.scenarios
+                for s in scenarios
             )
         )
     return "\n\n".join(out)
+
+
+def _concrete_rationale(text: str | None) -> bool:
+    """A scenario rationale is printed only when it carries a number, a code name or a metric;
+    "证据显示该仓库…" restates the recommendation."""
+    from .final_polish import is_concrete
+
+    return bool(text) and not re.match(r"证据(仅|只)(描述|说明|给出)", text) and is_concrete(text)

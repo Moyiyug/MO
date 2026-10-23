@@ -25,6 +25,13 @@ from mo_api.tests.unit.test_reader_report_pipeline import (
 
 pytestmark = pytest.mark.write_first
 
+@pytest.fixture(autouse=True)
+def _keep_all_chapters(monkeypatch):
+    """These fixtures carry one fact per chapter; folding thin chapters (P1) is covered in
+    test_slot_report, so keep all eight chapters here to exercise the per-chapter paths."""
+    monkeypatch.setattr("mo_api.services.slot_report.fold_thin_chapters", lambda plan: [])
+
+
 PAID = {"outline_candidate", "outline_repair", "section_verbalize", "section_verbalize_repair", "section_verbalize_repair_batch", "final_polish", "claim_stance_check",
         "method_comparison_table_fill", "method_comparison_table_translate"}
 
@@ -183,7 +190,7 @@ async def test_slot_flow_is_bounded_and_rejects_bad_model_sentences(engine, slot
     status_zh = {"supported": "证据支持", "conditional": "有条件成立", "insufficient": "无法下结论"}
     status = getattr(snapshot.conclusion_status, "value", snapshot.conclusion_status)
     assert trace["conclusion_status"] == status
-    assert f"结论状态：{status_zh[status]}" in snapshot.markdown
+    assert (f"结论状态：{status_zh[status]}" in snapshot.markdown) == (status == "insufficient")
     assert not any(other in snapshot.markdown for key, other in status_zh.items() if key != status)
     assert any("REPORT_SLOT " in r.getMessage() for r in caplog.records)
 

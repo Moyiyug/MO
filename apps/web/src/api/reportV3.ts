@@ -20,7 +20,7 @@ import type {
 } from '@/types'
 
 import { artifactKeys } from './artifacts'
-import { api } from './client'
+import { api, REGENERATION_TIMEOUT_MS } from './client'
 import { reportKeys } from './report'
 import { taskKeys } from './tasks'
 
@@ -93,6 +93,8 @@ export function regenerateReportSection(
   return api<RegenerationResult>(
     `${taskReportPath(taskId)}/sections/${encodeURIComponent(sectionKey)}/regenerate`,
     { method: 'POST', body: JSON.stringify(payload) },
+    undefined,
+    REGENERATION_TIMEOUT_MS,
   )
 }
 

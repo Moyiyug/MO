@@ -28,6 +28,13 @@ from mo_api.services.mechanism_render import _mermaid_for_path, render_mechanism
 from mo_api.tests.unit.test_slot_pipeline import SlotStages, _run
 
 
+@pytest.fixture(autouse=True)
+def _keep_all_chapters(monkeypatch):
+    """These fixtures carry one fact per chapter; folding thin chapters (P1) is covered in
+    test_slot_report, so keep all eight chapters here to exercise the per-chapter paths."""
+    monkeypatch.setattr("mo_api.services.slot_report.fold_thin_chapters", lambda plan: [])
+
+
 def _step(step_id: str, order: int, phase: str = "build") -> MechanismStep:
     return MechanismStep(
         step_id=step_id,

@@ -15,7 +15,7 @@ import type {
   ResearchArtifact,
 } from '@/types'
 
-import { api } from './client'
+import { api, REGENERATION_TIMEOUT_MS } from './client'
 
 function taskArtifactsPath(taskId: string): string {
   return `/api/tasks/${encodeURIComponent(taskId)}/artifacts`
@@ -103,7 +103,7 @@ export function regenerateArtifact(
   return api<RegenerationResult>(`${artifactPath(taskId, artifactType)}/regenerate`, {
     method: 'POST',
     body: JSON.stringify(payload),
-  })
+  }, undefined, REGENERATION_TIMEOUT_MS)
 }
 
 export function useArtifactIndex(

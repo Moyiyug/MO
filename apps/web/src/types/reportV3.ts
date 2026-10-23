@@ -179,6 +179,8 @@ export interface ReportSectionV3 {
   comparison_table?: MethodComparisonTable | null
   /** 章节内引用编号（E01…）→ 证据 id；旧快照没有该字段。 */
   cited_evidence?: { ref: string; evidence_id: string }[]
+  /** 证据太少的章节已并入其他章节，读者端不显示（旧快照没有该字段）。 */
+  hidden?: boolean
 }
 
 export type PublicationLevel = 'reader_ready' | 'reader_ready_with_gaps' | 'blocked' | 'legacy'
