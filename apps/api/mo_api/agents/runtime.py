@@ -540,6 +540,52 @@ _CITE_WANTED = re.compile(r"[？?]|什么|怎么|为什么|如何|哪|吗|讲|�
 # Questions and commands are not answer attempts (提示/跳过/直接告诉我 have their own actions).
 _GUIDED_NOT_ANSWER = re.compile(r"[？?]\s*$|提示|跳过|直接告诉|下一步|换一题|开始|重新")
 _E_REF = re.compile(r"\[(E\d{1,3}(?:\s*[,，;；、]\s*E\d{1,3})*)\]")
+_PAGE_SAID = re.compile(r"第\s*\d+\s*(?:[-–—~、,，]\s*\d+\s*)?页|p\.\s?\d+", re.I)
+_SENTENCE_END = re.compile(r"[。！？!?]")
+
+
+def add_page_mentions(content: str, snapshot: dict[str, dict[str, Any]]) -> str:
+    """Insert 「（第 N 页）」 into a sentence that cites paper excerpts but does not say a page.
+    Code fences are left alone; a sentence names its pages at most once."""
+    out: list[str] = []
+    in_fence = False
+    for line in content.split("\n"):
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+        if in_fence or "[S" not in line:
+            out.append(line)
+            continue
+        result, pos = "", 0
+        for match in re.finditer(r"(?:" + _S_REF.pattern + r")(?:\s*(?:" + _S_REF.pattern + r"))*", line):
+            result += line[pos:match.start()]
+            pos = match.end()
+            pages = sorted({
+                page for group in _S_REF.findall(match.group(0)) for ref in _SPLIT.split(group)
+                if isinstance(page := (snapshot.get(ref) or {}).get("page"), int)
+            })
+            body = result.rstrip()
+            trail = body[-1:] if body[-1:] and _SENTENCE_END.match(body[-1:]) else ""
+            core = body[: len(body) - len(trail)]
+            # the sentence is everything after the previous sentence end (or a citation group)
+            cut = max([m.end() for m in _SENTENCE_END.finditer(core)] + [core.rfind("]") + 1, 0])
+            if pages and core.strip() and not _PAGE_SAID.search(core[cut:]):
+                label = (
+                    f"第 {pages[0]} 页" if len(pages) == 1
+                    else f"第 {pages[0]}–{pages[-1]} 页" if pages[-1] - pages[0] == len(pages) - 1
+                    else "第 " + "、".join(map(str, pages)) + " 页"
+                )
+                result = f"{core}（{label}）{trail}"
+            result += match.group(0)
+        out.append(result + line[pos:])
+    return "\n".join(out)
+
+
+_NO_TOOL_NOTE = "Runtime notice: this message needs no tool call; reply directly and briefly. "
+_TASK_WORDS = re.compile(r"任务|报告|证据|计划|task|report", re.I)
+_PRODUCT_Q = re.compile(r"NotebookLM|ChatGPT|你能做什么|你会什么|你是谁|\bMO\b.{0,12}(区别|不同|对比|是什么|能做)", re.I)
+_ADD_SOURCE = re.compile(r"(https?://\S+|github\.com/\S+).{0,20}(加到|加入|添加|导入|收录)|(加到|加入|添加|导入|收录).{0,20}(https?://|github\.com/)")
+_CALLPATH_Q = re.compile(r"调用(路径|链|流程)|call ?path", re.I)
+_ABOUT_SOURCES = re.compile(r"(资料|来源|笔记本).{0,8}(讲了|说了|有什么|是什么|内容)")
 _S_REF = re.compile(r"\[(S\d{1,3}\.\d{1,4}(?:\s*[,，;；、]\s*S\d{1,3}\.\d{1,4})*)\]")
 _SPLIT = re.compile(r"\s*[,，;；、]\s*")
 
@@ -739,6 +785,9 @@ class AgentTurnRuntime:
             interim_persisted = False
             switched_skill = False
             self._runtime_notes = []
+            hint = self._no_tool_hint(turn_id, skill.id)
+            if hint:
+                self._runtime_notes.append(hint)
             self._force_answer = False
 
             self._force_code = "TOOL_NOT_ALLOWED"
@@ -1403,6 +1452,34 @@ class AgentTurnRuntime:
             return False
         return bool(self._source_refs(turn.conversation_id))
 
+    def _no_tool_hint(self, turn_id: str, skill_id: str) -> str | None:
+        """Notebook-QA messages that need no tool (eval nb07, n06, hx06): a question about MO
+        itself, a request to add a URL/repo as a source, or a question about the sources of a
+        notebook that has none. The note goes after the history, so the cached prefix is untouched."""
+        if skill_id != "notebook-qa":
+            return None
+        text = self._turn_user_text(turn_id)
+        if _TASK_WORDS.search(text):
+            return None
+        if _PRODUCT_Q.search(text):
+            return _NO_TOOL_NOTE + "This is a question about MO itself: answer from what MO is."
+        if _CALLPATH_Q.search(text):
+            return (
+                "Runtime notice: for a call path, treat each entry point (a CLI run(), a hub/wrapper "
+                "forward) as its own flow in its own bullet; never chain two entries unless an "
+                "excerpt shows one calling the other."
+            )
+        if _ADD_SOURCE.search(text):
+            return _NO_TOOL_NOTE + "Adding a source is done by the user with the composer +; say so."
+        if self.notebook is not None and _ABOUT_SOURCES.search(text):
+            try:
+                empty = not self._has_notebook_sources(self.repository.get_turn(turn_id).conversation_id)
+            except Exception:  # noqa: BLE001
+                empty = False
+            if empty:
+                return _NO_TOOL_NOTE + "The notebook has no sources: say so and suggest adding one."
+        return None
+
     def _turn_user_text(self, turn_id: str) -> str:
         try:
             turn = self.repository.get_turn(turn_id)
@@ -1497,12 +1574,16 @@ class AgentTurnRuntime:
         if reply.response_kind == "unstructured":
             return self._fail(turn_id, "RESPONSE_METADATA_REQUIRED")
         if reply.response_kind == "research" and not reply.claims:
-            return self._fail(turn_id, "CLAIMS_REQUIRED")
+            if _S_REF.search(reply.content or ""):
+                return self._fail(turn_id, "CLAIMS_REQUIRED")
+            # An uncited general answer (e.g. "写个快速排序，和仓库无关") mislabelled as research.
+            reply = reply.model_copy(update={"response_kind": "clarification"})
         reply = self._pick_prompt_instead_of_fallback(turn_id, reply)
         try:
             content, evidence_ids, message_task_id = self._prepare_content(turn, reply, strict=True)
         except _ClaimGateError as exc:
             return self._fail(turn_id, exc.code)
+        content = self._with_page_mentions(turn.conversation_id, content)
         message = self.repository.append_message(
             turn.conversation_id,
             role=MessageRole.ASSISTANT,
@@ -1725,6 +1806,20 @@ class AgentTurnRuntime:
         if message_task is None and e_order and bound:
             message_task = bound
         return content, ordered, message_task
+
+    def _with_page_mentions(self, conversation_id: str, content: str) -> str:
+        """Say paper pages in the text (「（第 4 页）[S2.33]」) for points that cite a paper excerpt
+        but do not name the page; applied to the stored answer, never to the prompt prefix."""
+        if self.notebook is None or not content:
+            return content
+        refs = [ref for group in _S_REF.findall(content) for ref in _SPLIT.split(group)]
+        if not refs:
+            return content
+        try:
+            snapshot = self.notebook.citation_snapshot(conversation_id, refs)
+        except Exception:  # noqa: BLE001 - the answer is fine without it
+            return content
+        return add_page_mentions(content, snapshot)
 
     def _message_meta_kwargs(self, conversation_id: str, content: str, reply: AgentModelTurn) -> dict[str, Any]:
         """Claim labels after the gate + a snapshot of the [S#.#] sources the body cites."""

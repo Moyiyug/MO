@@ -121,3 +121,23 @@ def test_not_done_reproduction_wording_regex() -> None:
     assert not keeps("报告缺少实测数据") and not keeps("该任务无同条件实测数据") and not keeps("loss 在 ComputeLoss 里计算")
     assert _NOT_DONE_WORDS.search("静态评估给出 ultralytics 复现难度 0.53，这些是推断值而非实测")
     assert not _NOT_DONE_WORDS.search("已经复现成功")
+
+
+def test_add_page_mentions() -> None:
+    from mo_api.agents.runtime import add_page_mentions as f
+
+    snap = {"S2.33": {"page": 4}, "S2.4": {"page": 5}, "S2.5": {"page": 6}, "S1.13": {"path": "a.h"}}
+    assert f("层号公式出现在插入算法中。[S2.33]", snap) == "层号公式出现在插入算法中（第 4 页）。[S2.33]"
+    assert f("论文第 4 页给出公式 [S2.33]", snap) == "论文第 4 页给出公式 [S2.33]"
+    assert f("代码里这样写 [S1.13]", snap) == "代码里这样写 [S1.13]"
+    assert f("mL 取值 [S2.4][S2.5]", snap) == "mL 取值（第 5–6 页）[S2.4][S2.5]"
+    assert f("```\nx [S2.33]\n```", snap) == "```\nx [S2.33]\n```"
+
+
+def test_no_tool_hint_patterns() -> None:
+    from mo_api.agents.runtime import _ABOUT_SOURCES, _ADD_SOURCE, _PRODUCT_Q, _TASK_WORDS
+
+    assert _PRODUCT_Q.search("MO 和 NotebookLM 有什么区别？")
+    assert _ADD_SOURCE.search("帮我把 https://github.com/nmslib/hnswlib 加到笔记本里")
+    assert _ABOUT_SOURCES.search("这个笔记本里的资料讲了什么？")
+    assert not _PRODUCT_Q.search("hnswlib 里 ef 参数控制什么") and _TASK_WORDS.search("这份报告")

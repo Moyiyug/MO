@@ -492,7 +492,9 @@ _MACRO_NAME = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 _PLUMBING_NAME = re.compile(
     r"^_?(re)?(alloc|allocate|resize|reserve|free|lock|unlock|grow)|(?-i:^\w*?(Validate|validate|Check|check)(?:[A-Z]|_[a-z]))"
     # Re-reading the configuration each iteration (this->Configure()) is setup, not the algorithm.
-    r"|(?-i:^(Configure|LoadConfig|SaveConfig|Initialize[A-Z]\w*)$)", re.I
+    r"|(?-i:^(Configure|LoadConfig|SaveConfig|Initialize[A-Z]\w*)$)"
+    # Python run-dir / device / logging setup (yolov5 detect.run -> increment_path) is not the path.
+    r"|(?-i:^(increment_path|select_device|print_args|colorstr|check_\w+|set_logging|init_seeds)$)", re.I
 )
 _PY_SETUP_NAME = re.compile(r"^_?(add_valid|add_data|set_|reset_|free_|init_|update_params)")
 _LIB_CALL = re.compile(r"\b_?LIB\.\w+\s*\(")
@@ -735,6 +737,18 @@ def template_dispatch(ref: Reference, caller: Definition, src: RepoSource) -> li
 
 
 _TEMPLATE_CALL = re.compile(r"^template\s+(\w+)\s*(?:<.*>)?$")
+
+
+def _untyped_py_method(ref: Reference, caller: Definition, resolved: list[Definition]) -> bool:
+    """A Python call on an attribute of unknown type (``self.net.forward``) that the name
+    matches in several unrelated classes: nothing ties it to any of them."""
+    if caller.language != "python":
+        return False
+    receiver = (ref.receiver or "").strip()
+    if not receiver or receiver in {"self", "cls", "super()"}:
+        return False
+    owners = {_owner(d.qualname) for d in resolved if d.kind != "class"}
+    return len(owners) >= 3
 
 
 def _own_calls(index: SymbolIndex, item: Definition) -> list[Reference]:
@@ -1005,6 +1019,10 @@ def trace_path(
                                 descend_ok.add(ordered[0].qualname)
                             pairs.append((ref, ordered[0]))
                             continue
+                if _untyped_py_method(ref, item, resolved):
+                    # self.net.forward(im) on a cv2.dnn net: the name alone matches every
+                    # nn.Module.forward in the repo (AutoShape.forward), which is not this call.
+                    continue
                 if ambiguous_resolution(ref, item, resolved, src):
                     receiver = (ref.receiver or "").strip()
                     if (
@@ -1065,7 +1083,7 @@ def trace_path(
             # DetectMultiBackend.forward also dispatches to TF/ONNX export backends: not the path.
             pairs = [pair for pair in pairs if not _side_py(pair[1].path)]
         # Allocation/resize helpers go last so the algorithm (two_means) gets the budget.
-        algo = [pair for pair in pairs if not _PLUMBING_NAME.search(pair[1].qualname.rsplit("::", 1)[-1])]
+        algo = [pair for pair in pairs if not _PLUMBING_NAME.search(pair[1].qualname.rsplit("::", 1)[-1].rsplit(".", 1)[-1])]
         if algo:
             pairs = algo
         kept = [
@@ -1114,6 +1132,11 @@ def trace_path(
         # With little budget left, follow the core callee down (create_split -> two_means)
         # instead of spending the last slot on light siblings (side, _split_imbalance) - but
         # only when the next level down outweighs every sibling it would cost.
+        # model(im) called three times (warmup, augment, plain) is one hand-off, not three.
+        unique: dict[str, tuple] = {}
+        for pair in kept:
+            unique.setdefault(pair[1].qualname, pair)
+        kept = list(unique.values())
         width = 3
         room = budget.room()
         if 1 < room <= 3 and len(kept) >= room:
