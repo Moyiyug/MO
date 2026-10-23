@@ -86,7 +86,7 @@ export function TaskListView() {
 
   const isEmpty = (tasksQuery.data?.length ?? 0) === 0
   const guide = PAGE_GUIDE_COPY.history
-  const all = tasksQuery.data ?? []
+  const all = useMemo(() => tasksQuery.data ?? [], [tasksQuery.data])
   const counts = useMemo(() => {
     const next: Partial<Record<TaskStatusFilter, number>> = { all: all.length }
     for (const task of all) {

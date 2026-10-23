@@ -1,6 +1,7 @@
 import { Navigate, useParams } from 'react-router-dom'
 
-import { isSettingsSection, SettingsView } from '@/features/settings/SettingsView'
+import { isSettingsSection } from '@/features/settings/settingsSections'
+import { SettingsView } from '@/features/settings/SettingsView'
 import { routePaths } from '@/app/routePaths'
 
 export function SettingsRoute() {
