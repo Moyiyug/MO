@@ -9,6 +9,8 @@ export interface TaskPermissions {
   max_runtime_minutes: number
 }
 
+export type ResearchMode = 'repo' | 'paper_only'
+
 export interface TaskCreateRequest {
   goal: string
   /** F-015：可选；留空则由 RepoDiscovery 自动发现热门相关仓库 */
@@ -17,6 +19,9 @@ export interface TaskCreateRequest {
   output_language?: OutputLanguage
   template?: string | null
   permissions?: TaskPermissions
+  research_mode?: ResearchMode
+  proposal_id?: string | null
+  research_contract?: Record<string, unknown>
 }
 
 export interface TaskBlocking {
@@ -37,6 +42,9 @@ export interface TaskResponse {
   output_language: OutputLanguage
   template: string | null
   permissions: TaskPermissions
+  research_mode?: ResearchMode
+  proposal_id?: string | null
+  research_contract?: Record<string, unknown>
   created_at: string
   updated_at: string
   blocking?: TaskBlocking | null

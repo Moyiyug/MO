@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
+from ...services.research_directives import build_directives, clarifying_questions as clarifying_questions_for
 from ...models.enums import PlanStepStatus, PlanStepTool, RiskLevel
 from ...models.plan import (
     DEFAULT_RUBRIC_WEIGHTS,
@@ -99,22 +100,35 @@ def build_plan_from_state(state: MOState) -> Plan:
     if not candidates and not repo_urls:
         unknowns.append("未发现候选仓库且未提供仓库 URL，请补充仓库或调整研究目标")
 
-    if repo_count > 1 and "comparison_focus" not in answers:
-        clarifying_questions.append(
-            {
-                "id": "comparison_focus",
-                "question": "多个仓库的对比重点是什么？（如可复现性、工程成熟度、研究价值）",
-                "options": ["可复现性", "工程成熟度", "研究价值", "综合对比"],
-                "answer": answers.get("comparison_focus"),
-                "required": True,
-            }
-        )
-
-    if not paper_urls:
+    research_mode = state.get("research_mode") or "repo"
+    contract = dict(state.get("research_contract") or {})
+    sources = dict(state.get("clarification_sources") or {})
+    if research_mode == "paper_only":
+        # Papers are the research object: no repository gate, no repo unknowns.
+        unknowns = [u for u in unknowns if "仓库" not in u]
+        if not paper_urls and not allow_web:
+            unknowns.append("仅论文模式：未提供论文链接且未开启联网检索，将只用公开学术索引按研究目标检索")
+        task_summary = f"{goal}（仅论文：{len(paper_urls)} 篇种子论文/文档）"
+        confirmed_context[1] = f"研究对象: 仅论文（{len(paper_urls)} 篇种子）"
+    elif not paper_urls:
         unknowns.append("未提供论文/文档链接，论文关系可能无法完全确认")
-
-    if answers.get("comparison_focus"):
-        confirmed_context.append(f"对比重点: {answers['comparison_focus']}")
+    if contract.get("research_question"):
+        confirmed_context.insert(1, f"研究问题: {contract['research_question']}")
+    clarifying_questions = clarifying_questions_for(
+        template=state.get("template"),
+        research_mode=research_mode,
+        repo_count=repo_count,
+        answers=answers,
+        sources=sources,
+        contract=contract,
+    )
+    directives, confirmed_lines, assumptions = build_directives(
+        clarifying_questions, research_mode=research_mode, contract=contract
+    )
+    confirmed_context.extend(confirmed_lines)
+    # Defaults are stated, not hidden: they reach the brief and the report boundaries.
+    confirmed_context.extend(assumptions)
+    unknowns.extend(str(u) for u in (contract.get("unknowns") or []))
 
     steps: list[PlanStep] = []
     prev_id: str | None = None
@@ -125,7 +139,9 @@ def build_plan_from_state(state: MOState) -> Plan:
         steps.append(_step(step_id, node_id, depends_on=depends, **kwargs))
         prev_id = step_id
 
-    add(
+    paper_only = research_mode == "paper_only"
+    if not paper_only:
+      add(
         "step_repo_ingest",
         node_id="repo_ingest",
         title="仓库调研",
@@ -134,8 +150,8 @@ def build_plan_from_state(state: MOState) -> Plan:
         risk_level=RiskLevel.MEDIUM if not allow_clone else RiskLevel.LOW,
         requires_approval=not allow_clone,
         expected_outputs=["RepoCard", "file_tree_summary"],
-    )
-    add(
+      )
+      add(
         "step_code_understanding",
         node_id="code_understanding",
         title="代码理解",
@@ -144,11 +160,11 @@ def build_plan_from_state(state: MOState) -> Plan:
         risk_level=RiskLevel.LOW,
         requires_approval=False,
         expected_outputs=["entrypoints", "module_map"],
-    )
+      )
     add(
         "step_paper_research",
         node_id="paper_research",
-        title="论文与资料补充",
+        title="文献调研" if paper_only else "论文与资料补充",
         description=(
             "基于用户提供的论文链接与 README 关联资料进行补充调研；"
             + ("已允许联网搜索背景资料" if allow_web else "未开启联网搜索，只读取已有资料和公开学术索引")
@@ -159,7 +175,8 @@ def build_plan_from_state(state: MOState) -> Plan:
         requires_approval=False,
         expected_outputs=["paper_context", "material_classification"],
     )
-    add(
+    if not paper_only:
+      add(
         "step_repro_eval",
         node_id="reproducibility",
         title="复现评估",
@@ -168,9 +185,9 @@ def build_plan_from_state(state: MOState) -> Plan:
         risk_level=RiskLevel.LOW,
         requires_approval=False,
         expected_outputs=["ReproducibilityScore"],
-    )
+      )
 
-    if repo_count > 1:
+    if not paper_only and repo_count > 1:
         add(
             "step_comparison",
             node_id="comparison_builder",
@@ -182,7 +199,7 @@ def build_plan_from_state(state: MOState) -> Plan:
             expected_outputs=["comparison_matrix"],
         )
 
-    if allow_smoke:
+    if allow_smoke and not paper_only:
         add(
             "step_sandbox",
             node_id="sandbox_runner",
@@ -226,8 +243,11 @@ def build_plan_from_state(state: MOState) -> Plan:
         report_rubric=ReportRubric(weights=dict(DEFAULT_RUBRIC_WEIGHTS)),
         risk_summary=risk_summary,
         approval_required=True,
-        repo_candidates=candidates,
-        discovery_note=discovery_note,
+        repo_candidates=[] if paper_only else candidates,
+        discovery_note=None if paper_only else discovery_note,
+        research_mode=research_mode,
+        research_directives=directives,
+        assumptions=assumptions,
         created_at=datetime.now(timezone.utc),
     )
 

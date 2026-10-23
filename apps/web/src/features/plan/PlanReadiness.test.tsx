@@ -73,3 +73,18 @@ describe('derivePlanReadiness', () => {
     ).toEqual({ blocker: null, primaryAction: 'open_workflow' })
   })
 })
+
+describe('paper-only readiness (M2)', () => {
+  it('does not require repositories for paper_only tasks', () => {
+    expect(
+      derivePlanReadiness({
+        status: 'WAITING_USER_APPROVAL',
+        persistedRepoCount: 0,
+        locallySelectedRepoCount: 0,
+        missingRequiredClarifications: 0,
+        rubricValid: true,
+        researchMode: 'paper_only',
+      }),
+    ).toEqual({ blocker: null, primaryAction: 'approve_plan' })
+  })
+})

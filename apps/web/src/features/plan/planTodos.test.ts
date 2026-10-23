@@ -50,7 +50,7 @@ describe('buildPlanTodos', () => {
     expect(todos[2]).toMatchObject({
       id: 'weights',
       state: 'todo',
-      summary: '权重之和必须等于 1.00',
+      summary: '权重需为非负数且至少一项大于 0（会自动归一化）',
       required: false,
     })
   })

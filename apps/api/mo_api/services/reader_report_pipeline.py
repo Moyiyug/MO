@@ -117,6 +117,14 @@ def attach_cited_evidence(snapshot, packets):
     return snapshot.model_copy(update={"sections": sections})
 
 
+
+def _gap_template(task) -> str:
+    """Paper-only reports have no repository evidence; their gap threshold is literature_review (0.40)."""
+    if getattr(task, "research_mode", "repo") == "paper_only":
+        return "literature_review"
+    return task.template or "research_landscape"
+
+
 class ReaderReportPipelineError(RuntimeError):
     """A safe orchestration failure that requires an explicit recovery action."""
 
@@ -3492,7 +3500,7 @@ class ReaderReadyReportPipeline:
         )
         pre_rate = wf.support_rate(claims, verdicts)
         max_gap = gap_ratio_for(
-            self.context.task.template or "research_landscape",
+            _gap_template(self.context.task),
             overrides=settings.report_gap_ratio_by_template,
             default=settings.report_gap_ratio_default,
         )
@@ -3705,7 +3713,7 @@ class ReaderReadyReportPipeline:
         # kept "insufficient" sentences still count as ledger gaps: never keep so many that the
         # gap gate blocks the whole report -- past the cap they fall back to their templates
         keep_cap = int(gap_ratio_for(
-            self.context.task.template or "research_landscape",
+            _gap_template(self.context.task),
             overrides=settings.report_gap_ratio_by_template,
             default=settings.report_gap_ratio_default,
         ) * len(claims) * 0.5)
@@ -3775,7 +3783,7 @@ class ReaderReadyReportPipeline:
             self._comparison_table = table2.model_copy(update={"comparability": comparability(table2)})
             claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
         max_gap = gap_ratio_for(
-            self.context.task.template or "research_landscape",
+            _gap_template(self.context.task),
             overrides=settings.report_gap_ratio_by_template,
             default=settings.report_gap_ratio_default,
         )
@@ -4615,7 +4623,7 @@ class ReaderReadyReportPipeline:
                 verdicts,
                 allow_gaps=get_settings().report_gap_publication_enabled,
                 max_gap_ratio=gap_ratio_for(
-                    self.context.task.template or "research_landscape",
+                    _gap_template(self.context.task),
                     overrides=get_settings().report_gap_ratio_by_template,
                     default=get_settings().report_gap_ratio_default,
                 ),
@@ -4649,7 +4657,7 @@ class ReaderReadyReportPipeline:
                         verdicts,
                         allow_gaps=get_settings().report_gap_publication_enabled,
                         max_gap_ratio=gap_ratio_for(
-                            self.context.task.template or "research_landscape",
+                            _gap_template(self.context.task),
                             overrides=get_settings().report_gap_ratio_by_template,
                             default=get_settings().report_gap_ratio_default,
                         ),

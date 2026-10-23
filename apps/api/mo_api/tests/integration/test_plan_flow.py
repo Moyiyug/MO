@@ -47,7 +47,7 @@ async def test_clarifications_then_approval(client, created_task_id) -> None:
         json={"answers": [{"question_id": "comparison_focus", "answer": "可复现性"}]},
     )
     assert clar.status_code == 200
-    assert clar.json()["confirmed_context"][-1].startswith("对比重点")
+    assert any(c.startswith("对比重点: 可复现性") for c in clar.json()["confirmed_context"])
 
     task = await client.get(f"/api/tasks/{created_task_id}")
     assert task.json()["status"] == "WAITING_USER_APPROVAL"
@@ -258,3 +258,39 @@ async def test_executing_replan_pauses_and_resumes_from_checkpoint(
         ]
         assert len(completed_repo_ingest) == 1
         assert PendingInterruptRepository(session).get_active(task_id) is None
+
+
+async def test_unknown_answer_falls_back_to_default(client, created_task_id) -> None:
+    """不知道 → 采用默认值: an empty submission never blocks; the default is an assumption."""
+    await client.post(f"/api/tasks/{created_task_id}/plan")
+    clar = await client.post(f"/api/tasks/{created_task_id}/clarifications", json={"answers": []})
+    assert clar.status_code == 200
+    body = clar.json()
+    assert body["research_directives"]["comparison_focus"] == "综合对比"
+    assert any("对比重点: 综合对比（默认值" in a for a in body["assumptions"])
+    task = await client.get(f"/api/tasks/{created_task_id}")
+    assert task.json()["status"] == "WAITING_USER_APPROVAL"
+
+
+async def test_paper_only_task_plans_without_repositories(client) -> None:
+    created = await client.post(
+        "/api/tasks",
+        json={
+            "goal": "综述扩散模型少步采样方法",
+            "research_mode": "paper_only",
+            "paper_urls": ["https://arxiv.org/abs/2206.00927"],
+            "research_contract": {"research_question": "10 步内哪种采样器 FID 最好？"},
+        },
+    )
+    assert created.status_code in (200, 201), created.text
+    task_id = created.json()["task_id"]
+    assert (await client.get(f"/api/tasks/{task_id}")).json()["research_mode"] == "paper_only"
+    plan = await client.post(f"/api/tasks/{task_id}/plan")
+    assert plan.status_code == 200
+    body = plan.json()
+    assert body["research_mode"] == "paper_only"
+    assert body["repo_candidates"] == []
+    assert "repo_ingest" not in [s["node_id"] for s in body["proposed_steps"]]
+    assert body["research_directives"]["research_question"].startswith("10 步内")
+    task = await client.get(f"/api/tasks/{task_id}")
+    assert task.json()["status"] == "WAITING_USER_APPROVAL"

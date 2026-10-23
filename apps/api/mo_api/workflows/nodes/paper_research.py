@@ -86,24 +86,43 @@ async def _classify_material(
     return _parse_classification(raw)
 
 
-def _build_deep_research_questions(goal: str, repo_names: list[str]) -> list[str]:
+def _build_deep_research_questions(
+    goal: str,
+    repo_names: list[str],
+    *,
+    directives: dict | None = None,
+) -> list[str]:
     """构建深度研究多问题集（PRD F-006）。
 
     Questions target what a reader comparing paper and code needs: method,
     reported numbers with their conditions, implementation knobs, limits.
     The goal question comes first when a goal exists.
     """
+    from ...services.research_directives import focus_question
+
+    directives = directives or {}
+    paper_only = directives.get("research_mode") == "paper_only"
     repos = "、".join(repo_names) if repo_names else "相关代码仓库"
     questions = [
         "论文提出的核心方法是什么？按步骤说明关键机制（结构、算法流程、关键公式），以及它要解决的问题。",
         "论文报告了哪些关键实验结果？给出数据集、评价指标、对比基线和具体数值，并说明这些结果成立的实验条件。",
-        f"如果要在 {repos} 的代码里对照论文实现，论文中哪些组件、超参数或默认设置最值得关注？它们各自控制什么权衡？",
+        (
+            "这些论文之间是什么关系（继承、改进、竞争、互补）？各自的适用条件有什么不同？"
+            if paper_only
+            else f"如果要在 {repos} 的代码里对照论文实现，论文中哪些组件、超参数或默认设置最值得关注？它们各自控制什么权衡？"
+        ),
         "论文自己指出了哪些局限、失效场景或适用前提？",
     ]
-    target = (goal or "").strip()
+    # Clarification answers take effect here: the user's focus is asked right after the goal.
+    focus = focus_question(directives)
+    if focus:
+        questions = [focus] + [q for q in questions if q[:6] != focus[:6]]
+    for item in directives.get("must_cover") or []:
+        questions.append(f"关于「{str(item)[:80]}」，论文给出了哪些证据？")
+    target = (directives.get("research_question") or goal or "").strip()
     if target:
         questions.insert(0, f"围绕「{target[:200]}」，论文提供了哪些直接相关的结论和证据？")
-    return questions
+    return questions[:7]
 
 
 _PAPERQA_CONCURRENCY = 3
@@ -472,7 +491,9 @@ async def paper_research(state: MOState) -> MOState:
     # PaperQA 多问题深度查询（PRD F-006 / F-009）
     if doc_paths:
         repo_names = [c.repo_name for c in repo_cards]
-        questions = _build_deep_research_questions(goal, repo_names)
+        questions = _build_deep_research_questions(
+            goal, repo_names, directives=state.get("research_directives") or {}
+        )
         try:
             paperqa_answers, qa_materials, qa_evidence_ids = await _query_paperqa_answers(
                 ctx,
@@ -548,7 +569,9 @@ async def paper_research(state: MOState) -> MOState:
 
     if allow_web and goal:
         try:
-            web_result = await ctx.web_adapter.research(goal)
+            web_result = await ctx.web_adapter.research(
+                str((state.get("research_directives") or {}).get("research_question") or goal)
+            )
             web_research_status = web_result.status
             web_diagnostic_codes = list(web_result.diagnostic_codes)
             fetched_pages = web_result.citable_page_count

@@ -16,7 +16,7 @@ export function RubricEditor({ weights, editable, onChange }: RubricEditorProps)
     <section aria-labelledby="rubric-title">
       <h2 id="rubric-title" className="text-base font-semibold">报告评分权重</h2>
       <p className={valid ? 'text-sm text-m3-ok' : 'text-sm text-m3-on-warn'}>
-        当前总和 {total.toFixed(2)}，批准前必须等于 1.00。
+        当前总和 {total.toFixed(2)}，按相对重要性填写即可，提交时自动归一化。
       </p>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         {Object.entries(weights).map(([key, value]) => (

@@ -16,6 +16,7 @@ export interface PlanTodoInput {
   locallySelectedRepoCount: number
   candidateCount: number
   rubricValid: boolean
+  researchMode?: 'repo' | 'paper_only'
 }
 
 function clarificationTodo(input: PlanTodoInput): PlanTodo {
@@ -84,12 +85,15 @@ function weightTodo(input: PlanTodoInput): PlanTodo {
   return {
     id: 'weights',
     title: '评分权重',
-    summary: '权重之和必须等于 1.00',
+    summary: '权重需为非负数且至少一项大于 0（会自动归一化）',
     state: 'todo',
     required: false,
   }
 }
 
 export function buildPlanTodos(input: PlanTodoInput): PlanTodo[] {
+  if (input.researchMode === 'paper_only') {
+    return [clarificationTodo(input), weightTodo(input)]
+  }
   return [clarificationTodo(input), repositoryTodo(input), weightTodo(input)]
 }

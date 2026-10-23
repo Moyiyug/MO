@@ -16,6 +16,11 @@ class MOState(TypedDict, total=False):
     template: str | None
     permissions: dict[str, Any]
     clarification_answers: dict[str, str]
+    clarification_sources: dict[str, str]  # question_id -> user | default
+    research_mode: str  # repo | paper_only
+    research_contract: dict[str, Any]
+    research_directives: dict[str, Any]
+    plan_assumptions: list[str]
     plan: dict[str, Any]
     pending_approval: dict[str, Any] | None
     errors: list[dict[str, Any]]

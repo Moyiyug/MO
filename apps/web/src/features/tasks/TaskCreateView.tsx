@@ -9,6 +9,7 @@ import { useMetaDefaults } from '@/api/meta'
 import { useCreateTask, useGeneratePlan } from '@/api/tasks'
 import { PAGE_GUIDE_COPY } from '@/lib/uiCopy'
 import { parseRepoUrls, validateRepoUrlList } from '@/lib/repoValidation'
+import type { ResearchMode } from '@/types/task'
 import {
   DEFAULT_PERMISSIONS,
   type OutputLanguage,
@@ -28,6 +29,7 @@ export function TaskCreateView() {
   const [goal, setGoal] = useState('')
   const [repoText, setRepoText] = useState('')
   const [paperText, setPaperText] = useState('')
+  const [researchMode, setResearchMode] = useState<ResearchMode>('repo')
   const [template, setTemplate] = useState('')
   const [outputLanguage, setOutputLanguage] = useState<OutputLanguage>('zh')
   const metaDefaults = useMetaDefaults()
@@ -48,7 +50,7 @@ export function TaskCreateView() {
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setFormError(null)
-    const repoUrls = parseRepoUrls(repoText)
+    const repoUrls = researchMode === 'paper_only' ? [] : parseRepoUrls(repoText)
     const repoError = validateRepoUrlList(repoUrls)
     if (repoError) {
       setFormError(repoError)
@@ -67,6 +69,7 @@ export function TaskCreateView() {
         output_language: outputLanguage,
         template: template.trim() || null,
         permissions,
+        research_mode: researchMode,
       })
       // 规划要调用模型，可能要二三十秒：不等它，先跳到计划页，那里会轮询到计划出现。
       generatePlan
@@ -130,8 +133,29 @@ export function TaskCreateView() {
             ))}
           </div>
 
+          <div className="m3-chips" role="radiogroup" aria-label="研究对象" data-testid="research-mode">
+            {([
+              ['repo', '仓库 + 论文'],
+              ['paper_only', '仅论文'],
+            ] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={researchMode === mode}
+                className={`m3-chip${researchMode === mode ? ' is-selected' : ''}`}
+                onClick={() => setResearchMode(mode)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {researchMode === 'paper_only' && (
+            <p className="m3-field-help">仅论文：不找仓库、不克隆，用论文链接或按研究目标检索公开学术索引，报告按文献综述的证据门槛（缺口上限 40%）。</p>
+          )}
+
           <div className="m3-create-two">
-            <div>
+            <div hidden={researchMode === 'paper_only'}>
               <div className="m3-field">
                 <label htmlFor="repo-urls">仓库链接（可选）</label>
                 <textarea

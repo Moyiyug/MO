@@ -337,6 +337,17 @@ def _candidate(request: ArtifactBuildRequest, artifact_type: ArtifactType, paylo
     )
 
 
+def _success_criteria(plan, fallback: str) -> list[str]:
+    """Clarified (or defaulted) success criteria replace the generic one."""
+    directives = getattr(plan, "research_directives", None) or {}
+    value = directives.get("success_criteria")
+    if isinstance(value, list) and value:
+        return [str(v) for v in value]
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    return [fallback]
+
+
 def _build_brief(request: ArtifactBuildRequest) -> ArtifactCandidate:
     context = request.context
     plan = context.plan
@@ -354,7 +365,7 @@ def _build_brief(request: ArtifactBuildRequest) -> ArtifactCandidate:
         ],
         inclusion_criteria=[copy["included_sources"]],
         exclusion_criteria=[copy["excluded_sources"]],
-        success_criteria=[copy["success_criterion"]],
+        success_criteria=_success_criteria(plan, copy["success_criterion"]),
         unknowns=list(plan.unknowns) if plan else [],
     )
     return _candidate(request, ArtifactType.RESEARCH_BRIEF, payload)

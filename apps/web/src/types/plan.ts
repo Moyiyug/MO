@@ -4,6 +4,7 @@ import type {
   RiskLevel,
 } from './enums'
 import type { RepoCandidate } from './repoDiscovery'
+import type { ResearchMode } from './task'
 
 export const DEFAULT_RUBRIC_WEIGHTS: Record<string, number> = {
   reproducibility: 0.3,
@@ -19,6 +20,11 @@ export interface ClarifyingQuestion {
   options: string[]
   answer: string | null
   required: boolean
+  /** Soft clarification: used when the user picks 不知道 */
+  recommended_answer?: string | null
+  why?: string | null
+  affects?: string[]
+  answer_source?: 'user' | 'default' | null
 }
 
 export interface PlanStep {
@@ -51,12 +57,16 @@ export interface Plan {
   risk_summary: string[]
   approval_required: boolean
   repo_candidates: RepoCandidate[]
+  research_mode?: ResearchMode
+  research_directives?: Record<string, unknown>
+  assumptions?: string[]
   created_at: string
 }
 
 export interface ClarificationAnswer {
   question_id: string
   answer: string
+  source?: 'user' | 'default'
 }
 
 export interface ClarificationsRequest {
@@ -100,5 +110,6 @@ export function rubricWeightsSum(weights: Record<string, number>): number {
 }
 
 export function isRubricValid(weights: Record<string, number>): boolean {
-  return Math.abs(rubricWeightsSum(weights) - 1.0) <= 0.01
+  // Weights are relative importance; the server normalizes any positive total.
+  return Object.values(weights).every((v) => v >= 0) && rubricWeightsSum(weights) > 0
 }

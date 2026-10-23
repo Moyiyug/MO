@@ -22,6 +22,8 @@ LEDGER_ADJUDICATED_CODES = frozenset(
 DEFAULT_GAP_RATIO = 0.35  # D6 confirmed incl. per-template numbers (2026-10-10)
 GAP_RATIO_BY_TEMPLATE = {
     "research_landscape": 0.40,
+    # Paper-only research (no repository object): user decision 2026-10-23.
+    "literature_review": 0.40,
     "experiment_planning": 0.35,
     "method_selection": 0.30,
     "reproduction_review": 0.25,

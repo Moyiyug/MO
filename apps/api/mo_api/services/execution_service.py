@@ -1091,6 +1091,14 @@ class ExecutionService:
                 ):
                     disabled_node_ids.append(step.node_id)
 
+        research_mode = getattr(task, "research_mode", "repo") or "repo"
+        if research_mode == "paper_only":
+            for node_id in ("repo_ingest", "code_understanding", "reproducibility", "sandbox_runner", "comparison_builder"):
+                if node_id not in disabled_node_ids:
+                    disabled_node_ids.append(node_id)
+        research_directives = dict(latest_plan.research_directives) if latest_plan else {}
+        research_directives.setdefault("research_mode", research_mode)
+
         return {
             "task_id": task_id,
             "goal": task.goal,
@@ -1100,6 +1108,10 @@ class ExecutionService:
             "template": task.template,
             "permissions": permissions,
             "disabled_node_ids": disabled_node_ids,
+            "research_mode": research_mode,
+            "research_contract": dict(getattr(task, "research_contract", None) or {}),
+            "research_directives": research_directives,
+            "plan_assumptions": list(latest_plan.assumptions) if latest_plan else [],
             "repo_cards": [],
             "evidence_items": [],
             "ingested_repos": [],

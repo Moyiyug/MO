@@ -157,6 +157,12 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       .map((candidate) => candidate.repo_url)
   }, [plan, repoSelection])
 
+  // Questions where the user chose 不知道 → 采用默认值 (sent with source=default).
+  const [defaultedIds, setDefaultedIds] = useState<string[]>([])
+  const answerClarification = (id: string, value: string, isDefault = false) => {
+    setClarificationAnswer(id, value)
+    setDefaultedIds((ids) => (isDefault ? [...new Set([...ids, id])] : ids.filter((x) => x !== id)))
+  }
   const missingClarifications = useMemo(
     () =>
       plan
@@ -172,6 +178,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
         missingRequiredClarifications: missingClarifications.length,
         rubricValid: isRubricValid(rubricWeights),
         blockingKind: task.blocking?.kind,
+        researchMode: task.research_mode ?? 'repo',
       })
     : null
   const workflowPath = routePaths.tasks.section(taskId, 'workflow')
@@ -188,6 +195,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
         locallySelectedRepoCount: selectedRepoUrls.length,
         candidateCount: candidates.length,
         rubricValid: isRubricValid(rubricWeights),
+        researchMode: task?.research_mode ?? 'repo',
       }),
     [
       candidates.length,
@@ -213,6 +221,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       locallySelectedRepoCount: selectedRepoUrls.length,
       candidateCount: candidates.length,
       rubricValid: isRubricValid(weights),
+      researchMode: task.research_mode ?? 'repo',
     }).find((item) => item.state === 'todo')
     setOpenTodo(firstOpen?.id ?? null)
   }, [candidates.length, plan, selectedRepoUrls.length, task])
@@ -260,10 +269,13 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       await submitClarifications.mutateAsync({
         taskId,
         payload: {
-          answers: Object.entries(clarificationAnswers).map(([question_id, answer]) => ({
-            question_id,
-            answer,
-          })),
+          answers: Object.entries(clarificationAnswers)
+            .filter(([, answer]) => answer.trim())
+            .map(([question_id, answer]) => ({
+              question_id,
+              answer,
+              source: defaultedIds.includes(question_id) ? 'default' : 'user',
+            })),
         },
       })
       toast.success('澄清已提交')
@@ -520,15 +532,18 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                       plan.clarifying_questions.map((question) => (
                         <div key={question.id} className="m3-plan-q">
                           <Label htmlFor={`question-${question.id}`}>
-                            {question.question}{question.required ? ' *' : ''}
+                            {question.question}{question.required && !question.recommended_answer ? ' *' : ''}
                           </Label>
+                          {question.why && (
+                            <p className="mt-1 text-xs text-[var(--mo-ink-muted)]">{question.why}</p>
+                          )}
                           {question.options.length > 0 ? (
                             <select
                               id={`question-${question.id}`}
                               className="m3-plan-select"
                               value={clarificationAnswers[question.id] ?? ''}
                               disabled={!clarificationEditable}
-                              onChange={(event) => setClarificationAnswer(question.id, event.target.value)}
+                              onChange={(event) => answerClarification(question.id, event.target.value)}
                             >
                               <option value="">请选择</option>
                               {question.options.map((option) => <option key={option}>{option}</option>)}
@@ -539,8 +554,28 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                               className="mt-2"
                               value={clarificationAnswers[question.id] ?? ''}
                               disabled={!clarificationEditable}
-                              onChange={(event) => setClarificationAnswer(question.id, event.target.value)}
+                              onChange={(event) => answerClarification(question.id, event.target.value)}
                             />
+                          )}
+                          {question.recommended_answer && (
+                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                              <button
+                                type="button"
+                                className="m3-chip"
+                                data-testid={`clarification-default-${question.id}`}
+                                disabled={!clarificationEditable}
+                                aria-pressed={defaultedIds.includes(question.id)}
+                                onClick={() => answerClarification(question.id, question.recommended_answer ?? '', true)}
+                              >
+                                不知道，用默认值
+                              </button>
+                              <span className="text-[var(--mo-ink-muted)]">
+                                默认：{question.recommended_answer}
+                                {defaultedIds.includes(question.id) || question.answer_source === 'default'
+                                  ? '（会作为假设写进简报和报告）'
+                                  : ''}
+                              </span>
+                            </div>
                           )}
                         </div>
                       ))

@@ -86,5 +86,6 @@ export function unansweredRequired(
   questions: ClarifyingQuestion[],
   answers: Record<string, string>,
 ): ClarifyingQuestion[] {
-  return questions.filter((q) => q.required && !answers[q.id]?.trim())
+  // A question with a recommended answer never blocks: 不知道 → the default is used.
+  return questions.filter((q) => q.required && !q.recommended_answer && !answers[q.id]?.trim())
 }

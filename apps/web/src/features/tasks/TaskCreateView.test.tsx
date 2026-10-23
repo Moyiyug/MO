@@ -75,6 +75,7 @@ describe('TaskCreateView', () => {
         output_language: 'zh',
         template: null,
         permissions: DEFAULT_PERMISSIONS,
+        research_mode: 'repo',
       }),
     )
     expect(generatePlan).toHaveBeenCalledWith('task/new')
@@ -107,5 +108,17 @@ describe('TaskCreateView', () => {
     expect(webSearch).toBeChecked()
     await userEvent.click(webSearch)
     expect(webSearch).not.toBeChecked()
+  })
+
+  it('paper-only mode hides repository links and sends research_mode', async () => {
+    create.mockResolvedValue({ task_id: 'p1', status: 'PLANNING' })
+    renderView()
+    await userEvent.click(screen.getByRole('radio', { name: '仅论文' }))
+    expect(screen.getByText(/缺口上限 40%/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('研究目标'), '综述少步采样')
+    await userEvent.click(screen.getByRole('button', { name: '创建并开始规划' }))
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ research_mode: 'paper_only', repo_urls: [] })),
+    )
   })
 })

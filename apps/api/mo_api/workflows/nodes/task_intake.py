@@ -15,5 +15,8 @@ def task_intake(state: MOState) -> MOState:
         "template": state.get("template"),
         "permissions": dict(state.get("permissions") or {}),
         "clarification_answers": dict(state.get("clarification_answers") or {}),
+        "clarification_sources": dict(state.get("clarification_sources") or {}),
+        "research_mode": state.get("research_mode") or "repo",
+        "research_contract": dict(state.get("research_contract") or {}),
         "errors": list(state.get("errors") or []),
     }

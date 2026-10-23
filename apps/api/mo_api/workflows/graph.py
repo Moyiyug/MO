@@ -36,10 +36,17 @@ def approval_gate(state: MOState) -> MOState:
     }
 
 
+def _repo_discovery_unless_paper_only(state: MOState) -> MOState:
+    """Paper-only tasks have no repository object: skip discovery (no candidates, no gate)."""
+    if (state.get("research_mode") or "repo") == "paper_only":
+        return {"repo_candidates": [], "discovery_note": None}
+    return repo_discovery(state)
+
+
 def build_plan_graph(checkpointer: SqliteSaver) -> Any:
     graph = StateGraph(MOState)
     graph.add_node("task_intake", task_intake)
-    graph.add_node("repo_discovery", repo_discovery)
+    graph.add_node("repo_discovery", _repo_discovery_unless_paper_only)
     graph.add_node("plan_builder", plan_builder)
     graph.add_node("approval_gate", approval_gate)
     graph.add_edge(START, "task_intake")

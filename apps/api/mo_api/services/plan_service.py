@@ -61,8 +61,12 @@ def _validate_required_clarification_answers(
             f"unknown clarification question_id(s): {', '.join(unknown_ids)}"
         )
 
+    # Soft clarification: a required question with a recommended answer never blocks; the
+    # caller fills the default (source=default) before this check.
     missing_required = sorted(
-        q.id for q in plan.clarifying_questions if q.required and not q.answer and q.id not in answers
+        q.id
+        for q in plan.clarifying_questions
+        if q.required and not q.answer and q.id not in answers and not q.recommended_answer
     )
     if missing_required:
         raise PlanConflictError(
@@ -126,6 +130,7 @@ class PlanService:
         self,
         task: TaskResponse,
         clarification_answers: dict[str, str] | None = None,
+        clarification_sources: dict[str, str] | None = None,
     ) -> MOState:
         return {
             "task_id": task.task_id,
@@ -136,6 +141,9 @@ class PlanService:
             "template": task.template,
             "permissions": task.permissions.model_dump(),
             "clarification_answers": clarification_answers or {},
+            "clarification_sources": clarification_sources or {},
+            "research_mode": getattr(task, "research_mode", "repo") or "repo",
+            "research_contract": dict(getattr(task, "research_contract", None) or {}),
         }
 
     def _run_plan_graph_until_interrupt(
@@ -281,7 +289,17 @@ class PlanService:
         latest_plan = self.plan_repo.get_latest_by_task(task_id)
         if latest_plan is None:
             raise PlanNotFoundError(task_id)
+        sources = {a.question_id: a.source for a in payload.answers}
+        # Keep earlier answers, then fill unanswered required questions with their default.
+        for q in latest_plan.clarifying_questions:
+            if q.answer and q.id not in answers:
+                answers[q.id] = q.answer
+                sources[q.id] = q.answer_source or "user"
         _validate_required_clarification_answers(latest_plan, answers)
+        for q in latest_plan.clarifying_questions:
+            if q.id not in answers and q.required and q.recommended_answer:
+                answers[q.id] = q.recommended_answer
+                sources[q.id] = "default"
 
         if task.status is TaskStatus.WAITING_USER_CLARIFICATION:
             self._transition_task(
@@ -296,7 +314,9 @@ class PlanService:
 
         version = self.plan_repo.count_by_task(task_id) + 1
         config = _thread_config(task_id, version)
-        initial = self._build_initial_state(task, clarification_answers=answers)
+        initial = self._build_initial_state(
+            task, clarification_answers=answers, clarification_sources=sources
+        )
         plan = self._run_plan_graph_until_interrupt(initial, config)
         self._transition_task(task_id, TaskStatus.PLANNING, TaskStatus.WAITING_USER_APPROVAL)
 

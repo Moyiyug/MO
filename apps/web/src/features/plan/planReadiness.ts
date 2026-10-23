@@ -17,6 +17,8 @@ export interface PlanReadinessInput {
   missingRequiredClarifications: number
   rubricValid: boolean
   blockingKind?: TaskBlocking['kind'] | null
+  /** paper_only tasks have papers, not repositories, as the research object */
+  researchMode?: 'repo' | 'paper_only'
 }
 
 export interface PlanReadinessResult {
@@ -31,6 +33,7 @@ export function derivePlanReadiness({
   missingRequiredClarifications,
   rubricValid,
   blockingKind,
+  researchMode = 'repo',
 }: PlanReadinessInput): PlanReadinessResult {
   if (blockingKind === 'report_recovery') {
     return {
@@ -38,7 +41,7 @@ export function derivePlanReadiness({
       primaryAction: 'open_workflow',
     }
   }
-  if (persistedRepoCount === 0) {
+  if (researchMode !== 'paper_only' && persistedRepoCount === 0) {
     return {
       blocker:
         locallySelectedRepoCount > 0
@@ -55,7 +58,7 @@ export function derivePlanReadiness({
   }
   if (!rubricValid) {
     return {
-      blocker: '评分权重之和必须等于 1.00。',
+      blocker: '评分权重需为非负数且至少一项大于 0。',
       primaryAction: 'fix_rubric',
     }
   }
