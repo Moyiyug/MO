@@ -12,6 +12,7 @@ export function LensSelector({
   label = '关注视角',
   error,
   onDismiss,
+  variant = 'chips',
 }: {
   value: Lens | null
   onChange: (lens: Lens) => void
@@ -21,6 +22,8 @@ export function LensSelector({
   error?: string | null
   /** Escape returns focus to the control that opened this selector. */
   onDismiss?: () => void
+  /** 'list' renders a full-width M3 radio list (settings rows). */
+  variant?: 'chips' | 'list'
 }) {
   const autoId = useId()
   const errorId = `${autoId}-error`
@@ -56,8 +59,8 @@ export function LensSelector({
   return (
     <div className="m3-lens-wrap">
       <fieldset
-        className="m3-lens"
-        style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '100%' }}
+        className={variant === 'list' ? 'm3-lens m3-lens--list' : 'm3-lens'}
+        style={variant === 'list' ? undefined : { display: 'flex', flexWrap: 'wrap', maxWidth: '100%' }}
         role="radiogroup"
         aria-label={label}
         aria-invalid={error ? true : undefined}

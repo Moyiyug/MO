@@ -161,16 +161,15 @@ export function LearningPreferences() {
 
   return (
     <section id="settings-learning" className="m3-settings-section" aria-labelledby="settings-learning-title">
-      <h2 id="settings-learning-title" className="m3-settings-h1">学习偏好</h2>
+      <h2 id="settings-learning-title" className="m3-settings-h2">学习偏好</h2>
       <p className="m3-settings-lead">新建笔记本时的默认设置，改动只影响之后新建的笔记本；已有笔记本在各自的设置里调整。</p>
       <h3 className="m3-settings-h3">新建笔记本的默认值</h3>
       <div className="m3-card m3-settings-card">
-        <div className="m3-settings-row m3-settings-row--top flex-wrap">
+        <div className="m3-settings-row m3-settings-row--top m3-settings-row--stack">
           <span className="m3-settings-row-icon" aria-hidden><Lightbulb /></span>
-          <div className="min-w-[12rem] flex-1">
-            <p className="m3-settings-row-title">新建笔记本的默认偏好</p>
-            <p className="m3-settings-row-sub">仅用于之后新建的笔记本，已有笔记本可单独调整</p>
-          </div>
+          <div className="min-w-0 flex-1">
+            <p className="m3-settings-row-title">关注视角</p>
+            <p className="m3-settings-row-sub">回答偏重设计思路还是实现细节，已有笔记本可单独调整</p>
           {query.isPending && !server ? <p role="status">正在读取学习偏好</p> : null}
           {query.isError && !server ? (
             <div>
@@ -179,12 +178,14 @@ export function LearningPreferences() {
             </div>
           ) : null}
           {server && shown ? (
-            <div className="basis-full pl-10"><LensSelector
+            <div className="m3-settings-row-control"><LensSelector
               value={shown}
+              variant="list"
               onChange={(lens) => void select(lens)}
               disabled={phase === 'saving' || phase === 'unknown'}
             /></div>
           ) : null}
+          </div>
         </div>
         {server && draft && draft !== server.lens ? (
           <p className="m3-settings-row-sub">已保存的默认偏好仍是{lensOption(server.lens).label}。待应用：{lensOption(draft).label}。</p>
