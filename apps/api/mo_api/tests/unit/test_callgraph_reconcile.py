@@ -71,3 +71,15 @@ def test_align_guide_appends_filled_path_and_drops_off_skeleton_section() -> Non
 def test_align_guide_keeps_guide_without_fill() -> None:
     guide = "## 路径：训练\n\n**1. `BaseTrainer.train`**（a.py:1）"
     assert cg.align_guide(guide, {"paths": [{"title": "训练", "nodes": [{"symbol": "BaseTrainer.train"}]}]}) == guide
+
+
+def test_untyped_python_attribute_call_is_not_a_path_step() -> None:
+    from types import SimpleNamespace as N
+
+    from mo_api.services.mechanism.trace import _untyped_py_method
+
+    caller = N(language="python", qualname="models.common.DetectMultiBackend.forward")
+    many = [N(qualname=f"models.common.{c}.forward", kind="function") for c in ("AutoShape", "Contract", "C3")]
+    assert _untyped_py_method(N(receiver="self.net", name="forward"), caller, many)
+    assert not _untyped_py_method(N(receiver="self", name="forward"), caller, many)
+    assert not _untyped_py_method(N(receiver="self.net", name="forward"), caller, many[:1])

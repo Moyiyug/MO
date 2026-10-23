@@ -737,6 +737,18 @@ def template_dispatch(ref: Reference, caller: Definition, src: RepoSource) -> li
 _TEMPLATE_CALL = re.compile(r"^template\s+(\w+)\s*(?:<.*>)?$")
 
 
+def _untyped_py_method(ref: Reference, caller: Definition, resolved: list[Definition]) -> bool:
+    """A Python call on an attribute of unknown type (``self.net.forward``) that the name
+    matches in several unrelated classes: nothing ties it to any of them."""
+    if caller.language != "python":
+        return False
+    receiver = (ref.receiver or "").strip()
+    if not receiver or receiver in {"self", "cls", "super()"}:
+        return False
+    owners = {_owner(d.qualname) for d in resolved if d.kind != "class"}
+    return len(owners) >= 3
+
+
 def _own_calls(index: SymbolIndex, item: Definition) -> list[Reference]:
     """Calls inside this definition's body. Same-qualname definitions in other bindings
     (AnnoyIndex::build in annoygomodule.h) must not leak their calls in; and
@@ -1005,6 +1017,10 @@ def trace_path(
                                 descend_ok.add(ordered[0].qualname)
                             pairs.append((ref, ordered[0]))
                             continue
+                if _untyped_py_method(ref, item, resolved):
+                    # self.net.forward(im) on a cv2.dnn net: the name alone matches every
+                    # nn.Module.forward in the repo (AutoShape.forward), which is not this call.
+                    continue
                 if ambiguous_resolution(ref, item, resolved, src):
                     receiver = (ref.receiver or "").strip()
                     if (
@@ -1114,6 +1130,11 @@ def trace_path(
         # With little budget left, follow the core callee down (create_split -> two_means)
         # instead of spending the last slot on light siblings (side, _split_imbalance) - but
         # only when the next level down outweighs every sibling it would cost.
+        # model(im) called three times (warmup, augment, plain) is one hand-off, not three.
+        unique: dict[str, tuple] = {}
+        for pair in kept:
+            unique.setdefault(pair[1].qualname, pair)
+        kept = list(unique.values())
         width = 3
         room = budget.room()
         if 1 < room <= 3 and len(kept) >= room:
