@@ -14,6 +14,15 @@ export interface NetworkSettings {
   env_proxy: string | null
   effective_trust_fake_ip: boolean
   env_trust_fake_ip: boolean
+  fake_ip_ranges: string
+  learned_fake_ip_ranges: string
+}
+
+export interface NetworkSettingsInput {
+  mode: NetworkMode
+  proxy_url: string
+  trust_fake_ip: boolean | null
+  fake_ip_ranges?: string
 }
 
 export type TargetStatus = 'ok' | 'timeout' | 'proxy_unreachable' | 'rate_limited' | 'unreachable' | 'http_error'
@@ -41,6 +50,9 @@ export interface NetworkReport {
   proxy_in_use: string
   fake_ip_detected: boolean
   env_proxy: string | null
+  os_proxy?: string | null
+  learned_fake_ip_ranges?: string
+  clash_controllers?: Array<{ port: number; auth_required: boolean; mode?: string; tun?: boolean; ports?: Record<string, number>; fake_ip_ranges?: string[] }>
   dns: Array<{ host: string; addresses: string[]; fake_ip: boolean; ok: boolean }>
   local_proxies: Array<{ port: number; kinds: string[]; url: string; label: string }>
   targets: NetworkTarget[]
@@ -57,7 +69,7 @@ export function useNetworkSettings() {
 export function useSaveNetworkSettings() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: { mode: NetworkMode; proxy_url: string; trust_fake_ip: boolean | null }) =>
+    mutationFn: (body: NetworkSettingsInput) =>
       api<NetworkSettings>(base, { method: 'PUT', body: JSON.stringify(body) }),
     onSuccess: (data) => qc.setQueryData(networkKeys.settings(), data),
   })

@@ -455,6 +455,8 @@ def _github_error(exc: SourceIngestError) -> SourceIngestError:
         )
     if exc.code == "URL_FAKE_IP_BLOCKED":
         return SourceIngestError("REPO_FAKE_IP_BLOCKED", network_config.message("fake_ip_blocked"))
+    if exc.code == "URL_BLOCKED":
+        return SourceIngestError("REPO_URL_BLOCKED", "GitHub 域名被解析到了内网或本机地址，已被安全检查拦下。" + network_config.SETTINGS_HINT)
     if exc.code == "URL_PROXY_UNREACHABLE":
         return SourceIngestError("REPO_PROXY_UNREACHABLE", network_config.message("proxy_unreachable"))
     if exc.code == "URL_TIMEOUT":

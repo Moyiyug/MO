@@ -12,6 +12,8 @@ import { routePaths } from '@/app/routePaths'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 import type { DiscoverItem } from '@/types/notebook'
 
+import { summarizeFailures } from './discoverFailures'
+
 const ROLE_LABEL: Record<string, string> = {
   original: '原始论文',
   survey: '综述',
@@ -71,7 +73,7 @@ export function DiscoverSourcesDialog({ notebookId }: { notebookId: string }) {
             toast.success(`已加入 ${res.added} 个来源`)
             dismiss()
           } else {
-            toast.error(`加入 ${res.added} 个，${failed.length} 个失败：${failed[0]?.detail ?? ''}`)
+            toast.error(summarizeFailures(res.added, failed, pickedList))
             setNetFail(failed.some((f) => isNetworkFailure(f.error)))
             setPicked((prev) => Object.fromEntries(Object.entries(prev).filter(([, it]) => failed.some((f) => f.ref === it.add_ref))))
           }
@@ -197,7 +199,7 @@ function DiscoverRow({ item, index, checked, onToggle }: { item: DiscoverItem; i
   )
 }
 
-const NETWORK_CODES = /^(REPO|URL)_(FAKE_IP_BLOCKED|PROXY_UNREACHABLE|TIMEOUT|UNREACHABLE)$/
+const NETWORK_CODES = /^(REPO|URL)_(FAKE_IP_BLOCKED|PROXY_UNREACHABLE|TIMEOUT|UNREACHABLE|BLOCKED|URL_BLOCKED)$/
 
 function isNetworkFailure(code: string | undefined): boolean {
   return Boolean(code && NETWORK_CODES.test(code))

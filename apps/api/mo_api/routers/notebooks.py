@@ -6,6 +6,8 @@ delete = DELETE /api/conversations/{id} (archive). PRD F-016/F-017 extension.
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from sqlmodel import Session
@@ -45,6 +47,7 @@ from ..services.session_release import release_idle
 from ..storage.agent_repository import AgentRecordNotFound
 from ..storage.db import get_session
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/notebooks", tags=["notebooks"])
 
 
@@ -557,8 +560,10 @@ async def batch_add_sources(notebook_id: str, payload: BatchRequest, session: Se
                     raise SourceIngestError("KIND_INVALID", "不支持的来源类型。")
                 results.append({"ref": item.ref, "ok": True, "source": source.model_dump(mode="json")})
             except SourceIngestError as exc:
+                logger.warning("NOTEBOOK_BATCH_ADD_FAILED notebook=%s kind=%s ref=%s code=%s", notebook_id, item.kind, item.ref[:200], exc.code)
                 results.append({"ref": item.ref, "ok": False, "error": exc.code, "detail": exc.message})
             except Exception as exc:  # noqa: BLE001 - one bad item must not fail the batch
+                logger.exception("NOTEBOOK_BATCH_ADD_FAILED notebook=%s kind=%s ref=%s code=ADD_FAILED", notebook_id, item.kind, item.ref[:200])
                 results.append({"ref": item.ref, "ok": False, "error": "ADD_FAILED", "detail": type(exc).__name__})
     finally:
         session.close()

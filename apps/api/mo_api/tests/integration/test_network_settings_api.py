@@ -27,3 +27,16 @@ async def test_detect_endpoint(client, monkeypatch):
     monkeypatch.setattr(nc, "detect", fake_detect)
     response = await client.post("/api/settings/network/detect", json={})
     assert response.json()["recommendation"]["mode"] == "auto"
+
+
+async def test_fake_ip_ranges_saved_and_validated(client, engine, monkeypatch):
+    monkeypatch.setattr("mo_api.storage.db.get_engine", lambda: engine)
+    monkeypatch.setattr(nc, "_load_from_db", nc._load_from_db_impl)
+    ok = await client.put("/api/settings/network", json={"mode": "auto", "trust_fake_ip": True, "fake_ip_ranges": "100.64.0.0/10, 28.0.0.1/8"})
+    assert ok.status_code == 200 and ok.json()["fake_ip_ranges"] == "100.64.0.0/10, 28.0.0.0/8"
+    kept = await client.put("/api/settings/network", json={"mode": "direct"})  # omitted -> unchanged
+    assert kept.json()["fake_ip_ranges"] == "100.64.0.0/10, 28.0.0.0/8"
+    nc.reset_cache()
+    assert nc.is_fake_ip("100.64.1.2") is True
+    bad = await client.put("/api/settings/network", json={"mode": "auto", "fake_ip_ranges": "127.0.0.0/8"})
+    assert bad.status_code == 422 and bad.json()["error"] == "invalid_fake_ip_range"

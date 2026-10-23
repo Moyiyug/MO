@@ -7,6 +7,7 @@ import { NetworkSettings } from './NetworkSettings'
 const settings = {
   mode: 'auto', proxy_url: '', trust_fake_ip: null, updated_at: null, saved: false,
   effective_proxy: null, env_proxy: null, effective_trust_fake_ip: false, env_trust_fake_ip: false,
+  fake_ip_ranges: '', learned_fake_ip_ranges: '10.10.0.0/16',
 }
 const report = {
   checked_at: '2026-10-23T07:00:00Z', proxy_in_use: '直连', fake_ip_detected: true, env_proxy: null,
@@ -73,5 +74,14 @@ describe('NetworkSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     expect(await screen.findByText('已保存代理地址，立即生效。')).toBeInTheDocument()
     expect(calls.some((c) => c.method === 'PUT' && c.body?.includes('http://127.0.0.1:7890'))).toBe(true)
+  })
+
+  it('saves custom fake-ip ranges and shows learned ones', async () => {
+    const calls = setup()
+    expect(await screen.findByText('检测已自动识别：10.10.0.0/16')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('自定义 fake-ip 网段（可选）'), { target: { value: '28.0.0.0/8' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存网段' }))
+    expect(await screen.findByText('已保存自定义 fake-ip 网段，立即生效。')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT' && c.body?.includes('"fake_ip_ranges":"28.0.0.0/8"'))).toBe(true)
   })
 })

@@ -25,13 +25,15 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import logging
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,6 +43,14 @@ logger = logging.getLogger("mo_api.network")
 MODES = ("auto", "direct", "system", "custom")
 PROXY_SCHEMES = ("http", "https", "socks5", "socks5h")
 FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+# Clash / mihomo defaults: fake-ip-range 198.18.0.1/16 (inside 198.18.0.0/15) and fake-ip-range6.
+# Known fake-ip pools: Clash/mihomo IPv4 default, Clash Verge Rev fake-ip-range6 (2001:2::/64 inside the
+# RFC 5180 benchmarking /48), mihomo's documented fdfe:dcba:9876::/64, and sing-box's inet6_range fc00::/18.
+DEFAULT_FAKE_IP_NETS = tuple(
+    ipaddress.ip_network(n) for n in ("198.18.0.0/15", "2001:2::/48", "fdfe:dcba:9876::/64", "fc00::/18")
+)
+# Never trusted, even inside a fake-ip range: cloud metadata endpoints.
+_METADATA_IPS = frozenset(ipaddress.ip_address(a) for a in ("169.254.169.254", "fd00:ec2::254", "100.100.100.200"))
 SETTINGS_HINT = "可以到「设置 → 网络」一键检测并应用推荐配置。"
 SETTINGS_PATH = "/settings/network"
 _ENV_PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy")
@@ -55,6 +65,8 @@ class NetworkPrefs:
     trust_fake_ip: bool | None = None
     updated_at: str | None = None
     saved: bool = False
+    fake_ip_ranges: str = ""
+    learned_fake_ip_ranges: str = ""
 
 
 class NetworkConfigError(ValueError):
@@ -87,6 +99,8 @@ def _load_from_db() -> NetworkPrefs:
                 mode=row.mode if row.mode in MODES else "auto",
                 proxy_url=row.proxy_url or "",
                 trust_fake_ip=row.trust_fake_ip,
+                fake_ip_ranges=getattr(row, "fake_ip_ranges", "") or "",
+                learned_fake_ip_ranges=getattr(row, "learned_fake_ip_ranges", "") or "",
                 updated_at=row.updated_at.isoformat() if row.updated_at else None,
                 saved=True,
             )
@@ -131,10 +145,43 @@ def normalize_proxy_url(raw: str) -> str:
     return value.rstrip("/")
 
 
-def save(mode: str, proxy_url: str = "", trust_fake_ip: bool | None = None) -> NetworkPrefs:
+# Ranges that may never be declared fake-ip (metadata IPs are refused per address instead).
+_FORBIDDEN_RANGE_NETS = tuple(
+    ipaddress.ip_network(n)
+    for n in ("0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "::/127", "fe80::/10", "ff00::/8")
+)
+
+
+def parse_fake_ip_ranges(raw: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """Parse user fake-ip ranges (comma/space/newline separated CIDRs). Raises NetworkConfigError."""
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for token in re.split(r"[\s,;，]+", raw or ""):
+        if not token:
+            continue
+        try:
+            net = ipaddress.ip_network(token, strict=False)
+        except ValueError as exc:
+            raise NetworkConfigError("invalid_fake_ip_range", f"fake-ip 网段格式不正确：{token}") from exc
+        min_prefix = 8 if net.version == 4 else 32
+        if net.prefixlen < min_prefix:
+            raise NetworkConfigError("invalid_fake_ip_range", f"fake-ip 网段过大：{token}（IPv4 至少 /8，IPv6 至少 /32）。")
+        if any(net.overlaps(bad) for bad in _FORBIDDEN_RANGE_NETS if bad.version == net.version):
+            raise NetworkConfigError("invalid_fake_ip_range", f"不能把本机、链路本地或组播地址当作 fake-ip：{token}")
+        nets.append(net)
+    return nets
+
+
+def normalize_fake_ip_ranges(raw: str) -> str:
+    return ", ".join(str(n) for n in parse_fake_ip_ranges(raw))
+
+
+def save(
+    mode: str, proxy_url: str = "", trust_fake_ip: bool | None = None, fake_ip_ranges: str | None = None
+) -> NetworkPrefs:
     global _cache
     if mode not in MODES:
         raise NetworkConfigError("invalid_mode", "不支持的网络模式。")
+    ranges = current().fake_ip_ranges if fake_ip_ranges is None else normalize_fake_ip_ranges(fake_ip_ranges)
     url = normalize_proxy_url(proxy_url)
     if mode == "custom" and not url:
         raise NetworkConfigError("invalid_proxy", "自定义代理模式需要填写代理地址。")
@@ -149,11 +196,38 @@ def save(mode: str, proxy_url: str = "", trust_fake_ip: bool | None = None) -> N
         if row is None:
             row = NetworkSettingsTable(id=_SINGLETON)
         row.mode, row.proxy_url, row.trust_fake_ip, row.updated_at = mode, url, trust_fake_ip, now
+        row.fake_ip_ranges = ranges
+        learned = row.learned_fake_ip_ranges or ""
         session.add(row)
         session.commit()
     with _lock:
-        _cache = NetworkPrefs(mode, url, trust_fake_ip, now.isoformat(), True)
+        _cache = NetworkPrefs(mode, url, trust_fake_ip, now.isoformat(), True, ranges, learned)
         return _cache
+
+
+def save_learned_ranges(ranges: list[str]) -> None:
+    """Persist fake-ip pools learned by detection (merged with earlier ones); never raises."""
+    global _cache
+    prefs = current()
+    merged = sorted(set(filter(None, (prefs.learned_fake_ip_ranges or "").split(", "))) | set(ranges))
+    text = ", ".join(merged)
+    if text == prefs.learned_fake_ip_ranges:
+        return
+    try:
+        from sqlmodel import Session
+
+        from ..storage.agent_tables import NetworkSettingsTable
+        from ..storage.db import get_engine
+
+        with Session(get_engine()) as session:
+            row = session.get(NetworkSettingsTable, _SINGLETON) or NetworkSettingsTable(id=_SINGLETON)
+            row.learned_fake_ip_ranges = text
+            session.add(row)
+            session.commit()
+    except Exception as exc:  # noqa: BLE001 - learning is best effort
+        logger.info("network learned ranges not saved: %s", type(exc).__name__)
+    with _lock:
+        _cache = replace(prefs, learned_fake_ip_ranges=text)
 
 
 # ----------------------------------------------------------------------------- effective values
@@ -167,12 +241,75 @@ def env_proxy() -> str | None:
     return None
 
 
+_os_proxy_cache: tuple[float, str | None] | None = None
+
+
+def _windows_proxy() -> str | None:
+    import winreg  # type: ignore[import-not-found]
+
+    key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+    try:
+        if not winreg.QueryValueEx(key, "ProxyEnable")[0]:
+            return None
+        server = str(winreg.QueryValueEx(key, "ProxyServer")[0] or "").strip()
+    finally:
+        winreg.CloseKey(key)
+    return parse_windows_proxy_server(server)
+
+
+def parse_windows_proxy_server(server: str) -> str | None:
+    """``127.0.0.1:7897`` or ``http=h:p;https=h:p;socks=h:p`` -> proxy URL."""
+    if not server:
+        return None
+    if "=" not in server:
+        return normalize_proxy_url(server)
+    parts = dict(item.split("=", 1) for item in server.split(";") if "=" in item)
+    for key, scheme in (("https", "http"), ("http", "http"), ("socks", "socks5h")):
+        if parts.get(key):
+            return normalize_proxy_url(f"{scheme}://{parts[key].split('://')[-1]}")
+    return None
+
+
+def parse_scutil_proxy(text: str) -> str | None:
+    """Parse ``scutil --proxy`` output (macOS)."""
+    values = dict(re.findall(r"^\s*(\w+)\s*:\s*(\S+)", text, re.M))
+    for prefix, scheme in (("HTTPS", "http"), ("HTTP", "http"), ("SOCKS", "socks5h")):
+        if values.get(f"{prefix}Enable") == "1" and values.get(f"{prefix}Proxy") and values.get(f"{prefix}Port"):
+            return f"{scheme}://{values[f'{prefix}Proxy']}:{values[f'{prefix}Port']}"
+    return None
+
+
+def os_proxy() -> str | None:
+    """System proxy from the OS settings (Windows registry / macOS scutil); cached 30 s. Linux: env only."""
+    global _os_proxy_cache
+    now = time.monotonic()
+    if _os_proxy_cache and now - _os_proxy_cache[0] < 30:
+        return _os_proxy_cache[1]
+    found: str | None = None
+    try:
+        if sys.platform == "win32":
+            found = _windows_proxy()
+        elif sys.platform == "darwin":
+            out = subprocess.run(["scutil", "--proxy"], capture_output=True, timeout=2, text=True)
+            found = parse_scutil_proxy(out.stdout)
+    except Exception:  # noqa: BLE001 - detection is best effort
+        found = None
+    _os_proxy_cache = (now, found)
+    return found
+
+
+def system_proxy() -> str | None:
+    return env_proxy() or os_proxy()
+
+
 def effective_proxy(prefs: NetworkPrefs | None = None) -> str | None:
     prefs = prefs or current()
     if prefs.mode == "direct":
         return None
     if prefs.mode == "custom":
         return prefs.proxy_url or None
+    if prefs.mode == "system":
+        return system_proxy()
     return env_proxy()
 
 
@@ -190,14 +327,14 @@ def _env_trust_flags() -> bool:
 
 
 def resolves_to_fake_ip(host: str = "github.com", timeout: float = 3.0) -> bool:
-    """Blocking DNS probe; True when every answer for ``host`` is in 198.18.0.0/15."""
+    """Blocking DNS probe; True when any answer for ``host`` is a fake-ip (v4 or v6)."""
     result: list[bool] = []
 
     def run() -> None:
         try:
             infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
             addrs = {info[4][0] for info in infos}
-            result.append(bool(addrs) and all(is_fake_ip(a) for a in addrs))
+            result.append(any(is_fake_ip(a) for a in addrs))
         except OSError:
             result.append(False)
 
@@ -232,14 +369,74 @@ def trust_fake_ip(prefs: NetworkPrefs | None = None) -> bool:
     return prefs.mode == "auto" and _auto_fake_ip()
 
 
-def is_fake_ip(value: str) -> bool:
+def _ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     try:
-        ip = ipaddress.ip_address(value)
+        ip = ipaddress.ip_address(str(value).split("%", 1)[0])
     except ValueError:
-        return False
+        return None
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    return isinstance(ip, ipaddress.IPv4Address) and ip in FAKE_IP_NET
+    return ip
+
+
+def is_always_blocked(value: str) -> bool:
+    """Loopback / link-local / unspecified / multicast / metadata: blocked even with trust on."""
+    ip = _ip(value)
+    if ip is None:
+        return True
+    return bool(ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip in _METADATA_IPS)
+
+
+def fake_ip_networks(prefs: NetworkPrefs | None = None) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    prefs = prefs or current()
+    nets = list(DEFAULT_FAKE_IP_NETS)
+    for raw in (prefs.fake_ip_ranges, prefs.learned_fake_ip_ranges):
+        try:
+            nets += parse_fake_ip_ranges(raw)
+        except NetworkConfigError:
+            pass
+    return nets
+
+
+def learn_fake_ip_ranges(answers: dict[str, list[str]], *, min_hosts: int = 3) -> list[str]:
+    """Infer fake-ip pools from DNS answers for several well-known public domains.
+
+    A family (v4/v6) is learned only when >= ``min_hosts`` domains answered, every answer is
+    non-global (reserved / private / benchmark), distinct domains got distinct addresses, and all
+    of them sit close together in one /16 (v4) or /64 (v6) — how fake-ip pools hand out addresses.
+    """
+    learned: list[str] = []
+    for version, prefix in ((4, 16), (6, 64)):
+        per_host: dict[str, set] = {}
+        for host, addrs in answers.items():
+            ips = {ip for ip in (_ip(a) for a in addrs) if ip is not None and ip.version == version}
+            if ips:
+                per_host[host] = ips
+        if len(per_host) < min_hosts:
+            continue
+        flat = [ip for ips in per_host.values() for ip in ips]
+        if any(ip.is_global or is_always_blocked(str(ip)) for ip in flat):
+            continue
+        if len({min(ips) for ips in per_host.values()}) < len(per_host):
+            continue  # several domains share one address: a sinkhole / captive portal, not fake-ip
+        net = ipaddress.ip_network(f"{flat[0]}/{prefix}", strict=False)
+        if not all(ip in net for ip in flat):
+            continue
+        if max(int(ip) for ip in flat) - min(int(ip) for ip in flat) > 65535:
+            continue
+        if any(net.overlaps(bad) for bad in _FORBIDDEN_RANGE_NETS if bad.version == version):
+            continue
+        if not any(net.subnet_of(known) for known in DEFAULT_FAKE_IP_NETS if known.version == version):
+            learned.append(str(net))
+    return learned
+
+
+def is_fake_ip(value: str, prefs: NetworkPrefs | None = None) -> bool:
+    """True for Clash/mihomo fake-ip answers: 198.18.0.0/15, ::ffff:198.18.x.x, fdfe:dcba:9876::/64, user ranges."""
+    ip = _ip(value)
+    if ip is None or is_always_blocked(str(ip)):
+        return False
+    return any(ip.version == net.version and ip in net for net in fake_ip_networks(prefs))
 
 
 def httpx_kwargs(**base: Any) -> dict[str, Any]:
@@ -318,7 +515,7 @@ def proxy_label() -> str:
 
 
 MESSAGES = {
-    "fake_ip_blocked": "域名被解析到 198.18.x.x（Clash TUN / fake-ip），MO 的安全检查默认拦下了这类地址。请在「设置 → 网络」打开「信任 fake-ip」，或点「应用推荐配置」。",
+    "fake_ip_blocked": "域名被解析到 Clash TUN / fake-ip 假地址（如 198.18.x.x 或 2001:2::x），MO 的安全检查默认拦下了这类地址。请在「设置 → 网络」打开「信任 fake-ip」，或点「应用推荐配置」。",
     "proxy_unreachable": "连不上代理 {proxy}。请确认 Clash 等代理软件在运行、端口正确，或到「设置 → 网络」改用直连 / 其他代理。",
     "timeout": "连接超时：当前网络到 {target} 很慢或被阻断。可以到「设置 → 网络」检测连通性并应用推荐配置。",
     "rate_limited": "{target} 暂时限流，请稍后重试；配置对应的 API Key 可以提高额度。",
@@ -355,7 +552,12 @@ def _redact(url: str | None) -> str | None:
 
 # ----------------------------------------------------------------------------- detection
 
-COMMON_PORTS = (7890, 7897, 7891, 1080, 10808, 10809, 8889, 20171, 20170)
+# Clash Verge 7897, Clash/CFW 7890-7893, generic SOCKS 1080, v2rayN 10808/10809, sing-box 2080,
+# Surge 6152/6153, Qv2ray/others 8889 and 20170/20171.
+COMMON_PORTS = (7897, 7890, 7891, 7892, 7893, 1080, 10808, 10809, 2080, 6152, 6153, 8889, 20171, 20170)
+CLASH_CONTROLLER_PORTS = (9097, 9090)
+LEARN_HOSTS = ("github.com", "api.github.com", "arxiv.org", "export.arxiv.org", "api.semanticscholar.org",
+               "api.openalex.org", "www.wikipedia.org", "example.com")
 
 TARGETS: tuple[dict[str, str], ...] = (
     {"id": "github_api", "label": "GitHub API", "kind": "http", "url": "https://api.github.com/zen", "host": "api.github.com", "purpose": "搜索仓库、读取仓库来源"},
@@ -375,7 +577,47 @@ def _dns(host: str) -> dict[str, Any]:
         addrs = sorted({info[4][0] for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
     except OSError:
         return {"host": host, "addresses": [], "fake_ip": False, "ok": False}
-    return {"host": host, "addresses": addrs[:4], "fake_ip": bool(addrs) and all(is_fake_ip(a) for a in addrs), "ok": True}
+    return {"host": host, "addresses": addrs[:4], "fake_ip": any(is_fake_ip(a) for a in addrs), "ok": True}
+
+
+def _probe_clash_controller(port: int, timeout: float = 0.6) -> dict[str, Any] | None:
+    """Read a local Clash/mihomo external-controller ``/configs`` (no secret: skipped if auth needed)."""
+    import json
+    import urllib.error
+    import urllib.request
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/configs", timeout=timeout) as resp:
+            data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            return {"port": port, "auth_required": True}
+        return None
+    except Exception:  # noqa: BLE001 - not a controller
+        return None
+    if not isinstance(data, dict) or not any(k in data for k in ("mixed-port", "port", "mode")):
+        return None
+    dns = data.get("dns") if isinstance(data.get("dns"), dict) else {}
+    tun = data.get("tun") if isinstance(data.get("tun"), dict) else {}
+    ranges = []
+    for key in ("fake-ip-range", "fake-ip-range6"):
+        value = data.get(key) or dns.get(key)
+        if value:
+            try:
+                ranges.append(str(ipaddress.ip_network(str(value), strict=False)))
+            except ValueError:
+                pass
+    ports = {k: data.get(k) for k in ("mixed-port", "port", "socks-port") if data.get(k)}
+    return {"port": port, "auth_required": False, "mode": data.get("mode"), "tun": bool(tun.get("enable")),
+            "ports": ports, "fake_ip_ranges": ranges}
+
+
+def _full_dns(host: str) -> list[str]:
+    try:
+        return sorted({str(info[4][0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+    except OSError:
+        return []
 
 
 def _probe_port(port: int, host: str = "127.0.0.1", timeout: float = 0.4) -> dict[str, Any] | None:
@@ -475,11 +717,23 @@ async def detect(*, timeout: float = 8.0, ports: tuple[int, ...] = COMMON_PORTS)
     prefs = current()
     proxy = effective_proxy(prefs)
     trusted = trust_fake_ip(prefs)
+    controllers = [c for c in await asyncio.gather(*(asyncio.to_thread(_probe_clash_controller, p) for p in CLASH_CONTROLLER_PORTS)) if c]
+    full = await asyncio.gather(*(asyncio.to_thread(_full_dns, h) for h in LEARN_HOSTS))
+    learned = learn_fake_ip_ranges(dict(zip(LEARN_HOSTS, full)))
+    for ctl in controllers:
+        learned += [r for r in ctl.get("fake_ip_ranges", []) if not any(
+            ipaddress.ip_network(r).subnet_of(k) for k in DEFAULT_FAKE_IP_NETS if k.version == ipaddress.ip_network(r).version)]
+    if learned:
+        save_learned_ranges(learned)
+        prefs = current()
+        trusted = trust_fake_ip(prefs)
     dns_hosts = ("github.com", "api.github.com", "arxiv.org")
     dns = await asyncio.gather(*(asyncio.to_thread(_dns, h) for h in dns_hosts))
     fake_ip = any(item["fake_ip"] for item in dns)
     if fake_ip:
         note_fake_ip_seen()
+    ctl_ports = [int(v) for c in controllers for v in (c.get("ports") or {}).values() if isinstance(v, int)]
+    ports = tuple(dict.fromkeys([*ctl_ports, *ports]))
     port_results = await asyncio.gather(*(asyncio.to_thread(_probe_port, p) for p in ports))
     local_proxies = [p for p in port_results if p and p["url"]]
 
@@ -503,6 +757,9 @@ async def detect(*, timeout: float = 8.0, ports: tuple[int, ...] = COMMON_PORTS)
         "dns": list(dns),
         "fake_ip_detected": fake_ip,
         "env_proxy": _redact(env_proxy()),
+        "os_proxy": _redact(os_proxy()),
+        "learned_fake_ip_ranges": current().learned_fake_ip_ranges,
+        "clash_controllers": controllers,
         "local_proxies": local_proxies,
         "targets": targets,
     }
@@ -518,10 +775,10 @@ def recommend(report: dict[str, Any]) -> dict[str, Any]:
     local = (report.get("local_proxies") or [None])[0]
     if fake:
         return {"mode": "auto", "proxy_url": "", "trust_fake_ip": True,
-                "reason": "检测到 TUN / fake-ip（github.com 解析到 198.18.x.x）。保持自动直连，由 TUN 接管流量，并信任 fake-ip 域名。"}
-    if env:
+                "reason": "检测到 TUN / fake-ip（域名解析到 Clash 假地址，IPv4 或 IPv6）。保持自动直连，由 TUN 接管流量，并信任 fake-ip 域名。"}
+    if env or report.get("os_proxy"):
         return {"mode": "system", "proxy_url": "", "trust_fake_ip": None,
-                "reason": "检测到环境变量里的代理，使用系统代理。"}
+                "reason": "检测到系统代理（环境变量或操作系统代理设置），使用系统代理。"}
     if foreign_ok:
         return {"mode": "auto", "proxy_url": "", "trust_fake_ip": None,
                 "reason": "直连已能访问 GitHub 和论文服务，保持自动即可。"}

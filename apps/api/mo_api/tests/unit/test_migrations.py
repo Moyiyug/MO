@@ -30,7 +30,7 @@ def _engine(tmp_path, monkeypatch):
 def test_empty_database_matches_metadata(tmp_path, monkeypatch):
     engine = _engine(tmp_path, monkeypatch)
     init_db()
-    assert current_revision(engine) == head_revision(engine) == "0013_network_settings"
+    assert current_revision(engine) == head_revision(engine) == "0014_network_fake_ip_ranges"
     with engine.connect() as connection:
         diff = compare_metadata(
             MigrationContext.configure(connection, opts={"compare_type": True}),
@@ -46,7 +46,7 @@ def test_legacy_database_is_stamped_without_losing_rows(tmp_path, monkeypatch):
         session.add(TaskTable(id="t1", goal="keep", status="DRAFT"))
         session.commit()
     init_db()
-    assert current_revision(engine) == "0013_network_settings"
+    assert current_revision(engine) == "0014_network_fake_ip_ranges"
     with Session(engine) as session:
         row = session.get(TaskTable, "t1")
     assert row is not None
@@ -74,7 +74,7 @@ def test_cli_current_prints_head(tmp_path, monkeypatch, capsys):
     _engine(tmp_path, monkeypatch)
     init_db()
     assert main(["current"]) == 0
-    assert "head=0013_network_settings" in capsys.readouterr().out
+    assert "head=0014_network_fake_ip_ranges" in capsys.readouterr().out
 
 
 def _assert_matches_metadata(engine):
@@ -99,7 +99,7 @@ def test_cli_upgrade_adopts_legacy_database(tmp_path, monkeypatch, capsys):
     assert main(["upgrade"]) == 0
     out = capsys.readouterr().out
     assert "stamped legacy database at 0001_baseline" in out
-    assert "upgraded to 0013_network_settings" in out
+    assert "upgraded to 0014_network_fake_ip_ranges" in out
     assert current_revision(engine) == head_revision(engine)
     with Session(engine) as session:
         assert session.get(TaskTable, "t1").goal == "keep"
@@ -131,7 +131,7 @@ def test_legacy_database_missing_old_columns_gets_them_added(tmp_path, monkeypat
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE repo_ingest_records DROP COLUMN budget")
     init_db()
-    assert current_revision(engine) == "0013_network_settings"
+    assert current_revision(engine) == "0014_network_fake_ip_ranges"
     _assert_matches_metadata(engine)
 
 
@@ -239,7 +239,7 @@ def test_lens_migration_preserves_old_rows_on_a_copy(tmp_path) -> None:
     )
     copy_config = alembic_config(copy_engine)
     command.upgrade(copy_config, "head")
-    assert current_revision(copy_engine) == "0013_network_settings"
+    assert current_revision(copy_engine) == "0014_network_fake_ip_ranges"
 
     def _snapshot(connection):
         settings = connection.exec_driver_sql("SELECT settings, revision FROM notebook_settings").one()
@@ -300,5 +300,5 @@ def test_renamed_branch_revision_upgrades_to_head(tmp_path, monkeypatch, old_rev
         connection.execute(text("ALTER TABLE conversation_messages ADD COLUMN meta JSON"))
         connection.execute(text(f"UPDATE alembic_version SET version_num = '{old_revision}'"))
     upgrade_to_head(engine)
-    assert current_revision(engine) == head_revision(engine) == "0013_network_settings"
+    assert current_revision(engine) == head_revision(engine) == "0014_network_fake_ip_ranges"
     assert "learning_preferences" in set(inspect(engine).get_table_names())
