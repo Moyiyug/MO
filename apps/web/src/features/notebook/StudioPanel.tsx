@@ -137,7 +137,7 @@ export function StudioPanel(props: StudioPanelProps) {
   const { notebookId, notes, openNoteId, setOpenNoteId } = props
   const open = notes.find((note) => note.id === openNoteId) ?? null
   if (open) {
-    return <NoteViewer {...props} note={open} onBack={() => setOpenNoteId(null)} />
+    return <NoteViewer key={open.id} {...props} note={open} onBack={() => setOpenNoteId(null)} />
   }
   return <StudioHome {...props} notebookId={notebookId} />
 }
@@ -408,7 +408,7 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
           disabled={createNote.isPending}
           onClick={() =>
             createNote.mutate(
-              { notebookId, payload: { title: '新笔记', content: '在这里记录你的理解…', origin: 'manual' } },
+              { notebookId, payload: { title: '新笔记', origin: 'manual' } },
               { onSuccess: (note) => setOpenNoteId(note.id) },
             )
           }
@@ -449,6 +449,10 @@ function NoteViewer({
   onBack,
 }: StudioPanelProps & { note: NotebookNote; onBack: () => void }) {
   const [renaming, setRenaming] = useState(false)
+  // Hand-written and saved-from-chat notes are editable; Studio outputs are generated and stay read-only.
+  const editable = note.origin !== 'studio' && note.status === 'ready'
+  const [editing, setEditing] = useState(editable && !note.content?.trim())
+  const [draft, setDraft] = useState(note.content ?? '')
   const update = useUpdateNote()
   const remove = useDeleteNote()
   const toSource = useNoteToSource()
@@ -506,13 +510,14 @@ function NoteViewer({
         <Menu
           label="笔记操作"
           items={[
+            ...(editable && !editing ? [{ key: 'edit', label: '编辑内容', icon: <Pencil aria-hidden="true" />, onSelect: () => { setDraft(note.content ?? ''); setEditing(true) } }] : []),
             ...(note.status === 'failed' && note.kind ? [{ key: 'retry', label: '按当前设置重新生成', icon: <Repeat2 aria-hidden="true" />, disabled: runBlocked, onSelect: () => { if (!runBlocked) start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus }) } }] : []),
             {
               key: 'delete',
               label: '删除',
               icon: <Trash2 aria-hidden="true" />,
               danger: true,
-              separatorBefore: note.status === 'failed' && Boolean(note.kind),
+              separatorBefore: (editable && !editing) || (note.status === 'failed' && Boolean(note.kind)),
               confirm: { text: '删除后无法恢复，确定删除？', confirmLabel: '删除' },
               onSelect: () => remove.mutate({ notebookId, noteId: note.id }, { onSuccess: onBack }),
             },
@@ -588,7 +593,43 @@ function NoteViewer({
             </div>
           </>
         ) : null}
-        {note.status === 'ready' && note.kind !== 'quiz' && note.kind !== 'glossary' ? (
+        {editing ? (
+          <form
+            className="grid gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const content = draft.trim()
+              if (!content) return
+              update.mutate({ notebookId, noteId: note.id, content }, { onSuccess: () => setEditing(false) })
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && note.content?.trim()) {
+                event.preventDefault()
+                setEditing(false)
+              } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault()
+                event.currentTarget.requestSubmit()
+              }
+            }}
+          >
+            <Textarea
+              aria-label="笔记内容"
+              rows={14}
+              autoFocus
+              placeholder="在这里记录你的理解…（Ctrl/⌘+Enter 保存）"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            {update.isError ? <p role="alert" className="mo-studio-error">{notebookErrorText(update.error, '笔记没有保存。')}</p> : null}
+            <div className="flex justify-end gap-2">
+              {note.content?.trim() ? (
+                <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>取消</Button>
+              ) : null}
+              <Button type="submit" size="sm" disabled={update.isPending || !draft.trim()}>保存</Button>
+            </div>
+          </form>
+        ) : null}
+        {!editing && note.status === 'ready' && note.kind !== 'quiz' && note.kind !== 'glossary' ? (
           <NotebookMarkdown
             content={note.content}
             evidenceIds={note.evidence_ids}
