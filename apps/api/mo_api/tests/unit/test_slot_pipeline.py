@@ -190,7 +190,7 @@ async def test_slot_flow_is_bounded_and_rejects_bad_model_sentences(engine, slot
     status_zh = {"supported": "证据支持", "conditional": "有条件成立", "insufficient": "无法下结论"}
     status = getattr(snapshot.conclusion_status, "value", snapshot.conclusion_status)
     assert trace["conclusion_status"] == status
-    assert f"结论状态：{status_zh[status]}" in snapshot.markdown
+    assert (f"结论状态：{status_zh[status]}" in snapshot.markdown) == (status == "insufficient")
     assert not any(other in snapshot.markdown for key, other in status_zh.items() if key != status)
     assert any("REPORT_SLOT " in r.getMessage() for r in caplog.records)
 

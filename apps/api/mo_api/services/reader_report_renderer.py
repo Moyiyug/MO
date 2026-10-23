@@ -414,8 +414,12 @@ class ReaderReadyReportRenderer:
             "",
             copy["reading_time"].format(minutes=minutes),
             "",
-            f"**{copy['conclusion_status'].format(status=copy['status'][conclusion_status])}**",
         ]
+        # the article header already shows the status badge; the body repeats it only when it is a
+        # warning (insufficient evidence)
+        if conclusion_status is ReportConclusionStatus.INSUFFICIENT:
+            introduction.append(
+                f"**{copy['conclusion_status'].format(status=copy['status'][conclusion_status])}**")
         pending_warnings: list[str] = []
         if conclusion_status is ReportConclusionStatus.INSUFFICIENT:
             evidence_needs = [

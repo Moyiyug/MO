@@ -1194,7 +1194,7 @@ def chapter_title(raw: object, ch: "ChapterPlan", terms: set[str], plan: "SlotPl
     """A model heading for this chapter, accepted only when it is short and adds nothing new:
     every number and Latin-script name must come from the chapter's own slots / core terms."""
     text = " ".join(str(raw or "").split()).strip("「」\"' ：:")
-    if not (4 <= len(text) <= 26) or _TITLE_BAD.search(text):
+    if not (4 <= len(text) <= 30) or _TITLE_BAD.search(text):
         return None
     slot_text = " ".join(s.template for s in ch.slots)
     if any(n not in numbers_in(slot_text) for n in numbers_in(text)):

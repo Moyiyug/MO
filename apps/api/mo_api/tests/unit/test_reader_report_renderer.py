@@ -213,7 +213,7 @@ def test_reader_renderer_renders_all_structured_draft_content_in_canonical_order
     assert rendered.narrative_workflow_version == "reader-v1"
     assert rendered.markdown.startswith("# 面向读者的研究报告")
     assert "## 章节导航" in rendered.markdown
-    assert "结论状态：有条件成立" in rendered.markdown
+    assert "结论状态" not in rendered.markdown  # the header badge shows it; body only for warnings
     assert "Chapter navigation" not in rendered.markdown
     assert "Conclusion status" not in rendered.markdown
 
@@ -660,7 +660,7 @@ def test_reader_renderer_follows_english_outline_without_chinese_report_copy():
 
     assert rendered.output_language.value == "en"
     assert "## Chapter navigation" in rendered.markdown
-    assert "Conclusion status: Conditional" in rendered.markdown
+    assert "Conclusion status" not in rendered.markdown  # header badge only
     assert "章节导航" not in rendered.markdown
     assert "结论状态" not in rendered.markdown
 

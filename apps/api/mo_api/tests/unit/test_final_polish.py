@@ -70,3 +70,22 @@ def test_enforce_concrete_keeps_one_vague_sentence_per_chapter():
     removed = fp.enforce_concrete({"m": doc}, ["m"])
     assert [s.text for s in doc.blocks[0].sentences] == ["两者都采用模块化设计。", "yolov5 的入口是 train.py。"]
     assert len(removed) == 2
+
+
+def test_enforce_concrete_drops_repeated_number_and_verify_advice():
+    from types import SimpleNamespace as NS
+    from mo_api.services import final_polish as fp
+
+    def sent(t):
+        return NS(text=t, refs=[])
+    lead = NS(field=NS(value="lead"), sentences=[sent("论文报告 YOLOv8x 的 AP 为 53.9%。")])
+    para = NS(field=NS(value="paragraph"), sentences=[
+        sent("先看一个可检验的数字：YOLOv8x 在 640 像素输入下取得 53.9% AP。另测速度为 3.2 ms。"),
+        sent("该分数扣分的原因在于文档与代码耦合紧，验证时可抽查若干接口改动后文档是否同步。"),
+        sent("训练使用 300 个 epoch。")])
+    docs = {"conclusion": NS(blocks=[lead, para])}
+    removed = fp.enforce_concrete(docs, ["conclusion"])
+    texts = [s.text for s in para.sentences]
+    assert texts[0] == "另测速度为 3.2 ms。"
+    assert not any("验证时可" in t for t in texts)
+    assert any("53.9%" in r for _, r in removed)

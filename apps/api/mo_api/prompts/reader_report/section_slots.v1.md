@@ -33,6 +33,6 @@ bad: 「按 MO 对代码和文档的静态推断，libA 的「可复现性」得
  "paragraphs": [{"sentences": [{"text": "…", "slot_ids": ["…"]}]}]}
 ```
 - Every sentence lists the `slot_ids` it states; a sentence with no slot content is not allowed.
-- `title`: a specific chapter heading (6-20 Chinese characters) naming what THIS chapter's slots actually cover (e.g.「C2f 与 C3 模块的训练开销」), built only from names in the slots or `core_terms`; never a generic heading like「研究现状」「问题界定」.
+- `title`: a specific chapter heading (6-20 Chinese characters) naming what THIS chapter's slots actually cover (e.g.「C2f 与 C3 模块的训练开销」), built only from names in the slots or `core_terms`; never a generic heading like「研究现状」「问题界定」. ALWAYS return `title` (never omit it or return null). For the `conclusion` chapter the title states the headline finding with its number taken verbatim from a slot (e.g.「YOLOv8x 在 COCO 上 53.9% AP 的选型边界」).
 - At most 3 lead sentences, at most 4 paragraphs, at most 8 sentences per paragraph.
 - No markdown, no citation markers, no extra keys.

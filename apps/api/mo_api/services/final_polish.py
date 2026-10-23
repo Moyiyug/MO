@@ -58,6 +58,9 @@ FILLER = re.compile(
 
 # "因此选型结论是有条件的…" restates the status the report header already prints
 STATUS_ECHO = re.compile(r"(结论|建议)[^。；]{0,8}有条件(的|成立)?")
+# generic "how to verify" advice without a number/command: never uses the one-vague-line budget
+VERIFY_ECHO = re.compile(r"验证时(可|应|需)|可在验证时|验证时重点")
+_NUM = re.compile(r"\d+(?:\.\d+)?%|\d+\.\d+")
 
 
 def is_concrete(text: str) -> bool:
@@ -239,6 +242,7 @@ def enforce_concrete(docs: Mapping[str, object], order: Sequence[str], *, keep: 
         concrete = sum(1 for blk in doc.blocks for x in blk.sentences if is_concrete(x.text.strip()))
         budget = keep if concrete < 3 else 0  # a chapter with three hard facts needs no vague line
         cited_budget = keep - budget
+        seen_nums: set[str] = set()
         for block in doc.blocks:
             if skip_fields and block.field in skip_fields:
                 continue
@@ -246,6 +250,27 @@ def enforce_concrete(docs: Mapping[str, object], order: Sequence[str], *, keep: 
             for sentence in block.sentences:
                 text = sentence.text.strip()
                 if STATUS_ECHO.search(text) and not re.search(r"\d", text):
+                    removed.append((key, sentence.text))
+                    continue
+                parts = [p for p in re.split(r"(?<=[。！？])", text) if p.strip()]
+                if len(parts) > 1:  # one sentence object may hold several sentences
+                    kept_parts, local = [], set(seen_nums)
+                    for part in parts:
+                        pn = set(_NUM.findall(part))
+                        if pn and pn <= local:
+                            removed.append((key, part))
+                            continue
+                        local |= pn
+                        kept_parts.append(part)
+                    if len(kept_parts) < len(parts):
+                        text = sentence.text = "".join(kept_parts).strip()
+                nums = set(_NUM.findall(text))
+                if nums and nums <= seen_nums and not getattr(block.field, "value", "") == "lead":
+                    # the same measured number again (e.g. 53.9% AP restated): keep the first only
+                    removed.append((key, sentence.text))
+                    continue
+                seen_nums |= nums
+                if VERIFY_ECHO.search(text) and not is_concrete(text):
                     removed.append((key, sentence.text))
                     continue
                 if len(text) < 8 or not text.endswith(_END) or is_concrete(text):
