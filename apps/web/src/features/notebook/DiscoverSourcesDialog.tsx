@@ -1,5 +1,6 @@
 import { BookOpenText, Check as CheckIcon, FolderGit2, LoaderCircle, Sparkles } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { notebookErrorText, useBatchAddSources, useDiscoverRun, useStartDiscover } from '@/api/notebooks'
@@ -7,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Check } from '@/components/ui/check'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { routePaths } from '@/app/routePaths'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 import type { DiscoverItem } from '@/types/notebook'
 
@@ -57,7 +59,9 @@ export function DiscoverSourcesDialog({ notebookId }: { notebookId: string }) {
     start.mutate({ notebookId, goal: text, kinds: ['paper', 'repo'] })
   }
 
+  const [netFail, setNetFail] = useState(false)
   const addPicked = () => {
+    setNetFail(false)
     batch.mutate(
       { notebookId, items: pickedList.map((item) => ({ kind: item.kind, ref: item.add_ref })) },
       {
@@ -68,6 +72,7 @@ export function DiscoverSourcesDialog({ notebookId }: { notebookId: string }) {
             dismiss()
           } else {
             toast.error(`加入 ${res.added} 个，${failed.length} 个失败：${failed[0]?.detail ?? ''}`)
+            setNetFail(failed.some((f) => isNetworkFailure(f.error)))
             setPicked((prev) => Object.fromEntries(Object.entries(prev).filter(([, it]) => failed.some((f) => f.ref === it.add_ref))))
           }
           void run.refetch()
@@ -145,6 +150,11 @@ export function DiscoverSourcesDialog({ notebookId }: { notebookId: string }) {
         </div>
         <footer className="mo-discover-foot">
           <span className="mo-nb-muted text-xs">{pickedList.length ? `已选 ${pickedList.length} 个` : '勾选要加入的来源'}</span>
+          {netFail ? (
+            <span role="alert" className="text-xs text-[var(--mo-danger)]">
+              网络问题导致加入失败。<Link to={routePaths.settingsSection('network')} className="underline">去「设置 → 网络」检测</Link>
+            </span>
+          ) : null}
           {batch.error ? <span role="alert" className="text-xs text-[var(--mo-danger)]">{notebookErrorText(batch.error, '加入失败')}</span> : null}
           <Button type="button" variant="ghost" onClick={dismiss}>关闭</Button>
           <Button type="button" disabled={pickedList.length === 0 || batch.isPending || pickedList.length > 10} onClick={addPicked}>
@@ -185,4 +195,10 @@ function DiscoverRow({ item, index, checked, onToggle }: { item: DiscoverItem; i
       </label>
     </li>
   )
+}
+
+const NETWORK_CODES = /^(REPO|URL)_(FAKE_IP_BLOCKED|PROXY_UNREACHABLE|TIMEOUT|UNREACHABLE)$/
+
+function isNetworkFailure(code: string | undefined): boolean {
+  return Boolean(code && NETWORK_CODES.test(code))
 }

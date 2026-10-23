@@ -26,7 +26,9 @@ _ROW_RE = re.compile(
 async def _http_fetch(url: str, timeout_s: float) -> str:
     import httpx
 
-    async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=True) as client:
+    from .network_config import httpx_kwargs
+
+    async with httpx.AsyncClient(**httpx_kwargs(timeout=timeout_s, follow_redirects=True)) as client:
         response = await client.get(url)
         response.raise_for_status()
         return response.text[:500_000]

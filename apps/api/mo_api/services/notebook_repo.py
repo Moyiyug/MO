@@ -444,17 +444,25 @@ def _key_file_chunks(files: dict[str, str], repo: str) -> list[RepoChunk]:
 
 
 def _github_error(exc: SourceIngestError) -> SourceIngestError:
+    from . import network_config
+
     if "HTTP 404" in exc.message:
         return SourceIngestError("REPO_NOT_FOUND", "GitHub 上找不到这个仓库（可能不存在或是私有仓库）。")
     if "HTTP 403" in exc.message or "HTTP 429" in exc.message:
         return SourceIngestError(
             "REPO_RATE_LIMITED",
-            "GitHub 接口暂时限流。可以稍后重试，或选择已分析过该仓库的研究任务作为来源。",
+            "GitHub 接口暂时限流。可以稍后重试，或在「设置 → API 密钥」填写 GitHub Token 提高额度。",
         )
+    if exc.code == "URL_FAKE_IP_BLOCKED":
+        return SourceIngestError("REPO_FAKE_IP_BLOCKED", network_config.message("fake_ip_blocked"))
+    if exc.code == "URL_PROXY_UNREACHABLE":
+        return SourceIngestError("REPO_PROXY_UNREACHABLE", network_config.message("proxy_unreachable"))
+    if exc.code == "URL_TIMEOUT":
+        return SourceIngestError("REPO_TIMEOUT", network_config.message("timeout", "GitHub"))
     return SourceIngestError(
         "REPO_UNREACHABLE",
-        "无法访问 GitHub（当前网络可能受限）。可以：① 选择已分析过该仓库的研究任务作为来源；"
-        "② 新建研究任务让 MO 克隆并分析该仓库；③ 把 README 复制后用「粘贴文本」添加。",
+        network_config.message("unreachable", "GitHub")
+        + "也可以选择已分析过该仓库的研究任务作为来源，或把 README 用「粘贴文本」添加。",
     )
 
 

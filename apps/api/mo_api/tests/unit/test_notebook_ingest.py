@@ -141,7 +141,7 @@ def test_fake_ip_dns_only_trusted_when_opted_in(monkeypatch: pytest.MonkeyPatch,
     else:
         with pytest.raises(SourceIngestError) as info:
             asyncio.run(run())
-        assert info.value.code == "URL_BLOCKED"
+        assert info.value.code == "URL_FAKE_IP_BLOCKED"
     # A literal fake-range IP is never accepted, even when trusted.
     with pytest.raises(SourceIngestError):
         ingest.validate_url_shape("http://198.18.0.7/")

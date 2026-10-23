@@ -61,12 +61,15 @@ def test_migration_0004_upgrade_downgrade(tmp_path, monkeypatch):
     engine = _engine(tmp_path, monkeypatch)
     config = alembic_config(engine)
     command.upgrade(config, "head")
-    assert current_revision(engine) == "0012_notebook_discovery"
+    assert current_revision(engine) == "0013_network_settings"
     names = set(inspect(engine).get_table_names())
     assert "mechanism_explainers" in names
     assert {"paper_records", "paper_cards", "paper_scout_results"} <= names
     assert "learning_preferences" in names
     _assert_matches_metadata(engine)
+    command.downgrade(config, "-1")
+    assert current_revision(engine) == "0012_notebook_discovery"
+    assert "network_settings" not in set(inspect(engine).get_table_names())
     command.downgrade(config, "-1")
     assert current_revision(engine) == "0011_message_meta"
     assert "notebook_discovery_runs" not in set(inspect(engine).get_table_names())
@@ -95,13 +98,13 @@ def test_migration_0004_upgrade_downgrade(tmp_path, monkeypatch):
     assert current_revision(engine) == "0003_publication_level"
     assert "mechanism_explainers" not in set(inspect(engine).get_table_names())
     command.upgrade(config, "head")
-    assert current_revision(engine) == "0012_notebook_discovery"
+    assert current_revision(engine) == "0013_network_settings"
     names = set(inspect(engine).get_table_names())
     assert "mechanism_explainers" in names
     assert "paper_records" in names
     _assert_matches_metadata(engine)
     init_db()
-    assert current_revision(engine) == "0012_notebook_discovery"
+    assert current_revision(engine) == "0013_network_settings"
 
 
 def test_repository_save_idempotent_and_latest(engine, monkeypatch):

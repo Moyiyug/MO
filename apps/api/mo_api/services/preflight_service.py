@@ -104,7 +104,9 @@ class PreflightService:
 
         from ..config import get_settings
 
-        if getattr(get_settings(), "web_research_allow_private_urls", False):
+        from . import network_config
+
+        if getattr(get_settings(), "web_research_allow_private_urls", False) or network_config.trust_fake_ip():
             return None
         try:
             infos = await asyncio.wait_for(

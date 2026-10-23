@@ -300,3 +300,14 @@ class NotebookLearningEventTable(SQLModel, table=True):
 from .types import apply_utc_datetime as _apply_utc_datetime  # noqa: E402
 
 _apply_utc_datetime(SQLModel.metadata)
+
+
+class NetworkSettingsTable(SQLModel, table=True):
+    """Singleton outbound-network preferences (Settings → 网络). Overrides .env at call time."""
+
+    __tablename__ = "network_settings"
+    id: str = Field(primary_key=True)
+    mode: str = "auto"
+    proxy_url: str = ""
+    trust_fake_ip: bool | None = None
+    updated_at: datetime = Field(default_factory=_utcnow)

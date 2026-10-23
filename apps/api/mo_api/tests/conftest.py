@@ -643,3 +643,15 @@ def _no_paper_embedder_download(monkeypatch, request):
     monkeypatch.setattr(
         "mo_api.adapters.embeddings.paper_embedder.load_paper_embedder", lambda *a, **k: None, raising=False
     )
+
+
+@pytest.fixture(autouse=True)
+def isolate_network_settings(monkeypatch):
+    """Settings → 网络 cache is process-wide: start each test from defaults, no real DNS probe."""
+    from mo_api.services import network_config
+
+    network_config.reset_cache()
+    monkeypatch.setattr(network_config, "_load_from_db", lambda: network_config.NetworkPrefs())
+    monkeypatch.setattr(network_config, "_auto_fake_ip", lambda: False)
+    yield
+    network_config.reset_cache()
