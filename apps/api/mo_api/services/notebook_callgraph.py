@@ -1570,6 +1570,62 @@ def reconcile_paths(graph: dict[str, Any] | None, skeleton: list[dict[str, Any]]
     graph["paths"] = [by_cand[pos] for pos in sorted(by_cand)] or unique[:target]
 
 
+def _guide_sections(content: str) -> list[tuple[int, int, str]]:
+    """(start, end, text) of each ``## 路径`` section in a guide (fences respected)."""
+    lines = (content or "").split("\n")
+    heads, in_fence = [], False
+    for i, line in enumerate(lines):
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence and line.startswith("## "):
+            heads.append((i, bool(_PATH_HEAD.match(line.strip()))))
+    out = []
+    for pos, (i, is_path) in enumerate(heads):
+        end = heads[pos + 1][0] if pos + 1 < len(heads) else len(lines)
+        if is_path:
+            out.append((i, end, "\n".join(lines[i:end])))
+    return out
+
+
+def align_guide(content: str, graph: dict[str, Any] | None) -> str:
+    """Keep the Markdown guide in step with the reconciled graph: drop ``## 路径`` sections whose
+    steps name no symbol of any kept path (an off-skeleton path the graph removed), and append a
+    section for each path filled from the skeleton so the text and the flowchart list the same
+    paths in the same order."""
+    paths = (graph or {}).get("paths") or []
+    if not paths or not content:
+        return content
+    kept_syms = {_bare(n.get("symbol")) for p in paths for n in p["nodes"] if n.get("symbol")}
+    lines = content.split("\n")
+    sections = _guide_sections(content)
+    model_paths = [p for p in paths if not p.get("filled_from")]
+    if len(sections) > len(model_paths):
+        drop = []
+        for start, end, text in sections:
+            syms = {_bare(s) for s in re.findall(r"`([^`]+)`", text)}
+            if syms and not (syms & kept_syms):
+                drop.append((start, end))
+        for start, end in reversed(drop[: len(sections) - len(model_paths)]):
+            del lines[start:end]
+    for path in paths:
+        if not path.get("filled_from"):
+            continue
+        rows = [
+            f"## 路径：{path['title']}",
+            "",
+            "> 这条路径来自源码静态骨架（文字导览没有展开它），按调用顺序列出主干，细节以流程图里的代码片段为准。",
+            "",
+        ]
+        for i, node in enumerate(path["nodes"]):
+            where = node.get("file") or ""
+            if node.get("lines"):
+                where += f":{node['lines'][0]}"
+            refs = "".join(f"[{r}]" for r in (node.get("refs") or [])[:2])
+            rows.append(f"**{i + 1}. `{node.get('symbol') or node.get('title')}`**（{where}）{refs}".replace("（）", ""))
+        lines += ["", *rows]
+    return "\n".join(lines)
+
+
 # ----------------------------------------------------------------------------- step names
 #
 # A step title is what the reader scans in the tree and on the flowchart: it must say what the
