@@ -281,9 +281,9 @@ describe('report recovery duplicate-charge acknowledgement', () => {
     expect(body.idempotency_key).toBe('recovery-interrupt-1')
     if (action === 'approve_retry' || action === 'choose_bounded_report') {
       expect(body.approved_budget).toEqual({
-        max_logical_calls: 2,
-        max_transport_attempts: 2,
-        max_wall_seconds: 240,
+        max_logical_calls: 24,
+        max_transport_attempts: 48,
+        max_wall_seconds: 1200,
       })
     }
     return body.acknowledge_possible_duplicate_charge
@@ -324,9 +324,9 @@ describe('report recovery duplicate-charge acknowledgement', () => {
     }
     expect(checked.acknowledge_possible_duplicate_charge).toBe(true)
     expect(checked.approved_budget).toEqual({
-      max_logical_calls: 2,
-      max_transport_attempts: 2,
-      max_wall_seconds: 240,
+      max_logical_calls: 24,
+      max_transport_attempts: 48,
+      max_wall_seconds: 1200,
     })
   })
 })
@@ -395,9 +395,9 @@ describe('report recovery descriptor budget', () => {
   it('falls back to the constant budget when the descriptor requires a budget but suggests none', async () => {
     const body = await postedBody({ ...paidDescriptor, requires: ['budget'], suggested_budget: null }, false)
     expect(body.approved_budget).toEqual({
-      max_logical_calls: 2,
-      max_transport_attempts: 2,
-      max_wall_seconds: 240,
+      max_logical_calls: 24,
+      max_transport_attempts: 48,
+      max_wall_seconds: 1200,
     })
     expect(body.acknowledge_possible_duplicate_charge).toBe(false)
   })

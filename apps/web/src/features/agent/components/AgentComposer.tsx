@@ -283,7 +283,7 @@ function CardComposer({
   draft, onDraft, onKeyDown, onSubmit, responding, archived, disabled, sendLocked, isSubmitting, placeholder, leading, footerHint, statusLine,
 }: CardComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
-  const [multiline, setMultiline] = useState(false)
+  const boxRef = useRef<HTMLDivElement | null>(null)
 
   useLayoutEffect(() => {
     const node = inputRef.current
@@ -291,19 +291,21 @@ function CardComposer({
     if (!draft) {
       node.style.height = ''
       node.style.overflowY = 'hidden'
-      setMultiline(false)
+      boxRef.current?.removeAttribute('data-multiline')
       return
     }
     node.style.height = 'auto'
     const next = Math.min(node.scrollHeight, CARD_MAX_INPUT_PX)
     node.style.height = `${next}px`
     node.style.overflowY = node.scrollHeight > CARD_MAX_INPUT_PX ? 'auto' : 'hidden'
-    setMultiline(next > 44)
+    // Measured from the DOM, so write the flag straight to the DOM instead of re-rendering.
+    if (next > 44) boxRef.current?.setAttribute('data-multiline', 'true')
+    else boxRef.current?.removeAttribute('data-multiline')
   }, [draft])
 
   return (
     <form className={`mo-composer mo-composer--card min-w-0 ${responding ? 'is-responding' : ''}`} onSubmit={onSubmit} aria-label="Agent 消息输入">
-      <div className="mo-composer-box m3-pill-composer" data-multiline={multiline || undefined}>
+      <div ref={boxRef} className="mo-composer-box m3-pill-composer">
         <Textarea
           ref={inputRef}
           aria-label="发送给 Agent"

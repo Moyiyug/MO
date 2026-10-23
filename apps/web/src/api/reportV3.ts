@@ -96,10 +96,11 @@ export function regenerateReportSection(
   )
 }
 
+// Mirrors DEFAULT_RECOVERY_BUDGET in report_operation_close.py (a whole report needs ~12 calls).
 export const FALLBACK_RECOVERY_BUDGET = {
-  max_logical_calls: 2,
-  max_transport_attempts: 2,
-  max_wall_seconds: 240,
+  max_logical_calls: 24,
+  max_transport_attempts: 48,
+  max_wall_seconds: 1200,
 }
 
 function paidRecovery(action: ReportRecoveryAction): boolean {

@@ -817,9 +817,9 @@ async def test_overlapping_research_serializes_env_swap(monkeypatch) -> None:
         order.append("swap")
         return real_swap(updates)
 
-    def _tracking_restore(previous):
+    def _tracking_restore(previous, applied=None):
         order.append("restore")
-        return real_restore(previous)
+        return real_restore(previous, applied)
 
     monkeypatch.setattr(adapter_module, "_swap_env", _tracking_swap)
     monkeypatch.setattr(adapter_module, "_restore_env", _tracking_restore)
@@ -1054,3 +1054,32 @@ async def test_empty_retriever_does_not_overwrite_process_env(monkeypatch) -> No
     await _research_while_recording_retriever(monkeypatch, seen)
     assert seen["during"] == "keep-me"
     assert os.environ.get("RETRIEVER") == "keep-me"
+
+
+@pytest.mark.asyncio
+async def test_key_saved_during_research_is_not_overwritten_on_restore(monkeypatch) -> None:
+    """Saving a key in Settings while a web search runs must survive the env restore."""
+    import mo_api.adapters.paper_research.gpt_researcher_adapter as adapter_module
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-old-baseline")
+    monkeypatch.setenv("EMBEDDING", "openai:old")
+    previous = adapter_module._swap_env({"OPENAI_API_KEY": "sk-swapped-embed", "EMBEDDING": "openai:text-embedding-v4"})
+    applied = {"OPENAI_API_KEY": "sk-swapped-embed", "EMBEDDING": "openai:text-embedding-v4"}
+    # ApiKeyStore.set() lands mid-search
+    os.environ["OPENAI_API_KEY"] = "sk-new-from-settings"
+    await asyncio.sleep(0)
+    adapter_module._restore_env(previous, applied)
+    assert os.environ["OPENAI_API_KEY"] == "sk-new-from-settings"
+    assert os.environ["EMBEDDING"] == "openai:old"
+
+
+def test_restore_without_concurrent_change_restores_everything(monkeypatch) -> None:
+    import mo_api.adapters.paper_research.gpt_researcher_adapter as adapter_module
+
+    monkeypatch.delenv("DASHSCOPE_EMBED_X", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-base")
+    updates = {"OPENAI_API_KEY": "sk-tmp", "DASHSCOPE_EMBED_X": "v"}
+    previous = adapter_module._swap_env(updates)
+    adapter_module._restore_env(previous, updates)
+    assert os.environ["OPENAI_API_KEY"] == "sk-base"
+    assert "DASHSCOPE_EMBED_X" not in os.environ

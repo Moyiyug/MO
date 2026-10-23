@@ -43,7 +43,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     }),
 
   applyEvent: (event) => {
-    noteNodeElapsed(event.node, event.status, event.created_at)
+    noteNodeElapsed(event.node, event.status, event.created_at, event.task_id)
     set((state) => ({
       taskId: event.task_id,
       nodeStatuses: {

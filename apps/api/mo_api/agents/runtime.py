@@ -1287,6 +1287,11 @@ class AgentTurnRuntime:
         turn = self.repository.get_turn(call.turn_id)
         if turn.proposed_call_count >= 5:
             return None
+        # "只补证据、先别改报告": the user held off the rewrite in this turn. This follow-up
+        # card is raised by the runtime, not proposed by the model, so it skips the
+        # USER_ASKED_TO_WAIT gate and must check the hold itself.
+        if "report_manage.request_regeneration" in held_off_tools(self._turn_user_text(call.turn_id)):
+            return None
         from ..services.agent_research_facade import _resolve_section_key
 
         section = _resolve_section_key(call.arguments.get("focus_section")) or "research_landscape"

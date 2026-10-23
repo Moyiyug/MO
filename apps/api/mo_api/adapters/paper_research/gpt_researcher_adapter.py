@@ -163,8 +163,19 @@ def _swap_env(updates: dict[str, str]) -> dict[str, str | None]:
     return previous
 
 
-def _restore_env(previous: dict[str, str | None]) -> None:
+def _restore_env(
+    previous: dict[str, str | None], applied: dict[str, str] | None = None
+) -> None:
+    """Undo a swap, but only for variables still holding the value we put there.
+
+    The research call runs for minutes. If the user saves a key in Settings
+    meanwhile, ApiKeyStore writes the new value into os.environ; blindly
+    restoring ``previous`` would put the old key back. A variable that no
+    longer matches what we applied was changed by someone else, so it stays.
+    """
     for key, value in previous.items():
+        if applied is not None and os.environ.get(key) != applied.get(key):
+            continue
         if value is None:
             os.environ.pop(key, None)
         else:
@@ -557,7 +568,7 @@ class GPTResearcherAdapter(WebResearchAdapter):
             try:
                 return await _conduct_research(query, report_type)
             finally:
-                _restore_env(previous_env)
+                _restore_env(previous_env, updates)
 
     def _env_updates(self) -> dict[str, str]:
         # Role slots override the package defaults. The embedding provider has

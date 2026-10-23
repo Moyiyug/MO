@@ -73,3 +73,10 @@ def test_descriptor_requires_match_server_checks() -> None:
             else:
                 assert "charge_ack" not in item.requires
                 assert item.charge_ack_message is None
+
+
+def test_default_recovery_budget_covers_a_whole_report_rewrite():
+    # a fresh report uses ~12 logical calls; the old 2-call grant left recovered reports as templates
+    assert DEFAULT_RECOVERY_BUDGET["max_logical_calls"] >= 12
+    assert DEFAULT_RECOVERY_BUDGET["max_transport_attempts"] >= DEFAULT_RECOVERY_BUDGET["max_logical_calls"]
+    assert DEFAULT_RECOVERY_BUDGET["max_wall_seconds"] >= 600

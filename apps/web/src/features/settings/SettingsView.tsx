@@ -1,30 +1,15 @@
-import { BookOpen, Cpu, Database, GraduationCap, Info, KeyRound, Route, ShieldCheck, type LucideIcon } from 'lucide-react'
+import { BookOpen } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
 import { useModelCapabilities } from '@/api/models'
 import { routePaths } from '@/app/routePaths'
 import { QueryState } from '@/components/common/QueryState'
 
+import { isSettingsSection, SETTINGS_SECTIONS } from './settingsSections'
 import { ApiKeySettings } from './components/ApiKeySettings'
 import { LearningPreferences } from './components/LearningPreferences'
 import { ModelCapabilityList } from './components/ModelCapabilityList'
 import { PermissionDefaults } from './components/PermissionDefaults'
-
-export const SETTINGS_SECTIONS: Array<{ slug: string; label: string; icon: LucideIcon; hue: string }> = [
-  { slug: 'learning', label: '学习偏好', icon: GraduationCap, hue: 'm3-hue-blue' },
-  { slug: 'keys', label: 'API 密钥', icon: KeyRound, hue: 'm3-hue-blue' },
-  { slug: 'models', label: '模型', icon: Cpu, hue: 'm3-hue-violet' },
-  { slug: 'routes', label: '模型分工', icon: Route, hue: 'm3-hue-amber' },
-  { slug: 'permissions', label: '权限默认值', icon: ShieldCheck, hue: 'm3-hue-green' },
-  { slug: 'data', label: '数据与存储', icon: Database, hue: 'm3-hue-rose' },
-  { slug: 'about', label: '关于 MO', icon: Info, hue: 'm3-hue-code' },
-]
-
-const SECTION_SLUGS = new Set(SETTINGS_SECTIONS.map((section) => section.slug))
-
-export function isSettingsSection(value: string | undefined): value is string {
-  return Boolean(value && SECTION_SLUGS.has(value))
-}
 
 export function SettingsView({ section }: { section: string }) {
   const active = isSettingsSection(section) ? section : 'learning'

@@ -19,6 +19,7 @@ Earlier sentences for some slots were rejected by the server. The input has `cha
 6. Inference scores (「静态推断」「未经实测」) must stay marked as inference, not measurement.
 7. If `conclusion_status` is not 证据支持, never use absolute words (证明了、一定、必然、全面优于、所有场景、显著优于).
 8. Do not repeat what another sentence in this chapter already said. No boilerplate openings or closings; the lead should read like a question the reader actually has.
+9. A slot with `"paper": true` rests on one paper: its sentence must keep the citation form and contain the word「论文」, e.g.「论文《…》在 … 上报告 …」or, after the paper was named once in this chapter,「该论文 …」/「同一篇论文 …」. Never turn it into a claim about the repositories or a general truth.
 
 ## Example (style only, not facts)
 statement: "按 MO 对代码和文档的静态推断，libA 的「可复现性」得分 0.70（满分一分，未经实测）" + "libA 的 pyproject.toml 声明了 0 个运行时依赖"
