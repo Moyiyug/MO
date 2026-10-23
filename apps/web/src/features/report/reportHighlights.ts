@@ -22,6 +22,7 @@ export function reportHighlights(snapshot: Pick<ReportSnapshot, 'sections'>, max
     .replace(/\[E\d+\]/g, '')
     .replace(/\*\*/g, '')
     .replace(/`([^`]*)`/g, '$1')
+    .replace(/\\([\\`*_{}[\]()#+\-.!|])/g, '$1')
 
   const listItems = cleaned
     .split('\n')
@@ -30,7 +31,7 @@ export function reportHighlights(snapshot: Pick<ReportSnapshot, 'sections'>, max
 
   const pieces = listItems.length > 0
     ? listItems
-    : cleaned.split(/[。！？.!?]+/).map((sentence) => sentence.trim()).filter(Boolean)
+    : cleaned.split(/[。！？!?]+|\.(?!\d)/).map((sentence) => sentence.trim()).filter(Boolean)
 
   return pieces.slice(0, max).map(truncate)
 }

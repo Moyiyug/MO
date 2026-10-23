@@ -43,4 +43,9 @@ describe('reportHighlights', () => {
     expect(reportHighlights(conclusion('- 不会被取', 'problem_framing'))).toEqual([])
     expect(reportHighlights(conclusion('   '))).toEqual([])
   })
+
+  it('keeps decimals such as 53.9% inside one highlight', () => {
+    const snapshot = { sections: [{ key: 'conclusion', markdown: '## 结论\n\nYOLOv8x 的 AP 为 53\\.9%。速度另测。' }] } as never
+    expect(reportHighlights(snapshot)).toEqual(['YOLOv8x 的 AP 为 53.9%', '速度另测'])
+  })
 })
