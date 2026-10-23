@@ -492,11 +492,13 @@ Acceptance:
 
 本节定义 M13–M16 的产品契约。代码基线已交付，后续增强及真实模型验收分别记录，不能把离线测试通过等同于对外发布通过。
 
-### F-016 AgentConversation 独立 Agent 对话
+### F-016 Notebook Agent（笔记本内置 Agent）
+
+> 2026-10-23 更正：Agent 不是独立入口，而是每个笔记本（`conversations` 行，路由 `/agent/:conversationId`）内置的对话面板；`/agent` 是笔记本列表。工具调用通过 `_notebook_handler` 注入 `notebook_id`，只作用于当前笔记本及其关联任务。
 
 MUST support:
 
-- 独立于研究任务页的对话窗口、会话列表、消息历史与流式事件。
+- 笔记本页内的 Agent 对话面板、消息历史与流式事件；会话即笔记本，不存在脱离笔记本的 Agent 会话。
 - 用户可在会话中探索问题、查询已有任务/证据/研究产物、创建研究任务、提交澄清、请求执行或生成报告。
 - 每条涉及后端能力的响应记录所选 skill、tool call、输入摘要、结果摘要、`task_id`、`evidence_ids`、审批状态和错误恢复建议。
 - 会话状态持久化，进程重启后可继续；消息提交和 tool call 具备幂等键。
