@@ -2238,6 +2238,21 @@ class ReaderReportFinalPolisher(_ReaderReportStageClient):
         )
 
 
+class ReaderReportTargetedRewriter(_ReaderReportStageClient):
+    """P2: vague sentences + retrieved excerpts -> concrete replacement or delete (server-checked)."""
+
+    async def rewrite(self, payload: dict[str, Any]):
+        from .reader_report_prompts import build_targeted_rewrite_messages
+        from .report_targeted import TargetedRewriteResponse
+
+        request = self._build_request(
+            lambda: build_targeted_rewrite_messages(payload), prompt_name="targeted_rewrite",
+        )
+        return await self._complete_structured(
+            request, TargetedRewriteResponse, stage_name="targeted_rewrite",
+        )
+
+
 class ReaderReportComparisonTableWriter(_ReaderReportStageClient):
     """P1-22 table fill. The pipeline calls this only when the setting is on."""
 

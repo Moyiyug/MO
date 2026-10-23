@@ -6,7 +6,7 @@ import html
 import math
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from typing import Mapping
 from urllib.parse import quote
@@ -29,6 +29,8 @@ from ..models.report_v3 import (
 from ..models.research_artifact import ArtifactType, ResearchArtifact
 from .mechanism_render import render_mechanism_markdown
 from .paper_render import render_papers_markdown
+
+_BEFORE_LANDSCAPE = frozenset({"conclusion", "problem_framing"})
 from .method_comparison_render import render_comparison_markdown
 from .report_context import source_fingerprint
 from .report_v3_renderer import SECTION_ARTIFACT_OWNER
@@ -191,6 +193,8 @@ def _visible_draft_text(
     if conclusion_status is ReportConclusionStatus.INSUFFICIENT:
         values.extend(outline.evidence_gap_summary)
     for key in CANONICAL_SECTION_KEYS:
+        if key not in drafts:
+            continue
         draft = drafts[key]
         values.extend(
             [
@@ -359,7 +363,11 @@ class ReaderReadyReportRenderer:
         quick_read: Mapping[str, object] | None = None,
         mechanism: MechanismExplainer | None = None,
         papers: PaperScoutResult | None = None,
+        hidden_sections: Sequence[str] = (),
     ) -> ReportSnapshot:
+        hidden = set(hidden_sections or ())
+        visible = [key for key in CANONICAL_SECTION_KEYS if key not in hidden]
+        number = {key: index for index, key in enumerate(visible, start=1)}
         self._validate_inputs(
             task_id=task_id,
             artifacts=artifacts,
@@ -389,7 +397,8 @@ class ReaderReadyReportRenderer:
 
         encoded_task_id = quote(task_id, safe="")
         minutes = _reading_time_minutes(
-            reader_text(_visible_draft_text(outline, drafts, conclusion_status)),
+            reader_text(_visible_draft_text(
+                outline, {k: v for k, v in drafts.items() if k not in hidden}, conclusion_status)),
             language,
         )
 
@@ -398,7 +407,7 @@ class ReaderReadyReportRenderer:
                 f"{index}. [{safe(drafts[key].title)}]"
                 f"(/tasks/{encoded_task_id}/report/{key})"
             )
-            for index, key in enumerate(CANONICAL_SECTION_KEYS, start=1)
+            for index, key in enumerate(visible, start=1)
         ]
         introduction = [
             f"# {safe(outline.title)}",
@@ -434,7 +443,8 @@ class ReaderReadyReportRenderer:
         sections: list[ReportSectionV3] = []
         papers_markdown: str | None = None
         mechanism_markdown: str | None = None
-        for index, key in enumerate(CANONICAL_SECTION_KEYS, start=1):
+        for key in CANONICAL_SECTION_KEYS:
+            index = number.get(key, 0)
             draft = drafts[key]
             owner = SECTION_ARTIFACT_OWNER[key]
             artifact = artifacts[owner]
@@ -515,6 +525,7 @@ class ReaderReadyReportRenderer:
                     comparison_table=(
                         comparison_table if key == "method_comparison" else None
                     ),
+                    hidden=key in hidden,
                 )
             )
 
@@ -544,12 +555,18 @@ class ReaderReadyReportRenderer:
             }
         )
         markdown_blocks = ["\n".join(introduction).strip()]
+        extras = [block for block in (papers_markdown, mechanism_markdown) if block]
         for section in sections:
+            if section.hidden:
+                continue
+            if extras and section.key not in _BEFORE_LANDSCAPE and section.key != "research_landscape":
+                markdown_blocks.extend(extras)  # landscape folded away: papers sit where it was
+                extras = []
             markdown_blocks.append(section.markdown)
-            if section.key == "research_landscape" and papers_markdown:
-                markdown_blocks.append(papers_markdown)
-            if section.key == "research_landscape" and mechanism_markdown:
-                markdown_blocks.append(mechanism_markdown)
+            if section.key == "research_landscape":
+                markdown_blocks.extend(extras)
+                extras = []
+        markdown_blocks.extend(extras)
         markdown = "\n\n".join(markdown_blocks)
         dependency_warnings = [
             warning

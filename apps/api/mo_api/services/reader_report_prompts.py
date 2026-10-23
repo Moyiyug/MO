@@ -34,6 +34,7 @@ PROMPT_NAMES = (
     "method_comparison_table",
     "final_polish",
     "section_slots_repair_batch",
+    "targeted_rewrite",
 )
 _PROMPT_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "reader_report"
 _REVIEW_ROUTES = {
@@ -664,6 +665,11 @@ def build_slot_repair_batch_messages(payload: dict[str, Any]) -> PromptRequest:
 def build_final_polish_messages(payload: dict[str, Any]) -> PromptRequest:
     """One bounded copy-edit batch over the finished report; facts are server-checked."""
     return _request("final_polish", "report.section", payload)
+
+
+def build_targeted_rewrite_messages(payload: dict[str, Any]) -> PromptRequest:
+    """P2: vague sentences + retrieved evidence -> concrete replacement or delete."""
+    return _request("targeted_rewrite", "report.section", payload)
 
 
 def build_claim_stance_messages(payload: dict[str, Any]) -> PromptRequest:

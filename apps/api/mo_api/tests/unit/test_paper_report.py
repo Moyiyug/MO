@@ -13,6 +13,12 @@ from mo_api.storage.tables import PaperScoutResultTable
 from mo_api.tests.unit.test_mechanism_report import _shown_repo
 from mo_api.tests.unit.test_slot_pipeline import SlotStages, _run
 
+@pytest.fixture(autouse=True)
+def _keep_all_chapters(monkeypatch):
+    """Thin fixtures: keep every chapter so the chapter-order assertions stay meaningful."""
+    monkeypatch.setattr("mo_api.services.slot_report.fold_thin_chapters", lambda plan: [])
+
+
 MARKER = "因为仓库引用了这篇论文"
 
 
@@ -106,11 +112,12 @@ def test_render_full_card() -> None:
     assert "- 解决什么问题：近邻搜索需要同时保住召回和速度 [ev-problem]" in text
     assert "- 方法：" not in text  # unverified field is left out, no placeholder
     assert "| recall@10 | 0.95 | — | SIFT1M, M=16 |" in text
-    assert '> 原文："a navigable small world graph keeps long-range links"（method）' in text
+    # a quote without a number repeats the field line above it, so it is left out (2026-10-23)
+    assert "a navigable small world graph keeps long-range links" not in text.split("- 方法")[0]
     assert "#### 论文和代码对得上的地方" in text
     assert "hnswlib · search ← 论文：“searchBaseLayer scans the base layer”" in text
-    assert "<summary>没选的论文和原因（1）</summary>" in text
-    assert "Predatory venue — 刊物质量不够" in text
+    assert "#### 没选的论文和原因（1）" in text
+    assert "| Predatory venue | 刊物质量不够 |" in text
 
 
 def test_render_unverified_hidden() -> None:

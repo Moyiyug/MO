@@ -210,13 +210,38 @@ def materialize(doc: SectionDoc, catalog: Mapping[str, Mapping[str, object]]) ->
         if block.field is NarrativeSentenceField.TITLE:
             data["title"] = text
         elif block.field is NarrativeSentenceField.LEAD:
-            data["lead"] = text
+            # an over-long lead (facts folded in from hidden chapters) overflows into a paragraph
+            head, rest = "", ""
+            for sentence in block.sentences:
+                if not rest and len(head + sentence.rendered) <= 480:
+                    head += sentence.rendered
+                else:
+                    rest += sentence.rendered
+            data["lead"] = head.strip() or text[:480]
+            if rest.strip():
+                data["paragraphs"].append(NarrativeParagraph(anchor="lead-more", text=rest.strip()))
         elif block.field is NarrativeSentenceField.PARAGRAPH:
             data["paragraphs"].append(NarrativeParagraph(anchor=block.key or "p", text=text))
         else:
             attr = next(a for a, f, _k in _LIST_FIELDS if f is block.field)
             data[attr].append(text)
         ordered.extend((block, s) for s in block.sentences)
+    if not data["lead"] and data["paragraphs"]:
+        # no lead block (P1 removed template leads): the first paragraph BECOMES the lead
+        # instead of being printed twice (lead + same paragraph)
+        first_block = next(b for b in doc.blocks if b.field is NarrativeSentenceField.PARAGRAPH and b.text())
+        head, rest = "", ""
+        for sentence in first_block.sentences:
+            if not rest and len(head + sentence.rendered) <= 480:
+                head += sentence.rendered
+            else:
+                rest += sentence.rendered
+        if head.strip():
+            data["lead"] = head.strip()
+            if rest.strip():
+                data["paragraphs"][0] = NarrativeParagraph(anchor=data["paragraphs"][0].anchor, text=rest.strip())
+            else:
+                data["paragraphs"].pop(0)
     if not data["lead"]:
         data["lead"] = data["paragraphs"][0].text if data["paragraphs"] else (data["title"] or "（本节暂无内容）")
     data["paragraphs"] = data["paragraphs"][:4]

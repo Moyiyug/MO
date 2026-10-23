@@ -60,6 +60,7 @@ from .reader_report_llm import (
     ReaderReportClaimStanceJudge,
     ReaderReportCriticalClaimRewriter,
     ReaderReportFinalPolisher,
+    ReaderReportTargetedRewriter,
     ReaderReportComparisonTableWriter,
     ReaderReportGlobalEditor,
     ReaderReportGroundingReviewer,
@@ -159,6 +160,7 @@ logger = logging.getLogger(__name__)
 _PROMPT_ROUTES = {
     "claim_stance_check": ("claim_stance", "report.claim_stance"),
     "final_polish": ("final_polish", "report.section"),
+    "targeted_rewrite": ("targeted_rewrite", "report.section"),
     "section_verbalize_repair_batch": ("section_slots_repair_batch", "report.section"),
     "claim_stance_recheck": ("claim_stance", "report.claim_stance"),
     "critical_claim_rewrite": ("critical_claim_rewrite", "report.section_repair"),
@@ -643,6 +645,7 @@ class DefaultReaderReportStages:
         self._claim_stance = ReaderReportClaimStanceJudge(gateway=gateway)
         self._critical_rewrite = ReaderReportCriticalClaimRewriter(gateway=gateway)
         self._final_polish = ReaderReportFinalPolisher(gateway=gateway)
+        self._targeted = ReaderReportTargetedRewriter(gateway=gateway)
         self._comparison_table = ReaderReportComparisonTableWriter(gateway=gateway)
         self._pedagogy = ReaderReportPedagogyReviewer(gateway=gateway)
         self._editor = ReaderReportGlobalEditor(gateway=gateway)
@@ -767,6 +770,9 @@ class DefaultReaderReportStages:
 
     async def polish_report(self, payload):
         return await self._final_polish.polish(payload)
+
+    async def targeted_rewrite(self, payload):
+        return await self._targeted.rewrite(payload)
 
     async def translate_table_cells(self, payload):
         return await self._comparison_table.translate(payload)
@@ -2389,6 +2395,7 @@ class ReaderReadyReportPipeline:
                 comparison_table=self._comparison_table,
                 mechanism=mechanism,
                 papers=papers,
+                hidden_sections=getattr(self, "_hidden_sections", None) or (),
                 **({"quick_read": self._quick_read} if self._quick_read else {}),
                 reader_refs={
                     item.evidence_id: item.reader_ref
@@ -3595,6 +3602,8 @@ class ReaderReadyReportPipeline:
             for key in CANONICAL_SECTION_KEYS
         }
         plan = sr.build_plan(outline=outline, catalogs=catalogs, packets=writing_packets, table=table)
+        # P1/P3: evidence-poor chapters fold into a host chapter and are hidden from the reader
+        self._hidden_sections = sr.fold_thin_chapters(plan)
         await self._stage(
             stage_name="slot_build",
             section_key=None,
@@ -3621,7 +3630,8 @@ class ReaderReadyReportPipeline:
         if settings.report_slot_verbalize == "llm":
             for key in CANONICAL_SECTION_KEYS:
                 chapter = plan.chapters[key]
-                if key == "limitations_and_references" or not any(s.refs for s in chapter.verbalizable):
+                if (key == "limitations_and_references" or key in plan.hidden
+                        or not any(s.refs for s in chapter.verbalizable)):
                     continue  # nothing to verbalize: the chapter stays deterministic
                 regenerate = (
                     {"operation": self.operation_key, "feedback": self.feedback or ""}
@@ -3673,6 +3683,8 @@ class ReaderReadyReportPipeline:
                     docs[key] = doc
                     traces = [t for t in traces if t.section_key != key] + chapter_traces
         deduped = sr.dedupe_free_text(docs)
+        if settings.report_slot_verbalize == "llm":
+            await self._slot_targeted_rewrite(docs, plan, evidence_text, traces)
 
         def materialize_all():
             return {key: wf.materialize(docs[key], plan.catalogs[key]) for key in CANONICAL_SECTION_KEYS}
@@ -3743,7 +3755,12 @@ class ReaderReadyReportPipeline:
             redup = sr.dedupe_free_text(docs) + sr.trim_inner_restatements(docs)
             if redup:
                 drafts = materialize_all()
-        if sr.drop_empty_source_mentions(docs):
+        from . import final_polish as fp
+
+        # server check: at most one non-concrete sentence per visible chapter
+        self._concrete_dropped = fp.enforce_concrete(
+            docs, [k for k in CANONICAL_SECTION_KEYS if k not in plan.hidden])
+        if sr.drop_empty_source_mentions(docs) or self._concrete_dropped:
             drafts = materialize_all()
         self._rule_links(drafts, traces, evidence_text)
         claims, _links, verdicts, _summary = self._compute_ledger(outline=outline, drafts=drafts, reviews=[])
@@ -3834,6 +3851,9 @@ class ReaderReadyReportPipeline:
             "deduped": len(deduped),
             "boilerplate_collapsed": len(collapsed),
             "final_polish": getattr(self, "_polish_stats", None),
+            "targeted_rewrite": getattr(self, "_targeted_stats", None),
+            "concrete_dropped": len(getattr(self, "_concrete_dropped", None) or []),
+            "hidden_sections": list(plan.hidden),
             "sentences": [
                 {"section": t.section_key, "slots": t.slot_ids, "source": t.source, "reason": t.reason,
                  **({"text": t.text[:160]} if t.source != "llm" else {})}
@@ -3983,7 +4003,8 @@ class ReaderReadyReportPipeline:
         from . import final_polish as fp
         from .reader_report_prompts import build_final_polish_messages, sent_prompt_text
 
-        targets = fp.polish_targets(docs, list(CANONICAL_SECTION_KEYS), {}, set())
+        hidden = set(getattr(self, "_hidden_sections", None) or ())
+        targets = fp.polish_targets(docs, [k for k in CANONICAL_SECTION_KEYS if k not in hidden], {}, set())
         if not targets:
             return []
         template_texts = {t.text for t in traces if t.source == "template"}
@@ -4001,7 +4022,7 @@ class ReaderReadyReportPipeline:
             logger.warning("REPORT_FINAL_POLISH_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
             return []
         before_docs = drafts
-        changed, rejected = fp.apply_polish(targets, response)
+        changed, rejected = fp.apply_polish(targets, response, docs)
         self._polish_stats = {"candidates": len(targets), "accepted": len(changed), "rejected": rejected}
         logger.info(
             "REPORT_FINAL_POLISH task=%s candidates=%d accepted=%d rejected=%d",
@@ -4019,6 +4040,44 @@ class ReaderReadyReportPipeline:
                     trace.source = "polished"  # model-written now, same strict number/entity check
         self._remap_stance_after_edits(before_docs, changed, materialize_all)
         return changed
+
+    async def _slot_targeted_rewrite(self, docs, plan, evidence_text, traces):
+        """P2 (OpenScholar-style): weakest vague sentences per chapter -> targeted retrieval over the
+        task's evidence pool -> one batched call: concrete replacement (cited) or delete."""
+        from . import report_targeted as rt
+        from .slot_report import SentenceTrace
+        from .reader_report_prompts import build_targeted_rewrite_messages, sent_prompt_text
+        from ..models.reader_report import NarrativeSentenceField
+
+        keys = [k for k in CANONICAL_SECTION_KEYS if k not in plan.hidden and k != "limitations_and_references"]
+        items = rt.vague_sentences(docs, keys, skip_fields={NarrativeSentenceField.TITLE})
+        pool = rt.evidence_pool(plan.catalogs, evidence_text)
+        if not items or not pool:
+            self._targeted_stats = {"items": len(items), "pool": len(pool)}
+            return
+        titles = {k: plan.chapters[k].title for k in keys}
+        payload, picks = rt.build_payload(items, pool, titles)
+        try:
+            response = await self._stage(
+                stage_name="targeted_rewrite",
+                section_key=None,
+                inputs=sent_prompt_text(build_targeted_rewrite_messages(payload)),
+                call=lambda: self.stages.targeted_rewrite(payload),
+                load=rt.TargetedRewriteResponse.model_validate,
+            )
+        except Exception:  # noqa: BLE001 - optional pass; the report stands without it
+            logger.warning("REPORT_TARGETED_REWRITE_SKIPPED task=%s", self.context.task.task_id, exc_info=True)
+            self._targeted_stats = {"items": len(items), "pool": len(pool), "skipped": True}
+            return
+        stats = rt.apply(items, picks, pool, response, docs, plan.catalogs)
+        # a replacement is model wording: trace it as "llm" so the stance judge checks it against
+        # the excerpt it cites (an untraced sentence would count as an unsupported ledger gap)
+        for key, old, new in stats.pop("_replaced", []):
+            trace = next((t for t in traces if t.section_key == key and _norm_text(old) in _norm_text(t.text)), None)
+            slot_ids = list(trace.slot_ids) if trace is not None else []
+            traces.append(SentenceTrace(key, new, slot_ids, "llm", "targeted_rewrite"))
+        self._targeted_stats = {**stats, "pool": len(pool)}
+        logger.info("REPORT_TARGETED_REWRITE task=%s %s", self.context.task.task_id, self._targeted_stats)
 
     def _remap_stance_after_edits(self, drafts, edits, materialize_all):
         from .evidence_ledger import extract_claims

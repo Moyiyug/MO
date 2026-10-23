@@ -150,12 +150,14 @@ class SlotPlan:
     status_reasons: list[str]
     decisions: list[dict[str, str]]
     allowed_numbers: set[str]
+    hidden: list[str] = field(default_factory=list)
 
     def dump(self) -> dict[str, object]:
         return {
             "status": self.status,
             "status_reasons": self.status_reasons,
             "decisions": self.decisions,
+            "hidden": list(self.hidden),
             "chapters": {
                 key: {
                     "title": ch.title,
@@ -773,28 +775,14 @@ def build_plan(
     plan_of = lambda key: plans.get(key)  # noqa: E731
     # problem framing: the question and what the reader will learn
     question = getattr(outline, "central_question", "") or ""
-    add("problem_framing", explain("problem_framing", f"这份报告要回答的问题是：{question}"))
-    objectives = list(getattr(outline, "learning_objectives", []) or [])[:2]
-    if objectives:
-        add("problem_framing", explain("problem_framing", "读完后你应该能够：" + "；".join(re.sub(r"^能够", "", o.rstrip("。")) for o in objectives)), "body")
-    prereq = list(getattr(outline, "prerequisite_concepts", []) or [])[:3]
-    if prereq:
-        add("research_landscape", explain("research_landscape", "阅读本章前，最好先了解：" + "、".join(prereq)))
-    for index, item in enumerate(list(getattr(outline, "common_misconceptions", []) or [])[:2]):
-        add("problem_framing", explain("problem_framing", f"容易产生的误解是“{item.rstrip('。')}”，但现有证据撑不起这种说法", "misconception_corrections", f"m{index}"), "lists")
-    # landscape / comparison / gaps / experiment leads come from the outline chapter purpose
-    for section in ("research_landscape", "method_comparison", "gaps_and_contradictions", "experiment_plan", "decision_path"):
-        purpose = getattr(plan_of(section), "purpose", "") if plan_of(section) else ""
-        if purpose and not chapters[section].lead:
-            add(section, explain(section, f"这一部分{purpose.rstrip('。')}"))
-    # gaps chapter: outline-level evidence gaps (deterministic limitations, never 待核实)
+    # 2026-10-23 P1: no template guides (learning objectives / prerequisites / "这一部分…"
+    # purpose leads), no misconception list, no gap restatement as an experiment step. The
+    # question itself stays: it is the one framing sentence the reader needs.
+    if question:
+        add("problem_framing", explain("problem_framing", f"核心问题：{question}"))
+    # gaps chapter: outline-level evidence gaps, stated once (the limitations chapter no longer repeats them)
     for index, gap in enumerate(gap_items[:2]):
         add("gaps_and_contradictions", explain("gaps_and_contradictions", gap, "limitations", f"g{index}"), "lists")
-    # experiment plan: one check per gap, as project implications
-    for index, gap in enumerate(gap_items[:2]):
-        add("experiment_plan", explain("experiment_plan", f"为了补上“{gap.rstrip('。')}”这个缺口，可以设计一次可复现的对照测试", "project_implications", f"x{index}"), "lists")
-    for index, q in enumerate(list(getattr(plan_of("experiment_plan"), "questions", []) or [])[:2] if plan_of("experiment_plan") else []):
-        add("experiment_plan", explain("experiment_plan", q, "follow_up_questions", f"q{index}"), "lists")
     # decision path: code-owned rules, anchored on table cells
     cell_ref = {row["_table"]: ref for ref, row in catalogs["decision_path"].items() if row.get("_table")}
     published_rules: list[dict[str, object]] = []
@@ -810,8 +798,8 @@ def build_plan(
                     owner_key=f"rule:{index}")
         chapters["decision_path"].body.insert(index, slot)
     # conclusion: status + the strongest findings (summary wording, references the owner chapter)
-    conclusion_lead = explain("conclusion", f"整体判断：{STATUS_ZH[status]}。原因是" + "，".join(reasons or ["关键证据齐全"]))
-    add("conclusion", conclusion_lead)
+    # 2026-10-23 P3: the status is printed in the report header; the conclusion is built from
+    # numeric findings (table summary, decision rules, then the strongest numbered facts).
     thesis_ref = None
     metric_facts = [s for s in chapters["method_comparison"].body if s.numbers and s.critical]
     c_refs = {row["_table"]: ref for ref, row in catalogs["conclusion"].items() if row.get("_table")}
@@ -829,9 +817,9 @@ def build_plan(
             tail = f"，而 {'、'.join(missing)} 没有可比数据" if missing else ""
             if cell.paper_scoped:
                 # a paper's own benchmark: never phrase it as the repo's measured number
-                text = _end(f"{paper_citation(row, cell)}（论文的测试条件，不是 {row.name} 的实测；详见第{CHAPTER_ZH['method_comparison']}章）")
+                text = _end(f"{paper_citation(row, cell)}（论文的测试条件，不是 {row.name} 的实测）")
             else:
-                text = _end(f"能核对的实测数字目前很少：{row.name} 的{_pad(_metric_label(cell))}是 {cell.value}{tail}（详见第{CHAPTER_ZH['method_comparison']}章）")
+                text = _end(f"{row.name} 的{_pad(_metric_label(cell))}是 {cell.value}{tail}")
             chapters["conclusion"].body.append(Slot(
                 slot_id=f"S1-k{_sid(text)}", section_key="conclusion", kind="fact", template=text, refs=[ref],
                 numbers=numbers_in(text), entities=sorted(latin_terms(text)), critical=True, owner_key=f"summary:{column}",
@@ -842,21 +830,27 @@ def build_plan(
         ref = next((c_refs[c] for c in rule["cells"] if c in c_refs), None)
         if ref is None:
             continue
-        text = _end(f"选型上，如果{rule['scenario']}，结论是：{rule['choice']}（详见第{CHAPTER_ZH['decision_path']}章）")
+        text = _end(f"选型上，如果{rule['scenario']}，结论是：{rule['choice']}")
         chapters["conclusion"].body.append(Slot(
             slot_id=f"S1-d{index}{_sid(text)}", section_key="conclusion", kind="decision", template=text, refs=[ref],
             numbers=numbers_in(text), entities=sorted(latin_terms(text)), critical=True, owner_key=f"summary:rule:{index}",
         ))
-    if not any(slot.refs for slot in chapters["conclusion"].body):
-        # no table summary: the conclusion takes over (moves, not copies) the strongest fact
+    numbered = sum(1 for slot in chapters["conclusion"].body if slot.refs and slot.numbers)
+    if numbered < 2:
+        # the conclusion takes over (moves, not copies) the strongest numbered facts; a chapter
+        # keeps at least two of its own facts so it is not hollowed out
         ranked = sorted(
             ((sec, slot) for sec in _FACT_CHAPTERS for slot in chapters[sec].body if slot.kind == "fact" and slot.refs),
             key=lambda item: ((2 if item[1].numbers else 0) + (1 if item[1].critical else 0)
                               - (4 if item[1].template.endswith(_EN_STUB) else 0)),
             reverse=True,
         )
-        if ranked:
-            sec, slot = ranked[0]
+        moved = 0
+        for sec, slot in ranked:
+            if moved >= 2 - numbered or (moved and not slot.numbers):
+                break
+            if moved and sum(1 for x in chapters[sec].body if x.kind == "fact") <= 2:
+                continue
             chapters[sec].body.remove(slot)
             row = dict(catalogs[sec][slot.refs[0]])
             ref = f"E{len(catalogs['conclusion']) + 1}"
@@ -864,14 +858,11 @@ def build_plan(
             slot.section_key, slot.refs, slot.critical = "conclusion", [ref], True
             slot.slot_id = f"S1-{slot.slot_id.split('-', 1)[1]}"
             chapters["conclusion"].body.append(slot)
-    if status != "supported":
-        add("conclusion", explain("conclusion", "因此，下面的建议都是有条件的：换了数据规模、硬件或参数，结论可能改变", "body", "c"), "body")
+            moved += 1
     del thesis_ref, metric_facts
     # limitations chapter: fully deterministic
     lim = chapters["limitations_and_references"]
-    lim.lead.append(Slot(slot_id="S8-lead", section_key="limitations_and_references", kind="explain",
-                         template="最后，汇总这份报告没能覆盖的地方和主要资料来源。", field="lead"))
-    for index, gap in enumerate(gap_items[2:4] or gap_items[:2]):
+    for index, gap in enumerate(gap_items[2:4]):
         s = explain("limitations_and_references", gap, "limitations", f"l{index}")
         if s:
             lim.lists.append(s)
@@ -962,7 +953,7 @@ def _doc(ch: ChapterPlan, lead: list[Sentence], paragraphs: list[list[Sentence]]
         counters[slot.field] = index + 1
         blocks.append(Block(fld, str(index), [Sentence(p) for p in _pieces(slot.template)]))
     if not any(b.field is NarrativeSentenceField.PARAGRAPH for b in blocks):
-        blocks.append(Block(NarrativeSentenceField.PARAGRAPH, "p1", [Sentence("现有资料没有为本章提供可引用的事实，相关内容见缺口说明。", teaching=True)]))
+        blocks.append(Block(NarrativeSentenceField.PARAGRAPH, "p1", [Sentence(f"现有资料没有为「{TITLES_ZH.get(ch.section_key, ch.section_key).split('：')[0]}」提供可引用的事实。", teaching=True)]))
     return SectionDoc(section_key=ch.section_key, blocks=blocks, glossary=list(ch.glossary), key_takeaway=ch.key_takeaway)
 
 
@@ -1189,7 +1180,76 @@ def apply_verbalization(
         traces.extend(SentenceTrace(section, s.template, [s.slot_id], "template", "no_lead") for s in ch.lead)
     for slot in ch.lists:
         traces.append(SentenceTrace(section, slot.template, [slot.slot_id], "template", "list"))
-    return _doc(ch, lead, paragraphs), traces
+    doc = _doc(ch, lead, paragraphs)
+    title = chapter_title(getattr(response, "title", None), ch, terms, plan)
+    if title:
+        doc.blocks[0].sentences[0].text = title
+    return doc, traces
+
+
+_TITLE_BAD = re.compile(r"[。！？?!\n]|本章|这份报告|研究现状|问题界定|^结论$")
+
+
+def chapter_title(raw: object, ch: "ChapterPlan", terms: set[str], plan: "SlotPlan") -> str | None:
+    """A model heading for this chapter, accepted only when it is short and adds nothing new:
+    every number and Latin-script name must come from the chapter's own slots / core terms."""
+    text = " ".join(str(raw or "").split()).strip("「」\"' ：:")
+    if not (4 <= len(text) <= 26) or _TITLE_BAD.search(text):
+        return None
+    slot_text = " ".join(s.template for s in ch.slots)
+    if any(n not in numbers_in(slot_text) for n in numbers_in(text)):
+        return None
+    allowed = {t.lower() for t in terms} | {t.lower() for t in latin_terms(slot_text)}
+    if any(t.lower() not in allowed for t in latin_terms(text)):
+        return None
+    return text
+
+
+_HOST = {"problem_framing": "research_landscape", "research_landscape": "method_comparison",
+         "gaps_and_contradictions": "method_comparison", "experiment_plan": "gaps_and_contradictions",
+         "decision_path": "method_comparison"}
+
+
+def fold_thin_chapters(plan: "SlotPlan") -> list[str]:
+    """P1/P3: a chapter with at most one cited fact is folded into its host chapter (facts move,
+    catalog rows are copied) and hidden; the report outline is whatever chapters keep evidence."""
+    hidden: list[str] = []
+    for key in SECTION_ORDER:
+        if key in {"conclusion", "method_comparison", "limitations_and_references"}:
+            continue
+        ch = plan.chapters.get(key)
+        if ch is None:
+            continue
+        facts = [s for s in ch.body if s.kind in {"fact", "decision"} and s.refs]
+        if len(facts) > 1:
+            continue
+        host_key = _HOST.get(key, "method_comparison")
+        while host_key in hidden:
+            host_key = _HOST.get(host_key, "method_comparison")
+        host = plan.chapters[host_key]
+        for slot in facts:
+            ch.body.remove(slot)
+            new_refs = []
+            for ref in slot.refs:
+                row = dict(plan.catalogs[key].get(ref) or {})
+                new = f"E{len(plan.catalogs[host_key]) + 1}"
+                plan.catalogs[host_key][new] = row
+                new_refs.append(new)
+            slot.section_key, slot.refs = host_key, new_refs
+            slot.slot_id = f"S{CHAPTER_NO[host_key]}-{slot.slot_id.split('-', 1)[1]}"
+            host.body.append(slot)
+        ch.key_takeaway = None
+        # gap notes of a folded chapter go with it
+        for slot in list(ch.lists):
+            if slot.field == "limitations":
+                ch.lists.remove(slot)
+                plan.chapters["limitations_and_references"].lists.append(slot)
+        hidden.append(key)
+    lim = plan.chapters.get("limitations_and_references")
+    if lim is not None and not lim.lists and not lim.body:
+        hidden.append("limitations_and_references")
+    plan.hidden = hidden
+    return hidden
 
 
 def source_stub_slot_ids(plan: "SlotPlan", section_key: str, slot_ids: Sequence[str]) -> list[str]:
@@ -1246,6 +1306,7 @@ def cross_chapter_repeats(docs: Mapping[str, SectionDoc]) -> list[tuple[str, str
 
 _EMPTY_SOURCE_RE = re.compile(
     r"(资料|文章|来源|文档|页面|博客|帖子)[^。！？]{0,8}(也|同样|还)?(讨论|提到|涉及|谈到)了?(这一|该|相关|同一|此)(主题|话题|问题|方向)"
+    r"|有一段相关论述|原文为英文[，,]?\s*见论文章节"
 )
 _SOURCE_META_RE = re.compile(r"^[^0-9。！？]{0,12}(这两处|这些|上述|这几处|两份|几份)(线索|资料|来源)[^0-9]*$")
 
@@ -1383,7 +1444,10 @@ def collapse_doc_boilerplate(
 
 def quick_read(plan: SlotPlan, docs: Mapping[str, SectionDoc]) -> dict[str, object]:
     del docs
-    tldr = " ".join(s.template for s in plan.chapters["conclusion"].lead)
+    tldr = " ".join(s.template for s in plan.chapters["conclusion"].lead) or next(
+        (s.template for s in plan.chapters["conclusion"].body if s.refs and s.numbers),
+        next((s.template for s in plan.chapters["conclusion"].body), ""),
+    )
     takeaways: list[str] = []
     for key in SECTION_ORDER:
         ch = plan.chapters.get(key)

@@ -694,7 +694,7 @@ def test_method_comparison_table_precedes_prose_and_is_saved():
     assert "⚠ 不可直接比较" in section.markdown
     assert "**可比性说明**" in section.markdown
     assert "**来源之间的分歧**" in section.markdown
-    assert "**按场景的建议**" in section.markdown
+    assert "#### 按场景的建议" in section.markdown
     assert section.comparison_table is not None
     assert section.comparison_table.model_dump() == table.model_dump()
     for evidence_id in ("e1", "e-left", "e-right", "e-scene"):

@@ -144,7 +144,7 @@ def test_render_escapes_pipes_once_when_safe_already_escapes_them():
         method_id="a",
         name="A|x",
         cells=[_metric("metric_accuracy", "85%")],
-    ))
+    ), ComparisonRow(method_id="b", name="B", cells=[_metric("metric_accuracy", "80%")]))
     table.scenarios = [ScenarioRecommendation(
         scenario="需要开源",
         method_ids=["a"],

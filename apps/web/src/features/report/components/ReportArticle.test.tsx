@@ -207,6 +207,14 @@ describe('ReportArticle', () => {
     expect(screen.getByRole('link', { name: '[E12]' })).toHaveAttribute('href', '/tasks/task-1/evidence?reportVersion=7&section=research_landscape&evidence=ev-mech&relationship=support')
   })
 
+  it('does not render a chapter the backend folded and hid (P1/P3)', () => {
+    const snapshot = report('conditional')
+    snapshot.sections = snapshot.sections.map((section, index) => (index === 5 ? { ...section, hidden: true } : section))
+    render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
+    expect(screen.queryByText('正文 6')).not.toBeInTheDocument()
+    expect(screen.getByText('正文 5')).toBeInTheDocument()
+  })
+
   it('does not label the whole corpus (135 ids) as this section\'s evidence', () => {
     const snapshot = report('conditional')
     snapshot.sections = snapshot.sections.map((section) => ({ ...section, evidence_ids: Array.from({ length: 135 }, (_, i) => `ev-${i}`), claims: [] }))

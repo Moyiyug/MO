@@ -25,6 +25,13 @@ from mo_api.tests.unit.test_reader_report_pipeline import (
 
 pytestmark = pytest.mark.write_first
 
+@pytest.fixture(autouse=True)
+def _keep_all_chapters(monkeypatch):
+    """These fixtures carry one fact per chapter; folding thin chapters (P1) is covered in
+    test_slot_report, so keep all eight chapters here to exercise the per-chapter paths."""
+    monkeypatch.setattr("mo_api.services.slot_report.fold_thin_chapters", lambda plan: [])
+
+
 PAID = {"outline_candidate", "outline_repair", "section_verbalize", "section_verbalize_repair", "section_verbalize_repair_batch", "final_polish", "claim_stance_check",
         "method_comparison_table_fill", "method_comparison_table_translate"}
 

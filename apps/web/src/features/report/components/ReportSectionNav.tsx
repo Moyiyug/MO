@@ -17,7 +17,7 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
   activeKey?: string
   collapsed?: boolean
 }) {
-  const orderedSections = [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
+  const orderedSections = sections.filter((section) => !section.hidden).sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
   const items: Array<{ key: string; title: string; number: string; href: string; current: boolean; hash: boolean }> = orderedSections.map((section, index) => ({
     key: section.key,
     title: section.title,

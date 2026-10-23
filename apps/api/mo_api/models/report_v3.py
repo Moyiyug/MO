@@ -119,6 +119,9 @@ class ReportSectionV3(BaseModel):
     # 本章正文里的 [E03] 等编号是章节内编号；这里给出 编号 → 证据 id 的映射，
     # 读者端据此只展示本章真正引用的证据。旧快照为空列表。
     cited_evidence: list[CitedEvidenceRef] = Field(default_factory=list)
+    # P1/P3 (2026-10-23): an evidence-poor chapter is folded into another one and hidden from
+    # the reader (navigation + markdown); old snapshots default to visible.
+    hidden: bool = False
 
 
 class ReportSnapshotProvenance(BaseModel):

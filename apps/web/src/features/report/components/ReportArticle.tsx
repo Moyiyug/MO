@@ -55,7 +55,7 @@ function fallbackEvidenceIds(section: ReportSectionV3): string[] {
 }
 
 function canonicalSections(sections: ReportSectionV3[]) {
-  return [...sections].sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
+  return sections.filter((section) => !section.hidden).sort((left, right) => CANONICAL_REPORT_SECTION_KEYS.indexOf(left.key) - CANONICAL_REPORT_SECTION_KEYS.indexOf(right.key))
 }
 
 const CLAIM_LABELS: Record<string, string> = {

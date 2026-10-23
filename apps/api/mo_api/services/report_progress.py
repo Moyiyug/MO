@@ -76,6 +76,7 @@ _STAGE_PHASE = {
     "section_verbalize_repair": "section_writing",
     "claim_stance_check": "grounding",
     "final_polish": "editing",
+    "targeted_rewrite": "editing",
     "section_verbalize_repair_batch": "section_writing",
     "claim_stance_recheck": "grounding",
     "section_support_regeneration": "grounding",
