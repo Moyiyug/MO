@@ -492,7 +492,9 @@ _MACRO_NAME = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 _PLUMBING_NAME = re.compile(
     r"^_?(re)?(alloc|allocate|resize|reserve|free|lock|unlock|grow)|(?-i:^\w*?(Validate|validate|Check|check)(?:[A-Z]|_[a-z]))"
     # Re-reading the configuration each iteration (this->Configure()) is setup, not the algorithm.
-    r"|(?-i:^(Configure|LoadConfig|SaveConfig|Initialize[A-Z]\w*)$)", re.I
+    r"|(?-i:^(Configure|LoadConfig|SaveConfig|Initialize[A-Z]\w*)$)"
+    # Python run-dir / device / logging setup (yolov5 detect.run -> increment_path) is not the path.
+    r"|(?-i:^(increment_path|select_device|print_args|colorstr|check_\w+|set_logging|init_seeds)$)", re.I
 )
 _PY_SETUP_NAME = re.compile(r"^_?(add_valid|add_data|set_|reset_|free_|init_|update_params)")
 _LIB_CALL = re.compile(r"\b_?LIB\.\w+\s*\(")
@@ -1081,7 +1083,7 @@ def trace_path(
             # DetectMultiBackend.forward also dispatches to TF/ONNX export backends: not the path.
             pairs = [pair for pair in pairs if not _side_py(pair[1].path)]
         # Allocation/resize helpers go last so the algorithm (two_means) gets the budget.
-        algo = [pair for pair in pairs if not _PLUMBING_NAME.search(pair[1].qualname.rsplit("::", 1)[-1])]
+        algo = [pair for pair in pairs if not _PLUMBING_NAME.search(pair[1].qualname.rsplit("::", 1)[-1].rsplit(".", 1)[-1])]
         if algo:
             pairs = algo
         kept = [

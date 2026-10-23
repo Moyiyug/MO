@@ -83,3 +83,10 @@ def test_untyped_python_attribute_call_is_not_a_path_step() -> None:
     assert _untyped_py_method(N(receiver="self.net", name="forward"), caller, many)
     assert not _untyped_py_method(N(receiver="self", name="forward"), caller, many)
     assert not _untyped_py_method(N(receiver="self.net", name="forward"), caller, many[:1])
+
+
+def test_python_setup_helpers_count_as_plumbing() -> None:
+    from mo_api.services.mechanism.trace import _PLUMBING_NAME
+
+    assert _PLUMBING_NAME.search("increment_path") and _PLUMBING_NAME.search("select_device")
+    assert not _PLUMBING_NAME.search("non_max_suppression") and not _PLUMBING_NAME.search("scale_boxes")
