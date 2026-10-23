@@ -75,7 +75,80 @@ def parse_pdf_pages(data: bytes) -> PaperText:
         raise SourceIngestError("FILE_UNREADABLE", "PDF 无法解析（文件可能损坏或加密）。") from exc
     if sum(len(p) for p in pages) < 200:
         raise SourceIngestError("FILE_EMPTY", "PDF 中没有可提取的文字（可能是扫描件）。")
-    return PaperText(title, pages, True, outline)
+    return PaperText(title, repair_pages(pages), True, outline)
+
+
+# ---------------------------------------------------------------- PDF text repair
+
+_WORD = re.compile(r"[A-Za-z]+")
+_LINE_HYPHEN = re.compile(r"\b([A-Za-z]{1,})-\s*\n\s*([a-z]{2,})\b")
+_SPACE_HYPHEN = re.compile(r"\b([A-Za-z]{2,})- +([a-z]{2,})\b")
+_TRIPLE = re.compile(r"\b([A-Za-z]{1,10}) ([a-z]{1,3})-([a-z]{2,})\b")
+_SPLIT = re.compile(r"\b(?=([A-Za-z]{1,8})[ \n]([a-z]{1,14})\b|([A-Z]{2,7}) ([A-Z]{2,9})\b)")
+
+
+def repair_pages(pages: list[str]) -> list[str]:
+    """Undo pypdf artefacts using the paper's own vocabulary.
+
+    * line-end hyphenation ``ad-\\nvantage`` / ``Hi- erarchical`` -> ``advantage`` / ``Hierarchical``
+      (kept as ``multi-layer`` when the paper itself spells it hyphenated);
+    * kerning splits ``co mparison`` / ``numb er`` / ``t he`` -> joined when the joined word occurs
+      elsewhere in the paper and at least one fragment is not itself a common word there.
+    """
+    text = "\n\f".join(pages)
+    vocab: dict[str, int] = {}
+    for w in _WORD.findall(text):
+        vocab[w.lower()] = vocab.get(w.lower(), 0) + 1
+    hyphenated = {m.lower() for m in re.findall(r"\b[A-Za-z]{2,}-[a-z]{2,}\b", text)}
+
+    def dehyphen(m: re.Match) -> str:
+        a, b = m.group(1), m.group(2)
+        if vocab.get((a + b).lower(), 0) == 0 and (
+            f"{a}-{b}".lower() in hyphenated or (vocab.get(a.lower(), 0) >= 2 and vocab.get(b.lower(), 0) >= 3)
+        ):
+            return f"{a}-{b}"  # a real compound (header-only, multi-layer)
+        return a + b
+
+    text = _LINE_HYPHEN.sub(dehyphen, text)
+    text = _SPACE_HYPHEN.sub(dehyphen, text)
+    vocab = {}
+    for w in _WORD.findall(text):
+        vocab[w.lower()] = vocab.get(w.lower(), 0) + 1
+
+    def join(m: re.Match) -> str:
+        a, b = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        m_text = f"{a} {b}"
+        whole = (a + b).lower()
+        if vocab.get(whole, 0) < 1 or len(whole) < 3:
+            return m_text
+        if a.isupper() and b.isupper() and len(b) >= 2:
+            return a + b  # identifier split (SEARCH-LA YER): the joined spelling occurs in the paper
+        common = lambda w: vocab.get(w.lower(), 0) >= 4 and len(w) > 1 or w.lower() in {"a", "i"} and len(whole) < 4  # noqa: E731
+        if common(a) and common(b) and vocab.get(whole, 0) < 2 * min(vocab.get(a.lower(), 0), vocab.get(b.lower(), 0)):
+            return m_text  # "in to" (both real words, rarer joined) — but "Hiera rchical" ×6 vs "hierarchical" ×65 joins
+        # the joined spelling must beat the split pair (e.g. "in to" vs "into")
+        if vocab.get(whole, 0) < 2 and (common(a) or common(b)):
+            return m_text
+        return a + b
+
+    # "conne c-tions" / "sol u-tions": a kerning split plus a stray hyphen
+    text = _TRIPLE.sub(lambda m: m.group(1) + m.group(2) + m.group(3)
+                       if vocab.get((m.group(1) + m.group(2) + m.group(3)).lower(), 0) >= 1 else m.group(0), text)
+    # overlapping candidates ("a co mparison"): scan with a lookahead, apply left to right
+    out, pos = [], 0
+    for m in _SPLIT.finditer(text):
+        if m.start() < pos:
+            continue
+        a, b = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        joined = join(m)
+        if joined != f"{a} {b}":
+            end = m.start() + len(a) + 1 + len(b)
+            if text[m.start() + len(a)] == "\n":
+                joined += "\n"  # keep the line break after the rejoined word
+            out.append(text[pos:m.start()] + joined)
+            pos = end
+    text = "".join(out) + text[pos:]
+    return text.split("\n\f")
 
 
 def _outline(reader) -> list[tuple[str, int]]:
@@ -157,6 +230,84 @@ def segments(paper: PaperText) -> list[tuple[int | None, str, str]]:
     return [s for s in out if s[2]]
 
 
+_CAPTION = re.compile(r"^(?P<label>(?:Fig\.|Figure|FIG\.)\s*(?P<n>\d{1,2})|(?:Table|TABLE)\s+(?P<t>[0-9IVX]{1,4})|Algorithm\s+(?P<a>\d{1,2}))\b[.:]?\s*(?P<rest>.*)$")
+_NUMERIC = re.compile(r"\d")
+PAPER_SECTIONS = frozenset({"paper_text", "paper_guide", "paper_figure", "paper_table", "paper_algorithm"})
+
+
+def _table_row(line: str) -> bool:
+    toks = line.split()
+    return len(toks) >= 2 and sum(bool(_NUMERIC.search(t)) for t in toks) >= max(1, len(toks) // 3) and len(line) < 160
+
+
+def figures_and_tables(paper: PaperText) -> list[dict[str, Any]]:
+    """Figure captions and tables (caption + numeric rows) as separate retrievable items.
+
+    A caption is "Fig. 3. ..." / "Figure 3:" / "TABLE 2" at a line start, continued until a blank
+    line, a sentence end or 400 chars. A table keeps up to 30 following row-like lines (numbers).
+    In-text mentions ("Fig. 5 for 1-NN ...") are dropped: a caption label is used once.
+    """
+    if not paper.paged:
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, page in enumerate(paper.pages):
+        lines = page.split("\n")
+        i = 0
+        while i < len(lines):
+            m = _CAPTION.match(lines[i].strip())
+            if not m:
+                i += 1
+                continue
+            kind = "paper_table" if m.group("t") else ("paper_algorithm" if m.group("a") else "paper_figure")
+            label = (f"Table {m.group('t')}" if m.group("t") else (f"Algorithm {m.group('a')}" if m.group("a") else f"Fig. {m.group('n')}"))
+            rest = m.group("rest") or ""
+            is_caption = kind in {"paper_table", "paper_algorithm"} or re.match(r"^[.:]", lines[i].strip()[len(m.group("label")):].lstrip()[:1] or "x") \
+                or re.match(r"^(?:Fig\.|Figure|FIG\.)\s*\d{1,2}\s*[.:]", lines[i].strip())
+            if not is_caption or label in seen:
+                i += 1
+                continue
+            seen.add(label)
+            cap = [rest.strip()]
+            j = i + 1
+            while j < len(lines) and len(" ".join(cap)) < 400 and lines[j].strip() and not _CAPTION.match(lines[j].strip()):
+                if kind == "paper_table" and _table_row(lines[j]) and len(cap) >= 1 and cap[-1]:
+                    break
+                cap.append(lines[j].strip())
+                if cap[-1].endswith(".") and kind == "paper_figure":
+                    j += 1
+                    break
+                j += 1
+            rows: list[str] = []
+            if kind == "paper_algorithm":
+                # pseudo-code: the following lines up to the next caption / long prose line / 40 lines
+                k = j
+                while k < len(lines) and len(rows) < 40:
+                    ln = lines[k].strip()
+                    if _CAPTION.match(ln) or (len(ln) > 70 and not re.match(r"^\d{1,2}\s", ln) and not ln.startswith(("Input", "Output", "//"))):
+                        break
+                    if ln:
+                        rows.append(ln)
+                    k += 1
+                j = k
+            if kind == "paper_table":
+                k = j
+                while k < len(lines) and len(rows) < 30:
+                    ln = lines[k].strip()
+                    if _CAPTION.match(ln) or (len(ln) > 90 and not _NUMERIC.search(ln)):
+                        break
+                    if ln:
+                        rows.append(ln)
+                    k += 1
+                j = k
+            caption = re.sub(r"\s+", " ", " ".join(c for c in cap if c)).strip(" -")
+            text = f"{label}. {caption}" + ("\n" + "\n".join(rows) if rows else "")
+            if len(caption) >= 8 or rows:
+                out.append({"kind": kind, "label": label, "page": index + 1, "text": text[:CHUNK_CHARS]})
+            i = max(j, i + 1)
+    return out
+
+
 def build_chunks(paper: PaperText, *, title: str, authors: list[str], year: str, paper_key: str,
                  abstract: str = "") -> tuple[list[RepoChunk], list[dict[str, Any]]]:
     """Guide chunk + page/heading chunks, and the section tree for ``meta.tree``."""
@@ -177,6 +328,10 @@ def build_chunks(paper: PaperText, *, title: str, authors: list[str], year: str,
             if page is not None:
                 meta["page"] = page
             chunks.append(RepoChunk(text=piece, meta=meta))
+    for item in figures_and_tables(paper):
+        # appended after the body so body chunk numbering (and older citations) stays unchanged
+        chunks.append(RepoChunk(text=item["text"], meta={"section": item["kind"], "heading": item["label"],
+                                                          "paper_key": paper_key, "page": item["page"]}))
     if not abstract:
         abstract = next((t for _p, h, t in segs if h.lower().startswith("abstract")), "")
         if not abstract and segs:
@@ -313,7 +468,7 @@ def hybrid_rank(query: str, chunks: list[Any], sources: dict[str, Any], *, limit
     score: dict[int, float] = {}
     for rank, index in enumerate(lexical):
         score[index] = score.get(index, 0.0) + 1.0 / (60 + rank)
-    paper_idx = [i for i, c in enumerate(chunks) if (c.meta or {}).get("section") == "paper_text"]
+    paper_idx = [i for i, c in enumerate(chunks) if (c.meta or {}).get("section") in PAPER_SECTIONS - {"paper_guide"}]
     code_idx = [i for i, c in enumerate(chunks) if (c.meta or {}).get("section") == "code"]
     code_intent = bool(CODE_WORDS.search(query or ""))
     q = embed_query(query) if (paper_idx or (code_idx and code_intent)) else None
@@ -350,7 +505,7 @@ def hybrid_rank(query: str, chunks: list[Any], sources: dict[str, Any], *, limit
     ordered = sorted(score, key=lambda i: (-score[i], i))
     def _kind(i: int) -> str:
         section = (chunks[i].meta or {}).get("section")
-        if section in {"paper_text", "paper_guide"}:
+        if section in PAPER_SECTIONS:
             return "paper"
         return "code" if section == "code" and code_intent else "other"
 

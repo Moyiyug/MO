@@ -60,6 +60,7 @@ def test_registry_contains_all_initial_domain_actions() -> None:
         "task_manage.list_tasks@1",
         "task_manage.find_tasks@1",
         "source_read.search_sources@1",
+        "source_read.ask_papers@1",
         "learning.get_state@1",
         "learning.plan@1",
         "learning.record_answer@1",

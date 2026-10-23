@@ -68,6 +68,10 @@ class SearchSourcesArgs(BaseModel):
     limit: int = Field(default=6, ge=1, le=12)
 
 
+class AskPapersArgs(BaseModel):
+    question: str = Field(min_length=2, max_length=500)
+
+
 class _LearningMutation(BaseModel):
     # Learner-state writes are guarded by the guided phase machine; the key is optional replay protection.
     idempotency_key: str | None = Field(default=None, max_length=128)
@@ -230,6 +234,7 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("task_manage.list_tasks", ListTasksArgs, "low", False, "List research tasks"),
         ("task_manage.find_tasks", FindTasksArgs, "low", False, "Find research tasks by name, topic, or repository keywords (fuzzy). Use when the user refers to a task by description; never ask the user for a task id"),
         ("source_read.search_sources", SearchSourcesArgs, "low", False, "Search this notebook's enabled sources (web pages, pasted text, files, notes, task reports); returns [S#.#] excerpts to cite"),
+        ("source_read.ask_papers", AskPapersArgs, "low", False, "Deep-read this notebook's PAPER sources with PaperQA for one question (section tree -> scored passages -> cited answer, ~30-60 s). Call only when the shown [S#.#] paper excerpts and one search_sources call are not enough (a mechanism spread over a section, a number in a table/figure). Returns a cited answer and [S#.#] passages with pages"),
         ("learning.get_state", EmptyArgs, "low", False, "Read the compact guided-learning state of this notebook (goal, route, current step and phase, weak concepts)"),
         ("learning.plan", LearningPlanArgs, "low", True, "Plan a guided-learning route for this notebook from its sources and prepare the first cited lesson + check question"),
         ("learning.record_answer", LearningAnswerArgs, "low", True, "Submit the learner's answer to the current check question; the state machine grades it and returns feedback, a hint, or the remediation"),

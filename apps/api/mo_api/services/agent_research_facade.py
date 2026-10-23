@@ -55,6 +55,11 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
         "Notebook sources were searched.",
         "Cite the returned excerpts inline as [S#.#] and put the same labels in claim evidence_ids.",
     ),
+    "source_read.ask_papers": (
+        "The notebook's papers were deep-read for this question.",
+        "Use the returned answer and passages; cite them inline as [S#.#] (with page when given) and put the same labels in claim evidence_ids. "
+        "status=fallback means the deep read did not run (time/cost cap): answer from the returned page excerpts and say what stays uncovered.",
+    ),
     "learning.get_state": ("The guided-learning state was read.", "Continue with the current phase only."),
     "learning.plan": ("A guided-learning route was planned and the first lesson prepared.", "Show the lesson (conclusion first, cited) and its check question; wait for the learner's answer."),
     "learning.record_answer": ("The learner's answer was graded by the guided-learning state machine.", "Relay feedback/hint/remediation from the returned state; never reveal hidden answers before the state does."),
@@ -512,6 +517,14 @@ class AgentDomainServiceFacade:
                     },
                     evidence_ids=[hit["evidence_id"] for hit in hits],
                 )
+            if action == "source_read.ask_papers":
+                from .notebook_ask_papers import ask_papers
+                from .notebook_service import NotebookService
+
+                out = await ask_papers(NotebookService(self.session), arguments["notebook_id"], arguments["question"])
+                evidence_ids = out.pop("evidence_ids", [])
+                out["citation_hint"] = "Cite as [S2.3]; put \"S2.3\" in claim evidence_ids."
+                return _success(action, out, evidence_ids=evidence_ids)
             if action.startswith("learning."):
                 return await self._learning(action, arguments)
             if action == "plan_manage.get_plan":

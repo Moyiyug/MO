@@ -1961,7 +1961,20 @@ class AgentTurnRuntime:
         if not self._has_notebook_sources(turn.conversation_id):
             # Searching an empty notebook only burns the per-turn call budget.
             visible = frozenset(t for t in visible if not t.startswith("source_read."))
+        elif "source_read.ask_papers@1" in visible and not self._has_fulltext_papers(turn.conversation_id):
+            visible = visible - {"source_read.ask_papers@1"}
         return visible
+
+    def _has_fulltext_papers(self, conversation_id: str) -> bool:
+        if self.notebook is None:
+            return False
+        try:
+            return any(
+                row.kind == "paper" and row.enabled and row.status == "ready" and not (row.meta or {}).get("abstract_only")
+                for row in self.notebook._source_rows(conversation_id)
+            )
+        except Exception:
+            return False
 
     def _tool_owners(self, definition: Any) -> tuple[str, ...]:
         return tuple(

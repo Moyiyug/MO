@@ -36,6 +36,7 @@ _NOTEBOOK_READ = frozenset(
     {
         "task_manage.find_tasks@1",
         "source_read.search_sources@1",
+        "source_read.ask_papers@1",
     }
 )
 
@@ -249,6 +250,8 @@ def build_skill_catalog() -> SkillCatalog:
                 "\"S2.3\" in that claim's evidence_ids (label fact or inference).",
                 "If sources do not cover the question, say so and label the statement 「推断」 with claim label pending.",
                 "Call source_read.search_sources when the shown excerpts are not enough.",
+                "For a question about a PAPER source that the shown paper excerpts plus one search_sources call do not answer "
+                "(mechanism spread over a section, numbers in a table or figure), call source_read.ask_papers once; never for code-only questions.",
                 "「不用讲函数名/具体代码」 asks for plain language, not for dropping citations: big-picture answers "
                 "(design ideas, engineering practices) still end every point with the [S#.#] excerpt that shows it.",
                 "If the notebook has no sources, say so in one sentence and suggest adding one (composer +); "
