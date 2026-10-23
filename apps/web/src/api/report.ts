@@ -8,7 +8,7 @@ import {
 import type { ReportResponse } from '@/types/report'
 import type { TaskResponse } from '@/types/task'
 
-import { api, getApiBaseUrl } from './client'
+import { api, getApiBaseUrl, REGENERATION_TIMEOUT_MS } from './client'
 import { taskKeys } from './tasks'
 
 export const reportKeys = {
@@ -102,7 +102,7 @@ export function regenerateReport(
 ): Promise<ReportResponse> {
   return api<ReportResponse>(`/api/tasks/${taskId}/regenerate-report`, {
     method: 'POST',
-  })
+  }, undefined, REGENERATION_TIMEOUT_MS)
 }
 
 export function useRegenerateReport() {

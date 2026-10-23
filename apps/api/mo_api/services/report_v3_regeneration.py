@@ -789,6 +789,37 @@ class ResearchReportRegenerationService:
         self.session.commit()
         return grant_id
 
+    def _direct_regeneration_grant(self, task_id: str, target_kind: str,
+                                   request: RegenerateArtifactRequest, execution_grant: str | None) -> str | None:
+        """A direct (UI) regeneration without a chat plan: the user's click approves a budget sized
+        like a plan for this target, instead of borrowing what is left of the research run's grant
+        (an old task's execution grant is usually spent, so the rerun failed mid-polish)."""
+        if not execution_grant:
+            return execution_grant
+        try:
+            from datetime import datetime, timezone
+
+            from .report_budget import _grant_table, activate_grant_in_session, persist_grant_in_session
+            from .report_regeneration_plan import regeneration_budget
+
+            base = self.session.get(_grant_table(), execution_grant)
+            if base is None:
+                return execution_grant
+            budget = regeneration_budget(1, full=target_kind == "report")
+            grant_id = persist_grant_in_session(
+                self.session, task_id=task_id, plan_version=base.plan_version,
+                research_fingerprint=base.research_fingerprint, interrupt_id=None,
+                source_request_id=f"direct-regen:{task_id}:{request.idempotency_key}", mode="regeneration",
+                max_logical_calls=budget.max_logical_calls, max_transport_attempts=budget.max_transport_attempts,
+                max_wall_seconds=budget.max_wall_seconds, acknowledge_unknown=False)
+            activate_grant_in_session(self.session, grant_id, datetime.now(timezone.utc))
+            self.session.commit()
+            return grant_id
+        except Exception:  # noqa: BLE001 - keep the old behaviour when the grant tables differ
+            logging.getLogger(__name__).warning("DIRECT_REGEN_GRANT_SKIPPED task=%s", task_id, exc_info=True)
+            self.session.rollback()
+            return execution_grant
+
     async def _regenerate(
         self,
         *,
@@ -810,6 +841,7 @@ class ResearchReportRegenerationService:
             from .report_budget import lookup_active_grant_id
 
             grant_id = lookup_active_grant_id(self.session.get_bind(), task_id)
+            grant_id = self._direct_regeneration_grant(task_id, target_kind, request, grant_id)
         with bind_generation_grant(grant_id):
             return await self._regenerate_bound(
                 task_id=task_id,
