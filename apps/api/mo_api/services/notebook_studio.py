@@ -1126,6 +1126,9 @@ class StudioService:
                 meta["callgraph"] = await self._callgraph(
                     row, content, context, valid, meta, complete, chunks=chunks, skeleton=skeleton, complete_json=complete_json
                 )
+                from . import notebook_callgraph as _cg
+
+                content = _cg.align_guide(content, meta["callgraph"])
             meta.update({"stage": "done", "stage_label": "已完成", "quality": report})
             meta.pop("guide_saved", None)
             row.content = content[:100_000]

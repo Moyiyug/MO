@@ -48,3 +48,26 @@ def test_fewer_than_two_candidates_caps_at_three() -> None:
     graph = {"paths": [_path(str(i), f"f{i}") for i in range(4)]}
     cg.reconcile_paths(graph, SKEL2[:1], {})
     assert len(graph["paths"]) == 3
+
+
+def test_align_guide_appends_filled_path_and_drops_off_skeleton_section() -> None:
+    guide = (
+        "# 导览\n\n## 路径：训练\n\n**1. `BaseTrainer.train`**（a.py:1）\n\n"
+        "## 路径：缩放\n\n**1. `Instances.scale`**（b.py:2）\n\n## 小结\n\n完"
+    )
+    graph = {"paths": [
+        {"title": "训练", "nodes": [{"symbol": "BaseTrainer.train"}]},
+        {"title": "预测前向", "filled_from": "C2", "nodes": [
+            {"symbol": "BaseModel.predict", "file": "t.py", "lines": [5, 5], "refs": ["S1.2"]},
+            {"symbol": "BaseModel._predict_once", "file": "t.py", "lines": [9, 9], "refs": []},
+        ]},
+    ]}
+    out = cg.align_guide(guide, graph)
+    assert "Instances.scale" not in out and "## 小结" in out
+    assert "## 路径：预测前向" in out and "**1. `BaseModel.predict`**（t.py:5）[S1.2]" in out
+    assert [p["title"] for p in cg.markdown_paths(out)] == ["训练", "预测前向"]
+
+
+def test_align_guide_keeps_guide_without_fill() -> None:
+    guide = "## 路径：训练\n\n**1. `BaseTrainer.train`**（a.py:1）"
+    assert cg.align_guide(guide, {"paths": [{"title": "训练", "nodes": [{"symbol": "BaseTrainer.train"}]}]}) == guide
