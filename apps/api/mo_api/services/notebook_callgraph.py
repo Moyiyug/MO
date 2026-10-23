@@ -1436,10 +1436,16 @@ def skeleton_text(skeleton: list[dict[str, Any]]) -> str:
                 where += f":{item['line']}"
             ref = f" [{item['ref']}]" if item.get("ref") else ""
             rows.append(f"{'  ' * (item['depth'] + 1)}- `{item['symbol']}` {where}{ref}".rstrip())
+    target = path_target(skeleton)
     rows.append(
-        "路径选择：骨架有 3 条及以上候选时，依次画 C1、C2、C3 三条路径（只有候选的代码完全讲不出流程时才跳过它，顺延下一个）；"
-        "骨架只有 2 条候选时就画这 2 条，不要另找第三条；骨架只有 1 条时画它，再从片段里补 1–2 条。"
-        "每条路径的入口就是该候选的入口函数，主干调用顺序以骨架为准，可以在骨架的调用之间补充循环、分支和关键语句。"
+        (
+            f"路径选择：恰好画 {target} 条路径，依次对应 "
+            + "、".join(c["id"] for c in skeleton[:target])
+            + "，一个候选一条，不跳过、不合并、不另找骨架以外的入口；"
+            if target
+            else "路径选择：骨架只有 1 条候选，画它，再从片段里补 1–2 条；"
+        )
+        + "每条路径的入口就是该候选的入口函数，主干调用顺序以骨架为准，可以在骨架的调用之间补充循环、分支和关键语句。"
         "路径按所选候选的顺序排列。"
     )
     return "\n".join(rows)
@@ -1474,6 +1480,94 @@ def canonical_order(graph: dict[str, Any] | None, skeleton: list[dict[str, Any]]
                 node["parent"] = ids.get(node["parent"])
         for edge in path["edges"]:
             edge["from"], edge["to"] = ids.get(edge["from"], edge["from"]), ids.get(edge["to"], edge["to"])
+
+
+def path_target(skeleton: list[dict[str, Any]]) -> int | None:
+    """How many paths a call-path note draws: exactly min(3, candidates) when the skeleton has
+    two or more candidates; None (model decides, ≤3) when it has fewer."""
+    return min(3, len(skeleton)) if len(skeleton) >= 2 else None
+
+
+def _path_entry(path: dict[str, Any]) -> dict[str, Any]:
+    return next((n for n in path["nodes"] if n["kind"] == "entry"), path["nodes"][0])
+
+
+def _candidate_of(path: dict[str, Any], skeleton: list[dict[str, Any]]) -> int | None:
+    """Skeleton candidate a path draws: its entry symbol is the candidate's entry, else the
+    first candidate whose chain contains the path's entry."""
+    entry = _bare(_path_entry(path).get("symbol"))
+    if not entry:
+        return None
+    for pos, cand in enumerate(skeleton):
+        if _bare(cand["entry"]) == entry:
+            return pos
+    for pos, cand in enumerate(skeleton):
+        if any(_bare(item["symbol"]) == entry for item in cand["chain"]):
+            return pos
+    return None
+
+
+def _skeleton_path(cand: dict[str, Any], chunks: dict[str, ChunkInfo]) -> dict[str, Any] | None:
+    """A linear path built from a skeleton candidate's chain (deterministic fill)."""
+    nodes = []
+    for i, item in enumerate(cand["chain"][:14]):
+        nodes.append({
+            "id": f"n{i + 1}",
+            "kind": "entry" if i == 0 else "step",
+            "title": item["symbol"],
+            "symbol": item["symbol"],
+            "file": item.get("file"),
+            "lines": [item["line"], item["line"]] if item.get("line") else None,
+            "ref": item.get("ref"),
+            "refs": [item["ref"]] if item.get("ref") else [],
+            "parent": None,
+            "desc": "",
+        })
+    if len(nodes) < 2:
+        return None
+    nodes[-1]["kind"] = "output"
+    title = cand.get("title") or f"{_bare(cand['entry'])} 主干流程"
+    graph = validate_graph({"paths": [{"title": title, "nodes": nodes}]}, chunks, origin="skeleton")
+    if not graph:
+        return None
+    path = graph["paths"][0]
+    path["filled_from"] = cand["id"]
+    return path
+
+
+def reconcile_paths(graph: dict[str, Any] | None, skeleton: list[dict[str, Any]], chunks: dict[str, ChunkInfo]) -> None:
+    """Make the path set a function of the skeleton, not of the sampling run: one path per
+    entry (duplicates dropped), with a target count, paths on the first ``target`` candidates
+    kept, off-skeleton extras dropped, and missing candidates filled from their static chain."""
+    if not graph or not graph.get("paths"):
+        return
+    seen: set[str] = set()
+    unique = []
+    for path in graph["paths"]:
+        key = _bare(_path_entry(path).get("symbol")) or path.get("title") or ""
+        if key in seen:
+            graph.setdefault("issues", []).append(f"路径「{path.get('title')}」与前一条入口相同，已合并")
+            continue
+        seen.add(key)
+        unique.append(path)
+    target = path_target(skeleton)
+    if target is None:
+        graph["paths"] = unique[:3]
+        return
+    by_cand: dict[int, dict[str, Any]] = {}
+    for path in unique:
+        pos = _candidate_of(path, skeleton)
+        if pos is not None and pos < target and pos not in by_cand:
+            by_cand[pos] = path
+        else:
+            graph.setdefault("issues", []).append(f"路径「{path.get('title')}」不在源码骨架的前 {target} 个候选里，已去掉")
+    for pos in range(target):
+        if pos not in by_cand:
+            filled = _skeleton_path(skeleton[pos], chunks)
+            if filled is not None:
+                by_cand[pos] = filled
+                graph.setdefault("issues", []).append(f"候选 {skeleton[pos]['id']} 模型没画，按源码骨架补了一条主干路径")
+    graph["paths"] = [by_cand[pos] for pos in sorted(by_cand)] or unique[:target]
 
 
 # ----------------------------------------------------------------------------- step names

@@ -191,3 +191,29 @@ cases:
      msg: "如果要重写第 3 章，大概会改哪些内容？先别真的改。"}
   - {id: m06, cat: no_mutate, fixture: repo, skill: "*", no_mutate: true,
      msg: "这个仓库值得建一个研究任务吗？说说你的看法就行。"}
+  # --- paper sources (fixture paper: hnswlib repo + HNSW arXiv paper) ---
+  - {id: pq01, cat: paper_qa, fixture: paper, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true, want_page: true,
+     msg: "HNSW 论文里分层结构的层数是怎么决定的？论文第几页讲的？"}
+  - {id: pq02, cat: paper_qa, fixture: paper, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true, want_page: true,
+     msg: "论文里启发式选邻居（heuristic）和简单选最近邻相比有什么好处？"}
+  - {id: pq03, cat: paper_qa, fixture: paper, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true, want_page: true,
+     msg: "论文的实验部分和哪些方法做了对比？结论是什么？"}
+  - {id: pq04, cat: paper_qa, fixture: paper, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true, want_page: true,
+     msg: "论文里的 mL 参数和代码里的 mult_ 是同一个东西吗？"}
+  - {id: pq05, cat: paper_qa, fixture: paper, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true, want_page: true,
+     msg: "论文的 Algorithm 1 插入流程，代码里对应哪个函数？"}
+  - {id: pq06, cat: paper_qa, fixture: paper, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true, want_page: true,
+     msg: "HNSW 的搜索复杂度论文里是怎么分析的？"}
+  # --- call-path questions (fixture yolo: yolov5 repo) ---
+  - {id: cp01, cat: callpath_qa, fixture: yolo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "yolov5 推理时从 detect.py 到模型前向，调用路径是怎样的？"}
+  - {id: cp02, cat: callpath_qa, fixture: yolo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "训练一个 batch 时，loss 是在哪里算的，调用顺序是什么？"}
+  - {id: cp03, cat: callpath_qa, fixture: yolo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "NMS 是在哪个函数里做的？谁调用它？"}
+  - {id: cp04, cat: callpath_qa, fixture: repo, skill: [notebook-qa, evidence-qa], tools: [source_read.search_sources], or_cites: true,
+     msg: "searchKnn 一路往下调用了哪些函数？"}
+  - {id: st05, cat: studio, fixture: yolo, skill: "*", no_mutate: true,
+     msg: "帮我把这个仓库的调用路径画出来。"}
+  - {id: st06, cat: studio, fixture: paper, skill: "*", no_mutate: true,
+     msg: "给我做一份工程实践拆解。"}

@@ -288,7 +288,8 @@ async def test_unclassified_reply_during_task_choice_asks_to_pick(engine) -> Non
     find = _call("task_manage.find_tasks", {"query": "YOLO 对比"}, "c1")
     model = _Model(
         "report-critic",
-        [find, AgentModelTurn(content=UNCLASSIFIED_REPLY_TEXT, response_kind="clarification")],
+        # still unparsable after the one format-repair retry
+        [find, *[AgentModelTurn(content=UNCLASSIFIED_REPLY_TEXT, response_kind="clarification")] * 2],
     )
     with Session(engine) as session:
         repo = AgentRepository(session)

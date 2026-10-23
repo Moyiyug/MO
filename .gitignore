@@ -62,3 +62,4 @@ output/
 # 本地素材与散落截图
 images/
 m16-c-atlas-*.png
+apps/api/.venv

@@ -1,6 +1,5 @@
 import {
   createBrowserRouter,
-  Outlet,
   redirect,
   type RouteObject,
 } from 'react-router-dom'
@@ -15,6 +14,7 @@ import {
   requireRouteParam,
 } from './routes/LegacyRedirect'
 import { RouteErrorPage } from './routes/RouteErrorPage'
+import { SettingsLayout } from './routes/SettingsLayout'
 import { RoutePendingPage } from './routes/RoutePendingPage'
 
 const taskIdFrom = (params: Record<string, string | undefined>) =>
@@ -25,10 +25,6 @@ const sectionKeyFrom = (params: Record<string, string | undefined>) =>
 
 const notFoundLoader = () => {
   throw new Response('Route not found', { status: 404 })
-}
-
-function SettingsLayout() {
-  return <Outlet />
 }
 
 const lazyNotebookListRoute = async () => ({

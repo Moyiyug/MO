@@ -481,7 +481,11 @@ def recovery_allowed_actions(
     return list(_ALL_ACTIONS), False
 
 
-DEFAULT_RECOVERY_BUDGET = {"max_logical_calls": 2, "max_transport_attempts": 2, "max_wall_seconds": 240}
+# A recovery resumes report writing and may have to write every chapter again (outline, table
+# fills, per-section verbalize, repair batch, stance check, final polish): a fresh report uses
+# about 12 logical calls. The old 2-call grant ran out after the outline and the remaining
+# chapters fell back to template sentences. Size it like a whole-report regeneration.
+DEFAULT_RECOVERY_BUDGET = {"max_logical_calls": 24, "max_transport_attempts": 48, "max_wall_seconds": 1200}
 _PAID_ACTIONS = {"approve_retry", "choose_bounded_report"}
 CHARGE_ACK_MESSAGE = "上一次模型调用结果未知，可能已经计费；继续可能产生重复费用。"
 
