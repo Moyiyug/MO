@@ -31,6 +31,25 @@ CRITIQUE_KINDS = ("novelty", "feasibility", "falsifiability", "scope", "contrari
 CONTRACT_FIELDS = ("research_question", "scope", "inclusion_criteria", "exclusion_criteria", "success_criteria", "assumptions", "unknowns", "must_cover")
 TEMPLATES = ("research_landscape", "reproduction_review", "method_selection", "experiment_planning")
 
+# Prompt hint only — schemas stay on the wire so prompt-cache prefix stays stable.
+STAGE_TOOLS: dict[str, tuple[str, ...]] = {
+    "intake": ("proposal.record_intake", "proposal.ask_frontier", "proposal.record_answers", "proposal.advance"),
+    "landscape": (
+        "proposal.scan_landscape", "proposal.add_landscape_items", "proposal.label_landscape",
+        "proposal.flag_background_gap", "proposal.build_knowledge_map", "proposal.ask_frontier",
+        "proposal.record_answers", "proposal.advance", "proposal.go_back",
+    ),
+    "converge": (
+        "proposal.draft_contract", "proposal.flag_background_gap", "proposal.build_knowledge_map",
+        "proposal.advance", "proposal.go_back",
+    ),
+    "vet": (
+        "proposal.propose_directions", "proposal.critique_direction", "proposal.choose_direction",
+        "proposal.scan_landscape", "proposal.draft_contract", "proposal.advance", "proposal.go_back",
+    ),
+    "contract": ("proposal.draft_contract", "proposal.propose_tasks", "proposal.go_back"),
+}
+
 
 _CODE_HOST = re.compile(r"^https?://(www\.)?(github\.com|gitlab\.com|huggingface\.co/spaces)/", re.I)
 
@@ -77,7 +96,7 @@ def _empty_state() -> dict[str, Any]:
         "scan": [],
         "landscape": [],
         "gaps": [],
-        "knowledge_map": {"nodes": []},
+        "knowledge_map": {"nodes": [], "edges": []},
         "directions": [],
         "chosen_direction": None,
         "contract": {f: ([] if f != "research_question" else "") for f in CONTRACT_FIELDS} | {"version": 0},
@@ -189,8 +208,10 @@ class ProposalService:
             ok = bool((s["intake"].get("motivation") or "").strip())
             return {"ok": ok, "reason": None if ok else "还没记录研究动机"}
         if stage == "landscape":
-            ok = any(i.get("label") == "interested" for i in s["landscape"])
-            return {"ok": ok, "reason": None if ok else "至少把一个方向标为“感兴趣”"}
+            # Soft gate: any landscape/scan is enough. Unlabeled families become
+            # contract unknowns on advance; mentor may call proposal.label_landscape.
+            ok = bool(s["landscape"]) or bool(s["scan"])
+            return {"ok": ok, "reason": None if ok else "先扫一圈领域并写入至少一张方法族卡"}
         if stage == "converge":
             ok = bool((s["contract"].get("research_question") or "").strip())
             return {"ok": ok, "reason": None if ok else "研究问题草案还没写进契约"}
@@ -206,6 +227,7 @@ class ProposalService:
         lines = [
             f"开题阶段 {STAGE_ZH[row.stage]}（{row.stage}）；档位 {row.depth}；本阶段已问 {s['rounds'].get(row.stage, 0)}/{lim['stage_rounds']} 轮，全程 {row.round_count}/{lim['total_rounds']} 轮；每轮最多 {lim['per_round']} 题",
             f"推进条件：{'已满足' if self.gate(row)['ok'] else self.gate(row)['reason']}",
+            "本阶段可调用：" + "、".join(STAGE_TOOLS.get(row.stage, ())) + "（其余 proposal.* 会 WRONG_STAGE；先 advance/go_back）",
         ]
         if row.seed:
             lines.append(f"种子想法：{row.seed[:200]}")
@@ -364,6 +386,7 @@ class ProposalService:
 
     def label_landscape(self, cid: str, item_id: str, label: str | None) -> dict:
         row = self.require(cid)
+        self._stage_is(row, "landscape", "converge")
         if label is not None and label not in LANDSCAPE_LABELS:
             raise ProposalError("INVALID_LABEL", "label must be interested, irrelevant or confusing")
         s = copy.deepcopy(row.state)
@@ -391,9 +414,10 @@ class ProposalService:
         return gap
 
     def build_knowledge_map(self, cid: str, nodes: list[dict[str, Any]]) -> dict:
+        """Build a multi-parent DAG knowledge map (prereq / related / parallel edges + optional clusters)."""
         row = self.require(cid)
-        if not 3 <= len(nodes) <= 6:
-            raise ProposalError("MAP_SIZE", "the knowledge map needs 3-6 nodes")
+        if not 3 <= len(nodes) <= 8:
+            raise ProposalError("MAP_SIZE", "the knowledge map needs 3-8 nodes")
         s = copy.deepcopy(row.state)
         ids = [str(n.get("id") or "").strip() for n in nodes]
         if len(set(ids)) != len(ids) or not all(ids):
@@ -401,18 +425,25 @@ class ProposalService:
         out = []
         for n in nodes:
             pre = [p for p in (n.get("prereqs") or [])]
-            bad = [p for p in pre if p not in ids or p == n["id"]]
-            if bad:
-                raise ProposalError("MAP_PREREQ", f"unknown prerequisite {bad[0]}")
+            related = [p for p in (n.get("related") or [])]
+            parallel = [p for p in (n.get("parallel") or [])]
+            for kind, refs in (("prereq", pre), ("related", related), ("parallel", parallel)):
+                bad = [p for p in refs if p not in ids or p == n.get("id")]
+                if bad:
+                    raise ProposalError("MAP_EDGE", f"unknown {kind} neighbor {bad[0]}")
+            cluster = str(n.get("cluster") or "").strip()[:40] or None
             q = n.get("question") or {}
             options = [str(o)[:160] for o in (q.get("options") or [])]
             ans = q.get("answer_index")
             if not str(q.get("stem") or "").strip() or len(options) < 2 or not isinstance(ans, int) or not 0 <= ans < len(options):
                 raise ProposalError("MAP_QUESTION", f"node {n['id']} needs a stem, ≥2 options and a valid answer_index")
-            out.append({"id": n["id"], "label": str(n.get("label") or n["id"])[:60], "summary": str(n.get("summary") or "")[:300],
-                        "prereqs": pre, "status": "untested", "attempts": 0, "last_answer": None,
-                        "question": {"stem": str(q["stem"])[:400], "options": options[:5], "answer_index": ans, "explain": str(q.get("explain") or "")[:500]}})
-        # acyclic check
+            out.append({
+                "id": n["id"], "label": str(n.get("label") or n["id"])[:60], "summary": str(n.get("summary") or "")[:300],
+                "prereqs": pre, "related": related, "parallel": parallel, "cluster": cluster,
+                "status": "untested", "attempts": 0, "last_answer": None,
+                "question": {"stem": str(q["stem"])[:400], "options": options[:5], "answer_index": ans,
+                             "explain": str(q.get("explain") or "")[:500]},
+            })
         graph = {n["id"]: set(n["prereqs"]) for n in out}
         seen: set[str] = set()
         while graph:
@@ -422,11 +453,25 @@ class ProposalService:
             for k in free:
                 seen.add(k)
                 graph.pop(k)
-        s["knowledge_map"] = {"nodes": out}
+        edges: list[dict[str, str]] = []
+        for n in out:
+            for p in n["prereqs"]:
+                edges.append({"id": f"e-{p}-{n['id']}-prereq", "source": p, "target": n["id"], "kind": "prereq"})
+            for p in n["related"]:
+                a, b = sorted([p, n["id"]])
+                eid = f"e-{a}-{b}-related"
+                if not any(e["id"] == eid for e in edges):
+                    edges.append({"id": eid, "source": a, "target": b, "kind": "related"})
+            for p in n["parallel"]:
+                a, b = sorted([p, n["id"]])
+                eid = f"e-{a}-{b}-parallel"
+                if not any(e["id"] == eid for e in edges):
+                    edges.append({"id": eid, "source": a, "target": b, "kind": "parallel"})
+        s["knowledge_map"] = {"nodes": out, "edges": edges}
         for n in out:
             if not any(g["concept"] == n["label"] for g in s["gaps"]):
                 s["gaps"].append({"id": _id("g"), "concept": n["label"], "reason": "知识地图节点（待检查）", "status": "open", "origin": n["id"]})
-        self._save(row, s, "knowledge_map", {"count": len(out)})
+        self._save(row, s, "knowledge_map", {"count": len(out), "edges": len(edges)})
         return s["knowledge_map"]
 
     def answer_checkpoint(self, cid: str, node_id: str, choice: int | None) -> dict:
@@ -598,6 +643,15 @@ class ProposalService:
         s = copy.deepcopy(row.state)
         if s.get("frontier") and s["frontier"].get("open"):
             s["frontier"]["open"] = False
+        if row.stage == "landscape":
+            unlabeled = [i for i in s["landscape"] if not i.get("label")]
+            interested = [i for i in s["landscape"] if i.get("label") == "interested"]
+            if unlabeled and not interested:
+                note = "全景未标注兴趣，暂把「" + "、".join(i["title"][:24] for i in unlabeled[:4]) + "」记为待确认关注点"
+                s["contract"]["unknowns"] = list(dict.fromkeys([*s["contract"].get("unknowns", []), note]))
+            elif unlabeled:
+                note = "全景未标注：" + "、".join(i["title"][:24] for i in unlabeled[:4])
+                s["contract"]["assumptions"] = list(dict.fromkeys([*s["contract"].get("assumptions", []), note + "（推进时未标，默认非主线）"]))
         s["stale"] = [x for x in s.get("stale", []) if x != row.stage]
         row.stage = STAGES[idx + 1]
         self._save(row, s, "advance", {"to": row.stage, "forced": force})

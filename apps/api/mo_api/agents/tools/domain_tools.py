@@ -158,12 +158,20 @@ class ProposalMapNode(BaseModel):
     id: str = Field(min_length=1, max_length=20)
     label: str = Field(min_length=1, max_length=60)
     summary: str = Field(default="", max_length=300)
-    prereqs: list[str] = Field(default_factory=list, max_length=5)
+    prereqs: list[str] = Field(default_factory=list, max_length=5, description="Directed prerequisites (multi-parent OK)")
+    related: list[str] = Field(default_factory=list, max_length=5, description="Undirected related concepts")
+    parallel: list[str] = Field(default_factory=list, max_length=5, description="Sibling / parallel topics")
+    cluster: str | None = Field(default=None, max_length=40, description="Theme cluster / swimlane label")
     question: ProposalMapQuestion
 
 
 class ProposalMapArgs(_LearningMutation):
-    nodes: list[ProposalMapNode] = Field(min_length=3, max_length=6)
+    nodes: list[ProposalMapNode] = Field(min_length=3, max_length=8)
+
+
+class ProposalLabelArgs(_LearningMutation):
+    item_id: str = Field(min_length=1, max_length=20, description="Landscape L# id")
+    label: Literal["interested", "irrelevant", "confusing"] | None = None
 
 
 class ProposalInlineCritique(BaseModel):
@@ -377,15 +385,16 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("proposal.ask_frontier", ProposalAskArgs, "low", True, "Ask the current round of frontier questions as cards (each with a recommended answer). The code caps rounds and questions per depth; then STOP and wait"),
         ("proposal.record_answers", ProposalAnswersArgs, "low", True, "Record the user's answers (typed in chat) to the open frontier questions; 不知道/empty → recommended default as an assumption"),
         ("proposal.scan_landscape", ProposalScanArgs, "low", True, "Stage landscape/vet: bounded scan of papers (and repos) for the field; returns P# ids to cite. Never invent papers"),
-        ("proposal.add_landscape_items", ProposalLandscapeArgs, "low", True, "Stage landscape: put scanned work on the method-family map; refs must be P# ids"),
+        ("proposal.add_landscape_items", ProposalLandscapeArgs, "low", True, "Stage landscape only: put scanned work on the method-family map; refs must be P# ids"),
+        ("proposal.label_landscape", ProposalLabelArgs, "low", True, "Stage landscape/converge: mark a method-family card interested/irrelevant/confusing (mentor can do this; sidebar click optional)"),
         ("proposal.flag_background_gap", ProposalGapArgs, "low", True, "Note a concept the user seems not to know (background gap)"),
-        ("proposal.build_knowledge_map", ProposalMapArgs, "low", True, "Build a 3-6 node prerequisite knowledge map, each node with one basic diagnostic question (options + answer_index). The user answers in the map; never grade in chat"),
-        ("proposal.propose_directions", ProposalDirectionsArgs, "low", True, "Stage vet: propose candidate research directions (count capped by depth)"),
+        ("proposal.build_knowledge_map", ProposalMapArgs, "low", True, "Build a 3-8 node DAG knowledge map (multi-parent prereqs + related/parallel edges + optional cluster). Each node needs one diagnostic question. Prefer a graph, not a single chain. User answers in the map; never grade in chat"),
+        ("proposal.propose_directions", ProposalDirectionsArgs, "low", True, "Stage vet ONLY: propose candidate research directions (count capped by depth). Not for landscape/converge"),
         ("proposal.critique_direction", ProposalCritiqueArgs, "low", True, "Stage vet: add one critique to a direction; novelty/contrarian critiques must cite P#/L# evidence"),
         ("proposal.choose_direction", ProposalChooseArgs, "low", True, "Stage vet: record the direction the USER chose"),
         ("proposal.draft_contract", ProposalContractArgs, "low", True, "Stage converge/vet/contract: write fields of the research contract draft (question, scope, inclusion/exclusion, success criteria, assumptions, unknowns, must_cover)"),
-        ("proposal.propose_tasks", ProposalTasksArgs, "low", True, "Stage contract: split the contract into 1-4 task proposals (repo or paper_only). The user derives them with a button"),
-        ("proposal.advance", _LearningMutation, "low", True, "Move to the next stage. Only when the stage gate in the state is met AND the user agreed"),
+        ("proposal.propose_tasks", ProposalTasksArgs, "low", True, "Stage contract ONLY (after advance from vet): split the contract into 1-4 task proposals (repo or paper_only). Calling in vet/converge returns WRONG_STAGE"),
+        ("proposal.advance", _LearningMutation, "low", True, "Move to the next stage when 推进条件：已满足 AND the user agreed. Landscape no longer needs sidebar「感兴趣」; unlabeled cards become unknowns"),
         ("proposal.go_back", ProposalBackArgs, "low", True, "Return to an earlier stage when the user wants to revise it"),
         ("plan_manage.get_plan", TaskIdArgs, "low", False, "Read the latest plan"),
         ("plan_manage.submit_clarifications", SubmitClarificationsArgs, "low", True, "Submit plan clarifications"),

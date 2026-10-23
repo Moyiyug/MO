@@ -3,9 +3,9 @@ import { Background, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow,
 import '@xyflow/react/dist/style.css'
 import { Check, CircleHelp, MessageCircleQuestion, TriangleAlert, X } from 'lucide-react'
 
-import type { CheckpointResult, MapNode } from '@/types/proposal'
+import type { CheckpointResult, MapEdge, MapNode } from '@/types/proposal'
 
-import { MASTERY_TEXT, explainRequest, layoutKnowledgeMap } from './knowledgeLayout'
+import { EDGE_KIND_LABEL, MASTERY_TEXT, collectMapEdges, explainRequest, layoutKnowledgeMap } from './knowledgeLayout'
 
 type KNodeData = { node: MapNode; selected: boolean }
 
@@ -14,13 +14,16 @@ function KnowledgeNode({ data }: NodeProps<Node<KNodeData>>) {
   const Icon = node.status === 'mastered' ? Check : node.status === 'gap' ? TriangleAlert : CircleHelp
   return (
     <div className={`mo-km-node is-${node.status} ${selected ? 'is-selected' : ''}`} data-testid={`km-node-${node.id}`}>
-      <Handle type="target" position={Position.Top} className="mo-km-handle" />
+      <Handle type="target" position={Position.Top} className="mo-km-handle" id="t" />
+      <Handle type="target" position={Position.Left} className="mo-km-handle" id="tl" />
       <span className="mo-km-node-icon" aria-hidden="true"><Icon /></span>
       <span className="mo-km-node-text">
+        {node.cluster ? <em className="mo-km-cluster">{node.cluster}</em> : null}
         <strong>{node.label}</strong>
         <small>{MASTERY_TEXT[node.status]}</small>
       </span>
-      <Handle type="source" position={Position.Bottom} className="mo-km-handle" />
+      <Handle type="source" position={Position.Bottom} className="mo-km-handle" id="s" />
+      <Handle type="source" position={Position.Right} className="mo-km-handle" id="sr" />
     </div>
   )
 }
@@ -44,6 +47,7 @@ export function persistedResult(node: MapNode): CheckpointResult | null {
 
 export interface KnowledgeMapProps {
   nodes: MapNode[]
+  edges?: MapEdge[]
   busy?: boolean
   onAnswer: (nodeId: string, choice: number | null) => Promise<CheckpointResult | undefined>
   onAskAgent: (text: string) => void
@@ -57,12 +61,11 @@ export function KnowledgeMap(props: KnowledgeMapProps) {
   )
 }
 
-function KnowledgeMapInner({ nodes, busy, onAnswer, onAskAgent }: KnowledgeMapProps) {
+function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent }: KnowledgeMapProps) {
   const [selectedId, setSelectedId] = useState<string | null>(() => nodes.find((n) => n.status === 'untested')?.id ?? nodes[0]?.id ?? null)
   const [choice, setChoice] = useState<number | null>(null)
   const [result, setResult] = useState<CheckpointResult | null>(null)
   const selected = nodes.find((n) => n.id === selectedId) ?? null
-  // Reopening the map shows the last attempt again, so the explain button survives a reload.
   useEffect(() => {
     const prior = selected ? persistedResult(selected) : null
     setChoice(prior ? selected!.last_answer : null)
@@ -70,18 +73,40 @@ function KnowledgeMapInner({ nodes, busy, onAnswer, onAskAgent }: KnowledgeMapPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId])
 
+  const mapEdges = useMemo(() => collectMapEdges(nodes, edgesProp), [nodes, edgesProp])
   const pos = useMemo(() => layoutKnowledgeMap(nodes), [nodes])
   const flowNodes = useMemo<Node<KNodeData>[]>(
     () => nodes.map((n) => ({ id: n.id, type: 'knowledge', position: pos[n.id] ?? { x: 0, y: 0 }, data: { node: n, selected: n.id === selectedId } })),
     [nodes, pos, selectedId],
   )
   const flowEdges = useMemo<Edge[]>(
-    () => nodes.flatMap((n) => n.prereqs.map((p) => ({
-      id: `${p}->${n.id}`, source: p, target: n.id, type: 'smoothstep',
-      className: `mo-km-edge ${nodes.find((x) => x.id === p)?.status === 'mastered' ? 'is-mastered' : ''}`,
-      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
-    }))),
-    [nodes],
+    () => mapEdges.map((e) => {
+      const mastered = e.kind === 'prereq' && nodes.find((x) => x.id === e.source)?.status === 'mastered'
+      const animated = e.kind === 'related'
+      return {
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        type: e.kind === 'prereq' ? 'smoothstep' : 'default',
+        className: `mo-km-edge is-${e.kind} ${mastered ? 'is-mastered' : ''}`,
+        animated,
+        label: EDGE_KIND_LABEL[e.kind],
+        labelStyle: { fontSize: 10, fill: '#5f6368' },
+        labelBgStyle: { fill: '#fff', fillOpacity: 0.85 },
+        labelBgPadding: [4, 2] as [number, number],
+        markerEnd: e.kind === 'prereq'
+          ? { type: MarkerType.ArrowClosed, width: 16, height: 16 }
+          : e.kind === 'parallel'
+            ? undefined
+            : { type: MarkerType.ArrowClosed, width: 12, height: 12 },
+        style: e.kind === 'parallel'
+          ? { strokeDasharray: '6 4' }
+          : e.kind === 'related'
+            ? { strokeDasharray: '2 3' }
+            : undefined,
+      }
+    }),
+    [mapEdges, nodes],
   )
   const counts = { mastered: nodes.filter((n) => n.status === 'mastered').length, gap: nodes.filter((n) => n.status === 'gap').length }
 
@@ -90,6 +115,8 @@ function KnowledgeMapInner({ nodes, busy, onAnswer, onAskAgent }: KnowledgeMapPr
     const r = await onAnswer(selected.id, value)
     if (r) setResult(r)
   }
+
+  const nameOf = (id: string) => nodes.find((n) => n.id === id)?.label ?? id
 
   return (
     <div className="mo-km" aria-label="知识地图">
@@ -100,7 +127,7 @@ function KnowledgeMapInner({ nodes, busy, onAnswer, onAskAgent }: KnowledgeMapPr
           nodeTypes={nodeTypes}
           fitView
           fitViewOptions={{ padding: 0.15, maxZoom: 1.3 }}
-          minZoom={0.4}
+          minZoom={0.35}
           maxZoom={1.8}
           nodesDraggable
           nodesConnectable={false}
@@ -118,17 +145,26 @@ function KnowledgeMapInner({ nodes, busy, onAnswer, onAskAgent }: KnowledgeMapPr
           <span className="is-mastered">已掌握 {counts.mastered}</span>
           <span className="is-gap">需补背景 {counts.gap}</span>
           <span className="is-untested">未检查 {nodes.length - counts.mastered - counts.gap}</span>
-          <span className="mo-km-legend-edge">→ 先修关系</span>
+          <span className="mo-km-legend-edge">→ 先备</span>
+          <span className="mo-km-legend-edge is-related">⋯ 相关</span>
+          <span className="mo-km-legend-edge is-parallel">– – 并列</span>
         </div>
       </div>
       {selected ? (
         <aside className="mo-km-card" aria-label={`检查题：${selected.label}`}>
           <header>
             <span className={`mo-km-pill is-${selected.status}`}>{MASTERY_TEXT[selected.status]}</span>
+            {selected.cluster ? <span className="mo-km-pill is-cluster">{selected.cluster}</span> : null}
             <h3>{selected.label}</h3>
             {selected.summary ? <p className="mo-km-summary">{selected.summary}</p> : null}
             {selected.prereqs.length ? (
-              <p className="mo-km-pre">先修：{selected.prereqs.map((p) => nodes.find((n) => n.id === p)?.label ?? p).join('、')}</p>
+              <p className="mo-km-pre">先备：{selected.prereqs.map(nameOf).join('、')}</p>
+            ) : null}
+            {(selected.related || []).length ? (
+              <p className="mo-km-pre">相关：{(selected.related || []).map(nameOf).join('、')}</p>
+            ) : null}
+            {(selected.parallel || []).length ? (
+              <p className="mo-km-pre">并列：{(selected.parallel || []).map(nameOf).join('、')}</p>
             ) : null}
           </header>
           <p className="mo-km-stem">{selected.question.stem}</p>

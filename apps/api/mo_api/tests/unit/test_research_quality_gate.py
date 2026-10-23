@@ -178,3 +178,54 @@ def test_claim_support_score_counts_distinct_field_and_section_failures():
     assert twice.score_for(
         QualityDimension.CLAIM_EVIDENCE_SUPPORT
     ) < once.score_for(QualityDimension.CLAIM_EVIDENCE_SUPPORT)
+
+
+def test_paper_only_cross_source_accepts_paper_diversity():
+    """paper_only evidence is a single SourceType.PAPER; diversity + relationships clear the soft issue."""
+    from datetime import datetime, timezone
+
+    from mo_api.models.enums import SourceType
+    from mo_api.models.evidence import EvidenceItem
+
+    papers = [
+        EvidenceItem(
+            id=f"e{i}",
+            task_id="t1",
+            source_type=SourceType.PAPER,
+            source_uri=f"arxiv:{i}",
+            quote_or_summary=f"paper {i}",
+            created_at=datetime.now(timezone.utc),
+            paper_scoped=True,
+            paper_title=f"Paper {i}",
+        )
+        for i in range(3)
+    ]
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1", snapshot_id="s1", artifacts=_artifacts(), evidence_items=papers,
+    )
+    dim = next(d for d in result.dimensions if d.dimension is QualityDimension.CROSS_SOURCE_SYNTHESIS)
+    assert "CROSS_SOURCE_SYNTHESIS_LIMITED" not in dim.issue_codes
+    assert dim.score >= 50
+
+
+def test_paper_only_cross_source_limited_with_single_paper():
+    from datetime import datetime, timezone
+
+    from mo_api.models.enums import SourceType
+    from mo_api.models.evidence import EvidenceItem
+
+    papers = [
+        EvidenceItem(
+            id="e0", task_id="t1", source_type=SourceType.PAPER, source_uri="arxiv:0",
+            quote_or_summary="only one", created_at=datetime.now(timezone.utc),
+        )
+    ]
+    # Strip landscape relationships so paper_only path cannot clear via relationships alone.
+    artifacts = _artifacts()
+    landscape = artifacts[ArtifactType.RESEARCH_LANDSCAPE].payload
+    landscape.relationships.clear()
+    result = ReportQualityGate("deterministic-v1").evaluate(
+        task_id="t1", snapshot_id="s1", artifacts=artifacts, evidence_items=papers,
+    )
+    dim = next(d for d in result.dimensions if d.dimension is QualityDimension.CROSS_SOURCE_SYNTHESIS)
+    assert "CROSS_SOURCE_SYNTHESIS_LIMITED" in dim.issue_codes

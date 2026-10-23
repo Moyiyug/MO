@@ -65,7 +65,8 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
     "proposal.ask_frontier": ("The question cards are shown to the user in the side panel.", "In one or two sentences point the user to the cards (they can pick 不知道 → 推荐). Do not repeat the questions; STOP and wait."),
     "proposal.record_answers": ("The answers were recorded; unanswered ones took their recommended default.", "Summarize what changed and say which defaults became assumptions."),
     "proposal.scan_landscape": ("A bounded scan returned candidate work with P# ids.", "Group them into method families with proposal.add_landscape_items; cite only returned P# ids."),
-    "proposal.add_landscape_items": ("The method-family map was updated.", "Ask the user to label cards 感兴趣/不相关/看不懂 in the panel."),
+    "proposal.add_landscape_items": ("The method-family map was updated.", "Optionally label via proposal.label_landscape or ask the user; unlabeled is OK to advance."),
+    "proposal.label_landscape": ("The method-family label was recorded.", "Confirm briefly; sidebar click is no longer required to advance."),
     "proposal.flag_background_gap": ("The background gap was noted.", "Offer the knowledge-map check (optional)."),
     "proposal.build_knowledge_map": ("The knowledge map with diagnostic questions is shown in the panel.", "Tell the user they can answer the node questions or skip; never grade in chat."),
     "proposal.propose_directions": ("Candidate directions are shown in the comparison table.", "Critique each with evidence, then let the user choose."),
@@ -361,11 +362,16 @@ class AgentDomainServiceFacade:
                 data = await _proposal_scan(service, cid, arguments["query"], include_repos=arguments.get("include_repos", True))
             elif action == "proposal.add_landscape_items":
                 data = {"items": service.add_landscape_items(cid, arguments["items"])}
+            elif action == "proposal.label_landscape":
+                data = service.label_landscape(cid, arguments["item_id"], arguments.get("label"))
             elif action == "proposal.flag_background_gap":
                 data = service.flag_background_gap(cid, arguments["concept"], arguments.get("reason") or "")
             elif action == "proposal.build_knowledge_map":
                 kmap = service.build_knowledge_map(cid, arguments["nodes"])
-                data = {"nodes": [{k: v for k, v in n.items() if k != "question"} for n in kmap["nodes"]]}
+                data = {
+                    "nodes": [{k: v for k, v in n.items() if k != "question"} for n in kmap["nodes"]],
+                    "edges": kmap.get("edges") or [],
+                }
             elif action == "proposal.propose_directions":
                 dirs = arguments["directions"]
                 created = service.propose_directions(cid, dirs)

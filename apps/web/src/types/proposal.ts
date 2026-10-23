@@ -54,15 +54,32 @@ export interface BackgroundGap {
   origin: string
 }
 
+export type MapEdgeKind = 'prereq' | 'related' | 'parallel'
+
+export interface MapEdge {
+  id: string
+  source: string
+  target: string
+  kind: MapEdgeKind
+}
+
 export interface MapNode {
   id: string
   label: string
   summary: string
   prereqs: string[]
+  related?: string[]
+  parallel?: string[]
+  cluster?: string | null
   status: 'untested' | 'mastered' | 'gap'
   attempts: number
   last_answer: number | null
   question: { stem: string; options: string[]; answer_index?: number; explain?: string }
+}
+
+export interface KnowledgeMapData {
+  nodes: MapNode[]
+  edges?: MapEdge[]
 }
 
 export interface Critique {
@@ -123,7 +140,7 @@ export interface ProposalView {
   scan: ScanItem[]
   landscape: LandscapeItem[]
   gaps: BackgroundGap[]
-  knowledge_map: { nodes: MapNode[] }
+  knowledge_map: KnowledgeMapData
   directions: Direction[]
   chosen_direction: string | null
   contract: ResearchContract

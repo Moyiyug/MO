@@ -10,9 +10,10 @@ from mo_api.services.agent_research_facade import AgentDomainServiceFacade
 
 def _nodes():
     return [
-        {"id": "n1", "label": "检索增强", "prereqs": [], "question": {"stem": "RAG 的 R 指?", "options": ["检索", "回归"], "answer_index": 0, "explain": "Retrieval"}},
-        {"id": "n2", "label": "向量索引", "prereqs": ["n1"], "question": {"stem": "ANN 是?", "options": ["近似最近邻", "人工神经网络"], "answer_index": 0}},
-        {"id": "n3", "label": "评测", "prereqs": ["n1", "n2"], "question": {"stem": "Recall@k 衡量?", "options": ["召回", "延迟"], "answer_index": 0}},
+        {"id": "n1", "label": "检索增强", "prereqs": [], "cluster": "基础", "question": {"stem": "RAG 的 R 指?", "options": ["检索", "回归"], "answer_index": 0, "explain": "Retrieval"}},
+        {"id": "n2", "label": "向量索引", "prereqs": ["n1"], "related": ["n1"], "cluster": "基础", "question": {"stem": "ANN 是?", "options": ["近似最近邻", "人工神经网络"], "answer_index": 0}},
+        {"id": "n3", "label": "评测", "prereqs": ["n1", "n2"], "parallel": [], "cluster": "应用", "question": {"stem": "Recall@k 衡量?", "options": ["召回", "延迟"], "answer_index": 0}},
+        {"id": "n4", "label": "人工标注", "prereqs": ["n1"], "parallel": ["n3"], "cluster": "应用", "question": {"stem": "金标准通常来自?", "options": ["人工标注", "随机数"], "answer_index": 0}},
     ]
 
 
@@ -54,13 +55,14 @@ async def test_proposal_full_flow(client, engine, monkeypatch) -> None:
     assert not bad.ok and bad.error.code == "UNKNOWN_REF"
     ok = await call("proposal.add_landscape_items", {"items": [{"family": "指标", "title": "LLM 评审指标", "refs": ["P1"]}]})
     assert ok.ok
-    assert not (await call("proposal.advance", {})).ok
-    lab = await client.post(f"/api/proposals/{cid}/landscape/L1/label", json={"label": "interested"})
-    assert lab.json()["gate"]["ok"]
+    # Soft landscape gate: advance allowed without sidebar「感兴趣」; mentor can label too.
+    assert (await call("proposal.label_landscape", {"item_id": "L1", "label": "interested"})).ok
+    assert (await client.get(f"/api/proposals/{cid}")).json()["gate"]["ok"]
 
-    # knowledge map + checkpoint (answer key hidden until answered)
+    # knowledge map + checkpoint (answer key hidden until answered); DAG with related/parallel
     km = await call("proposal.build_knowledge_map", {"nodes": _nodes()})
     assert km.ok and "question" not in km.data["result"]["nodes"][0]
+    assert any(e["kind"] == "related" for e in km.data["result"]["edges"])
     view = (await client.get(f"/api/proposals/{cid}")).json()
     assert "answer_index" not in view["knowledge_map"]["nodes"][0]["question"]
     wrong = await client.post(f"/api/proposals/{cid}/checkpoint", json={"node_id": "n2", "choice": 1})
@@ -135,3 +137,27 @@ async def test_proposal_round_caps_and_depth(client, engine) -> None:
     assert down.status_code == 409
     forced = await client.post(f"/api/proposals/{cid}/advance", json={"force": True})
     assert forced.json()["stage"] == "landscape"
+
+
+@pytest.mark.asyncio
+async def test_landscape_soft_gate_writes_unknowns(client, engine, monkeypatch) -> None:
+    cid = (await client.post("/api/proposals", json={"seed": "soft gate", "depth": "fast"})).json()["conversation_id"]
+
+    async def call(action, args):
+        with Session(engine) as s:
+            return await AgentDomainServiceFacade(session=s, execution_service=None).invoke(action, {"notebook_id": cid, **args})
+
+    assert (await call("proposal.record_intake", {"motivation": "测软门", "constraints": [], "seeds": [], "audience": ""})).ok
+    assert (await call("proposal.advance", {})).ok  # → landscape
+
+    async def fake_scan(service, cid_, query, *, include_repos):
+        return {"items": service.record_scan(cid_, [{"kind": "paper", "title": "A", "url": "https://arxiv.org/abs/1", "year": 2024}]), "note": None}
+
+    monkeypatch.setattr("mo_api.services.agent_research_facade._proposal_scan", fake_scan)
+    assert (await call("proposal.scan_landscape", {"query": "x"})).ok
+    assert (await call("proposal.add_landscape_items", {"items": [{"family": "A", "title": "方法族甲", "refs": ["P1"]}]})).ok
+    # No label — advance should still succeed and record unknowns
+    adv = await call("proposal.advance", {})
+    assert adv.ok and adv.data["result"]["stage"] == "converge"
+    view = (await client.get(f"/api/proposals/{cid}")).json()
+    assert any("未标注" in u for u in view["contract"]["unknowns"])

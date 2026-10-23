@@ -45,6 +45,7 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
   const isCurrent = viewing === view.stage
   const earlier = STAGE_ORDER.indexOf(viewing) < STAGE_ORDER.indexOf(view.stage)
   const nodes = view.knowledge_map?.nodes ?? []
+  const mapEdges = view.knowledge_map?.edges
 
   return (
     <aside className="mo-nb-col mo-pr-panel" aria-label="开题面板">
@@ -116,7 +117,7 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
         <DialogContent className="mo-km-dialog">
           <DialogTitle className="mo-km-title">知识地图 · 基础检查</DialogTitle>
           <p className="mo-km-sub">点节点作答；答错会记为背景缺口。可以跳过，不影响继续开题。</p>
-          <KnowledgeMap nodes={nodes} busy={pending}
+          <KnowledgeMap nodes={nodes} edges={mapEdges} busy={pending}
             onAnswer={async (nodeId, choice) => {
               const v = await run({ type: 'checkpoint', nodeId, choice })
               return v?.result as CheckpointResult | undefined

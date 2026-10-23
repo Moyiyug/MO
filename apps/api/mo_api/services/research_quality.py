@@ -251,10 +251,35 @@ class ReportQualityGate:
     def _cross_source_synthesis(
         artifacts, evidence_items, language: str
     ) -> QualityDimensionResult:
+        from ..models.enums import SourceType
+
         source_types = {item.source_type for item in evidence_items}
         landscape = artifacts.get(ArtifactType.RESEARCH_LANDSCAPE)
         payload = landscape.payload if landscape else None
         relationships = len(payload.relationships) if isinstance(payload, ResearchLandscapePayload) else 0
+        # paper_only tasks often have a single PAPER source_type; treat paper diversity +
+        # landscape relationships as synthesis (threshold historically ~0.40 gap / soft score).
+        paper_only_like = bool(evidence_items) and source_types <= {SourceType.PAPER}
+        if paper_only_like:
+            n = len(evidence_items)
+            venues = {
+                str(getattr(item, "paper_title", None) or getattr(item, "source_uri", None) or item.id)
+                for item in evidence_items
+            }
+            diversity = max(n, len(venues))
+            score = min(50.0, diversity * 12.5) + (25.0 if relationships else 0.0) + (25.0 if diversity >= 3 else 0.0)
+            ok = diversity >= 3 or (diversity >= 2 and relationships > 0)
+            reason = (
+                f"仅论文模式：{n} 篇论文、{len(venues)} 个来源、{relationships} 条全景关系"
+                if language == "zh"
+                else f"paper_only: {n} papers, {len(venues)} venues, {relationships} landscape relationships"
+            )
+            return QualityDimensionResult(
+                dimension=QualityDimension.CROSS_SOURCE_SYNTHESIS,
+                score=score,
+                reasons=[reason],
+                issue_codes=[] if ok else ["CROSS_SOURCE_SYNTHESIS_LIMITED"],
+            )
         score = min(75.0, len(source_types) * 25.0) + (25.0 if relationships else 0.0)
         return QualityDimensionResult(
             dimension=QualityDimension.CROSS_SOURCE_SYNTHESIS,
