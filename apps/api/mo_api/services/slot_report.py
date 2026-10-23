@@ -86,6 +86,7 @@ _BARE_NUMBER_RE = re.compile(r"\s*[-+]?\d+(?:\.\d+)?\s*")
 MAX_FACT_SLOTS = 6
 MAX_SENTENCE_CHARS = 220
 NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w])")
+_ANY_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 LATIN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+\-]*[A-Za-z0-9+]|[A-Za-z]{2,}")
 OVERCLAIM_RE = re.compile(r"(证明了|毫无疑问|一定会|必然|全面优于|所有场景|绝对|显著优于)")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
@@ -117,6 +118,8 @@ class Slot:
             "numbers": self.numbers,
             "entities": self.entities,
             "detail": self.detail[:300],
+            # paper-bound slots must be written as a citation of that paper (check_sentence)
+            **({"paper": True} if self.paper_scoped else {}),
         }
 
 
@@ -1051,6 +1054,9 @@ def check_sentence(text: str, slots: Sequence[Slot], *, kind: str, allowed_terms
         if "论文" not in text:
             return "paper_subject"
     allowed_numbers = {n for s in slots for n in s.numbers}
+    # numbers in the server-owned statement itself are sourced (e.g. "128维" in a dataset name)
+    # NUMBER_RE skips digits glued to CJK text ("128维"), so scan the statement leniently
+    allowed_numbers |= {_norm_number(n) for s in slots for n in _ANY_NUMBER_RE.findall(s.template or "")}
     if kind != "fact":
         allowed_numbers = set()
     else:
