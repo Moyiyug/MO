@@ -2405,6 +2405,10 @@ class ReaderReadyReportPipeline:
             if papers is not None:
                 snapshot = snapshot.model_copy(update={"papers": papers})
             snapshot = attach_cited_evidence(snapshot, packets)
+            if self.target_section is not None and self.expected_snapshot_base_version is not None:
+                base = ReportSnapshotRepository(self.session).get_latest(task_id)
+                if base is not None and base.version == self.expected_snapshot_base_version:
+                    snapshot = splice_untouched_sections(snapshot, base, self.target_section)
             evaluation = self.quality_gate.evaluate(
                 task_id=task_id,
                 snapshot_id=snapshot.id,
@@ -4693,3 +4697,40 @@ class ReaderReadyReportPipeline:
             reviews=reviews,
             validation_issues=validation_issues,
         )
+
+
+def splice_untouched_sections(new: ReportSnapshot, base: ReportSnapshot, target: str) -> ReportSnapshot:
+    """A one-section regenerate must not touch any other chapter: the pipeline re-runs every
+    chapter through shared stages (dedupe, polish, title), so the untouched chapters are copied
+    back byte-for-byte from the base snapshot -- text, title, claims, citations, visibility."""
+    old_by_key = {section.key: section for section in base.sections}
+    if not old_by_key or any(section.key not in old_by_key for section in new.sections):
+        return new
+    markdown = new.markdown
+    sections = []
+    for section in new.sections:
+        old = old_by_key[section.key]
+        if section.key == target:
+            sections.append(section)
+            continue
+        if old.hidden == section.hidden and not section.hidden and section.markdown:
+            if section.markdown != old.markdown and markdown.count(section.markdown) != 1:
+                return new  # ambiguous: keep the full regeneration rather than corrupt the article
+            markdown = markdown.replace(section.markdown, old.markdown, 1)
+        elif old.hidden != section.hidden:
+            return new  # visibility changed: renumbering would not be byte-identical, keep as is
+        sections.append(old)
+    if target != "conclusion":
+        # title / quick-read header comes from the conclusion chapter: keep it with that chapter
+        first_new = next((x.markdown for x in new.sections if not x.hidden and x.markdown), None)
+        first_old = next((x.markdown for x in base.sections if not x.hidden and x.markdown), None)
+        if first_new and first_old and first_old in base.markdown:
+            head_new = new.markdown.split(first_new, 1)[0]
+            head_old = base.markdown.split(first_old, 1)[0]
+            if head_new and markdown.startswith(head_new):
+                link = f"/report/{target})"
+                new_nav = next((line for line in head_new.split("\n") if link in line), None)
+                head_old = "\n".join(new_nav if (new_nav and link in line) else line
+                                      for line in head_old.split("\n"))
+                markdown = head_old + markdown[len(head_new):]
+    return new.model_copy(update={"sections": sections, "markdown": markdown})
