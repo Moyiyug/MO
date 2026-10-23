@@ -910,6 +910,7 @@ class StudioService:
         if graph is None:
             graph = cg.fallback_graph(content, meta, chunks)
         if graph is not None:
+            cg.reconcile_paths(graph, skeleton, chunks)
             await self._name_steps(row, graph, chunks, complete_json)
             cg.name_source_loops(graph)
             cg.canonical_order(graph, skeleton)

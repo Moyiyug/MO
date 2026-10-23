@@ -27,6 +27,7 @@ class AgentModelTurn(BaseModel):
     response_kind: Literal[
         "research", "navigation", "clarification", "action_receipt", "unstructured"
     ] = "unstructured"
+    reasoning_content: str | None = None
 
 
 class AgentModelClient(Protocol):
@@ -181,13 +182,18 @@ class GatewayAgentModelClient:
                         "the repository location is unknown."
                     ),
                 },
-                *messages,
+                *(
+                    messages
+                    if need_reasoning
+                    else [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+                ),
             ],
             tools=provider_tools,
             retry_ambiguous=False,
         )
+        reasoning = getattr(turn, "reasoning_content", None) if turn.tool_calls else None
         if not turn.content:
-            return AgentModelTurn(tool_calls=turn.tool_calls)
+            return AgentModelTurn(tool_calls=turn.tool_calls, reasoning_content=reasoning)
         raw = turn.content.strip()
         # One unique envelope, including a nested or fenced envelope, restores that
         # envelope's content and claims together. A conflict becomes the safe
@@ -208,7 +214,7 @@ class GatewayAgentModelClient:
                 response_kind="research" if claims else "unstructured",
             )
         if turn.tool_calls:
-            return AgentModelTurn(content=turn.content, tool_calls=turn.tool_calls)
+            return AgentModelTurn(content=turn.content, tool_calls=turn.tool_calls, reasoning_content=reasoning)
         # Accept long structured research drafts (critiques / evidence notes) that
         # the model forgot to wrap in JSON. Still blank short assertive free-text.
         markers = (
