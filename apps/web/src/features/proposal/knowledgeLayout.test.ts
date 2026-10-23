@@ -10,12 +10,19 @@ const node = (id: string, prereqs: string[] = []): MapNode => ({
 })
 
 describe('knowledge map layout', () => {
-  it('places each node one column right of its deepest prerequisite', () => {
+  it('places each node one row below its deepest prerequisite', () => {
     const pos = layoutKnowledgeMap([node('a'), node('b', ['a']), node('c', ['a', 'b']), node('d')])
-    expect(pos.a.x).toBe(0)
-    expect(pos.d.x).toBe(0)
-    expect(pos.b.x).toBeGreaterThan(pos.a.x)
-    expect(pos.c.x).toBeGreaterThan(pos.b.x)
+    expect(pos.a.y).toBe(0)
+    expect(pos.d.y).toBe(0)
+    expect(pos.b.y).toBeGreaterThan(pos.a.y)
+    expect(pos.c.y).toBeGreaterThan(pos.b.y)
+  })
+
+  it('restores the last wrong attempt so the explain button survives a reload', async () => {
+    const { persistedResult } = await import('./KnowledgeMap')
+    const n = { ...node('a'), status: 'gap' as const, attempts: 1, last_answer: 1, question: { stem: 'a?', options: ['甲', '乙'], answer_index: 0 } }
+    expect(persistedResult(n)).toMatchObject({ correct: false, your_answer: '乙', correct_answer: '甲' })
+    expect(persistedResult(node('b'))).toBeNull()
   })
 
   it('builds an explain request with the question and both answers', () => {

@@ -1370,7 +1370,8 @@ class NotebookService:
             body = body or message.content
             evidence_ids = list(message.evidence_ids or [])
             origin = "message"
-        if not body:
+        # A manual note may start blank (Studio "添加笔记" opens an empty editor); other origins need content.
+        if not body and not (origin == "manual" and (title or "").strip()):
             raise SourceIngestError("NOTE_EMPTY", "笔记内容为空。")
         heading = (title or "").strip()
         if not heading:

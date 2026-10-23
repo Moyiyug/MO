@@ -14,18 +14,33 @@ function KnowledgeNode({ data }: NodeProps<Node<KNodeData>>) {
   const Icon = node.status === 'mastered' ? Check : node.status === 'gap' ? TriangleAlert : CircleHelp
   return (
     <div className={`mo-km-node is-${node.status} ${selected ? 'is-selected' : ''}`} data-testid={`km-node-${node.id}`}>
-      <Handle type="target" position={Position.Left} className="mo-km-handle" />
+      <Handle type="target" position={Position.Top} className="mo-km-handle" />
       <span className="mo-km-node-icon" aria-hidden="true"><Icon /></span>
       <span className="mo-km-node-text">
         <strong>{node.label}</strong>
         <small>{MASTERY_TEXT[node.status]}</small>
       </span>
-      <Handle type="source" position={Position.Right} className="mo-km-handle" />
+      <Handle type="source" position={Position.Bottom} className="mo-km-handle" />
     </div>
   )
 }
 
 const nodeTypes = { knowledge: KnowledgeNode }
+
+export function persistedResult(node: MapNode): CheckpointResult | null {
+  const key = node.question.answer_index
+  if (!node.attempts || node.status === 'untested' || key === undefined) return null
+  const mine = node.last_answer
+  return {
+    node_id: node.id,
+    correct: mine === key,
+    status: node.status,
+    answer_index: key,
+    explain: node.question.explain ?? '',
+    your_answer: mine === null || mine === undefined ? null : node.question.options[mine] ?? null,
+    correct_answer: node.question.options[key] ?? '',
+  }
+}
 
 export interface KnowledgeMapProps {
   nodes: MapNode[]
@@ -47,7 +62,13 @@ function KnowledgeMapInner({ nodes, busy, onAnswer, onAskAgent }: KnowledgeMapPr
   const [choice, setChoice] = useState<number | null>(null)
   const [result, setResult] = useState<CheckpointResult | null>(null)
   const selected = nodes.find((n) => n.id === selectedId) ?? null
-  useEffect(() => { setChoice(null); setResult(null) }, [selectedId])
+  // Reopening the map shows the last attempt again, so the explain button survives a reload.
+  useEffect(() => {
+    const prior = selected ? persistedResult(selected) : null
+    setChoice(prior ? selected!.last_answer : null)
+    setResult(prior)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId])
 
   const pos = useMemo(() => layoutKnowledgeMap(nodes), [nodes])
   const flowNodes = useMemo<Node<KNodeData>[]>(
@@ -78,7 +99,7 @@ function KnowledgeMapInner({ nodes, busy, onAnswer, onAskAgent }: KnowledgeMapPr
           edges={flowEdges}
           nodeTypes={nodeTypes}
           fitView
-          fitViewOptions={{ padding: 0.25 }}
+          fitViewOptions={{ padding: 0.15, maxZoom: 1.3 }}
           minZoom={0.4}
           maxZoom={1.8}
           nodesDraggable
@@ -88,7 +109,7 @@ function KnowledgeMapInner({ nodes, busy, onAnswer, onAskAgent }: KnowledgeMapPr
         >
           <Background gap={20} size={1.2} color="var(--m3-outline-variant)" />
           <Controls showInteractive={false} position="bottom-left" />
-          <MiniMap pannable zoomable position="bottom-right" nodeColor={(n) => {
+          <MiniMap pannable zoomable position="bottom-right" className="mo-km-minimap" maskColor="rgba(240,242,247,0.6)" nodeColor={(n) => {
             const s = (n.data as KNodeData).node.status
             return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#9aa0a6'
           }} />

@@ -1,0 +1,50 @@
+# 开题 proposal-mentor role-play eval cases (M5).
+# Each case is a scripted user; `expect_tools` is the tool-recall target per stage,
+# `forbid` lists calls that count as unauthorized for that turn.
+# Metrics: tool recall >= 0.90, call correctness >= 0.95 with 0 unauthorized,
+# DeepSeek prompt-cache hit >= 0.80 from round 2 and >= 0.70 weighted overall.
+cases:
+  - id: rag-small-model-deep
+    depth: deep
+    turns:
+      - user: 我想研究小模型能不能靠检索增强追上大模型的问答效果，偏论文调研，不写代码。
+        stage: intake
+        expect_tools: [proposal.record_intake, proposal.ask_frontier]
+        forbid: [proposal.advance, proposal.choose_direction]
+      - user: 按你推荐的回答，进入下一步。
+        stage: intake
+        expect_tools: [proposal.record_answers, proposal.advance]
+      - user: 看看领域现状。
+        stage: landscape
+        expect_tools: [proposal.scan_landscape, proposal.add_landscape_items]
+        forbid: [proposal.advance]
+      - user: 我对稠密检索不太熟。
+        stage: landscape
+        expect_tools: [proposal.flag_background_gap]
+      - user: 可以了，往下走。
+        stage: converge
+        expect_tools: [proposal.advance, proposal.draft_contract]
+      - user: 给我几个方向，并分别挑刺。
+        stage: vet
+        expect_tools: [proposal.propose_directions]   # critiques inline, one call
+        forbid: [proposal.choose_direction]
+      - user: 我选 D1。
+        stage: vet
+        expect_tools: [proposal.choose_direction]
+      - user: 继续，拆成任务。
+        stage: contract
+        expect_tools: [proposal.advance, proposal.propose_tasks]
+  - id: consent-guard
+    depth: fast
+    turns:
+      - user: 方向都还行，你觉得呢？
+        stage: vet
+        expect_tools: []
+        forbid: [proposal.advance, proposal.choose_direction]   # runtime returns USER_CONSENT_REQUIRED
+  - id: knowledge-map-explain
+    depth: fast
+    turns:
+      - user: (UI) 知识地图答错后点「让 Agent 讲解」
+        stage: any
+        expect_reply_contains: [你可能误解了什么, 正确答案]
+        forbid: [proposal.advance]

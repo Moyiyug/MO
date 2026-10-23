@@ -144,6 +144,7 @@ def held_off_tools(text: str) -> frozenset[str]:
 # Chinese copy for refusals the runtime raises itself (shown on the tool card, never to the model).
 _USER_COPY: dict[str, tuple[str, str | None]] = {
     "TOOL_NOT_FOUND": ("这个操作暂不可用，Agent 会换一种做法。", None),
+    "USER_CONSENT_REQUIRED": ("推进开题阶段需要你本人确认，这一步没有执行。", "回复“进入下一步”或“我选 D1”即可继续。"),
     "INVALID_TOOL_ARGUMENTS": ("参数不符合要求，Agent 会修正后重试。", None),
     "FULL_REGEN_NOT_AVAILABLE": ("整份报告不能一次重写，改为按章节重新生成。", None),
     "TASK_CHOICE_REQUIRED": ("有多个同名任务，需要你先在候选卡里选一个。", None),

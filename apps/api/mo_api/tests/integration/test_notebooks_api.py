@@ -53,6 +53,10 @@ async def test_notebook_lifecycle(client, created_task_id, monkeypatch) -> None:
 
     note = await client.post(f"/api/notebooks/{notebook_id}/notes", json={"content": "我的笔记\n第二行"})
     assert note.status_code == 201 and note.json()["title"] == "我的笔记"
+    blank = await client.post(f"/api/notebooks/{notebook_id}/notes", json={"title": "新笔记", "origin": "manual"})
+    assert blank.status_code in (200, 201), blank.text
+    assert (await client.post(f"/api/notebooks/{notebook_id}/notes", json={"origin": "manual"})).status_code == 422
+    await client.delete(f"/api/notebooks/{notebook_id}/notes/{blank.json()['id']}")
     as_source = await client.post(f"/api/notebooks/{notebook_id}/notes/{note.json()['id']}/to-source")
     assert as_source.json()["kind"] == "note"
 

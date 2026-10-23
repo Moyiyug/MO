@@ -1,7 +1,7 @@
 import type { MapNode } from '@/types/proposal'
 
-/** Layered left→right layout: a node's column is its longest prerequisite chain. */
-export function layoutKnowledgeMap(nodes: MapNode[], colGap = 260, rowGap = 132) {
+/** Layered top→bottom layout: a node's row is its longest prerequisite chain (fits the tall dialog canvas). */
+export function layoutKnowledgeMap(nodes: MapNode[], colGap = 250, rowGap = 104) {
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const depth = new Map<string, number>()
   const visit = (id: string, seen: Set<string>): number => {
@@ -22,8 +22,8 @@ export function layoutKnowledgeMap(nodes: MapNode[], colGap = 260, rowGap = 132)
   const tallest = Math.max(1, ...[...columns.values()].map((c) => c.length))
   const pos: Record<string, { x: number; y: number }> = {}
   columns.forEach((col, d) => {
-    const offset = ((tallest - col.length) * rowGap) / 2
-    col.forEach((n, i) => { pos[n.id] = { x: d * colGap, y: offset + i * rowGap } })
+    const offset = ((tallest - col.length) * colGap) / 2
+    col.forEach((n, i) => { pos[n.id] = { x: offset + i * colGap, y: d * rowGap } })
   })
   return pos
 }

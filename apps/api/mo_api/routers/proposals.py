@@ -7,6 +7,7 @@ live here; the mentor model drives the same ProposalService through proposal.* t
 from __future__ import annotations
 
 import copy
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
@@ -197,5 +198,36 @@ def patch_contract(cid: str, body: ContractPatch, session: Session = Depends(get
 
 
 @router.post("/{cid}/derive")
-def derive(cid: str, body: DeriveBody, session: Session = Depends(get_session)):
-    return _act(session, cid, lambda s: s.derive_tasks(cid, body.proposal_ids, task_service=TaskService(session)))
+async def derive(cid: str, body: DeriveBody, session: Session = Depends(get_session)):
+    discovered = await _discover_for_unseeded(session, cid, body.proposal_ids)
+    return _act(session, cid, lambda s: s.derive_tasks(cid, body.proposal_ids, task_service=TaskService(session), discovered=discovered))
+
+
+async def _discover_for_unseeded(session: Session, cid: str, ids: list[str]) -> dict[str, list[str]]:
+    """paper_only proposals with no seed and no scanned paper get a bounded paper search by goal,
+    so the derived task never starts from zero sources (real run: empty report)."""
+    from ..services.proposal_service import _CODE_HOST, _seed_papers
+
+    try:
+        row = ProposalService(session).require(cid)
+    except Exception:  # noqa: BLE001
+        return {}
+    state = row.state
+    if _seed_papers(state):
+        return {}
+    out: dict[str, list[str]] = {}
+    for t in state.get("task_proposals") or []:
+        if t["id"] not in ids or t.get("task_id") or t.get("research_mode") != "paper_only" or any(
+            not _CODE_HOST.search(str(u)) for u in t.get("paper_urls") or []
+        ):
+            continue
+        try:
+            from ..adapters.model_gateway.gateway import get_model_gateway
+            from ..services.notebook_discover import discover_papers
+
+            items, _note = await discover_papers(t["goal"][:300], [row.seed][:1], gateway=get_model_gateway(), limit=8)
+            out[t["id"]] = [str(i.get("url")) for i in items if i.get("url")]
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("derive paper discovery failed")
+            out[t["id"]] = []
+    return out

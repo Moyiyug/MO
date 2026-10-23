@@ -633,7 +633,7 @@ class ProposalService:
         c["background_gaps"] = [g["concept"] for g in row.state["gaps"] if g["status"] == "gap"]
         return c
 
-    def derive_tasks(self, cid: str, proposal_ids: list[str], *, task_service) -> list[dict]:
+    def derive_tasks(self, cid: str, proposal_ids: list[str], *, task_service, discovered: dict[str, list[str]] | None = None) -> list[dict]:
         """User action (not a model tool): freeze contract vN and create one task per proposal."""
         from ..models.task import TaskCreateRequest
 
@@ -651,11 +651,11 @@ class ProposalService:
         for t in chosen:
             if t.get("task_id"):
                 continue
-            papers = list(t["paper_urls"])
+            papers = [u for u in t["paper_urls"] if not _CODE_HOST.search(str(u))]
             if t["research_mode"] == "paper_only" and not papers:
                 # A paper_only task with no seeds produced an empty report (real run): seed it
                 # with the scanned papers the user marked interesting, then other landscape refs.
-                papers = _seed_papers(s)
+                papers = _seed_papers(s) or [u for u in (discovered or {}).get(t["id"], []) if not _CODE_HOST.search(u)][:8]
                 t["paper_urls"] = papers
             req = TaskCreateRequest(
                 goal=t["goal"], repo_urls=t["repo_urls"], paper_urls=papers, template=t["template"],

@@ -346,7 +346,7 @@ function TaskProposals({ view, busy, onDerive }: { view: ProposalView; busy: boo
       </ul>
       {open.length ? (
         <button type="button" className="ui-btn ui-btn--primary" disabled={busy || !picked.length} onClick={() => { onDerive(picked); setPicked([]) }}>
-          冻结契约并创建 {picked.length || ''} 个任务
+          {picked.length ? `冻结契约并创建 ${picked.length} 个任务` : '先勾选要创建的任务'}
         </button>
       ) : null}
     </section>

@@ -68,9 +68,28 @@ const TOOL_LABELS: Record<string, string> = {
   'report_manage.quality': '检查报告质量',
   'report_manage.confirm': '确认研究报告',
   'report_manage.regenerate': '更新研究报告',
+  'proposal.get_state': '读取开题进度',
+  'proposal.record_intake': '记录研究动机',
+  'proposal.ask_frontier': '提出澄清问题',
+  'proposal.record_answers': '记录你的回答',
+  'proposal.scan_landscape': '扫描领域文献',
+  'proposal.add_landscape_items': '整理方法族全景',
+  'proposal.flag_background_gap': '标记背景缺口',
+  'proposal.build_knowledge_map': '生成知识地图',
+  'proposal.propose_directions': '列出候选方向',
+  'proposal.critique_direction': '质询研究方向',
+  'proposal.choose_direction': '记录选定方向',
+  'proposal.draft_contract': '起草研究契约',
+  'proposal.propose_tasks': '拆分研究任务',
+  'proposal.advance': '进入下一阶段',
+  'proposal.go_back': '回到上一阶段',
 }
 
 const GROUP_FALLBACKS: Record<string, { label: string; summary: string }> = {
+  proposal: {
+    label: '推进开题',
+    summary: 'Agent 正在更新开题进度。',
+  },
   task_manage: {
     label: '管理研究任务',
     summary: 'Agent 正在通过受控任务能力处理请求。',
