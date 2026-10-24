@@ -19,7 +19,7 @@
 ## 结论
 1. **不降级成单链**：后端 `build_knowledge_map` 支持 3–8 节点、多父 `prereqs`、`related`/`parallel`、`cluster`，并物化 `edges[]`。
 2. **前端**：继续 React Flow；`collectMapEdges` + 分层布局 + cluster 泳道偏移；边样式区分三种关系；保留出题 / 答错 Agent。
-3. **不引入** Cytoscape / G6 / 商业 SDK；elkjs 已在仓库，若后续边拥挤再切异步 ELK。
+3. **不引入** Cytoscape / G6 / 商业 SDK；边拥挤时已切异步 **elkjs layered**（仅 prereq 约束分层；related/parallel 仅绘边；cluster → partition；DOWN + 加宽 nodeSep/rankSep）。
 
 ## 教育产品对照
 - Khan 技能树 → 掌握着色 + 先备边
