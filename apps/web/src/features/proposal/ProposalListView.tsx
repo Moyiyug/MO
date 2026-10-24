@@ -1,16 +1,22 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Compass, Plus } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 
 import { useCreateProposal, useProposals } from '@/api/proposals'
 import { notebookErrorText } from '@/api/notebooks'
 import { routePaths } from '@/app/routePaths'
+import { MoMark } from '@/components/brand/MoLogo'
 import { LoaderBlock } from '@/components/ui/loading'
-import { Segmented } from '@/components/ui/segmented'
-import type { ProposalDepth } from '@/types/proposal'
+import type { ProposalDepth, ProposalSummary } from '@/types/proposal'
 
-const STAGE_ZH = { intake: '起点', landscape: '全景', converge: '收敛', vet: '质询', contract: '契约' } as const
+import { ProposalCard } from './ProposalCard'
+import { RECENT_N } from './proposalDisplay'
 
+/**
+ * 开题 hub — Gemini homepage feel.
+ * Centered greeting + soft prompt + depth chips + CTA; float recent cards below;
+ * full list via「展开全部」→ /proposals/history (Task 3 wires the route).
+ */
 export function ProposalListView() {
   const list = useProposals()
   const create = useCreateProposal()
@@ -18,49 +24,120 @@ export function ProposalListView() {
   const [seed, setSeed] = useState('')
   const [depth, setDepth] = useState<ProposalDepth>('fast')
   const [error, setError] = useState<string | null>(null)
+
+  const sorted = useMemo(() => {
+    const rows = [...(list.data ?? [])]
+    rows.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+    return rows
+  }, [list.data])
+
+  const recent = sorted.slice(0, RECENT_N)
+
+  const openProposal = (p: ProposalSummary) => {
+    navigate(routePaths.agent.conversation(p.conversation_id))
+  }
+
   const start = async () => {
     setError(null)
     try {
       const view = await create.mutateAsync({ seed: seed.trim(), depth })
+      setSeed('')
       navigate(routePaths.agent.conversation(view.conversation_id))
     } catch (e) {
       setError(notebookErrorText(e, '没能创建开题，请重试。'))
     }
   }
+
   return (
-    <div className="mo-pr-list">
-      <header className="mo-pr-list-head">
-        <h1><Compass aria-hidden="true" />开题</h1>
-        <p>把一个模糊的想法，变成有依据的研究问题、研究契约和可执行的研究任务。</p>
-      </header>
-      <section className="mo-pr-new" aria-label="新建开题">
-        <label htmlFor="proposal-seed">你想研究什么？一句话就行，可以很模糊</label>
-        <textarea id="proposal-seed" rows={3} value={seed} placeholder="例如：想看看小模型能不能靠检索追上大模型的问答效果" onChange={(e) => setSeed(e.target.value)} />
-        <div className="mo-pr-new-row">
-          <Segmented ariaLabel="深度档位" size="sm" value={depth} onChange={(v) => setDepth(v as ProposalDepth)}
-            options={[{ value: 'fast', label: '快速（约 8 轮）' }, { value: 'deep', label: '深入（约 16 轮）' }]} />
-          <button type="button" className="ui-btn ui-btn--primary" disabled={create.isPending} onClick={() => void start()}>
-            <Plus aria-hidden="true" />开始开题
-          </button>
-        </div>
-        {error ? <p role="alert" className="mo-pr-error">{error}</p> : null}
-      </section>
-      <section aria-label="我的开题">
-        <h2>我的开题</h2>
-        {list.isLoading ? <LoaderBlock /> : !list.data?.length ? <p className="mo-pr-empty">还没有开题项目。</p> : (
-          <ul className="mo-pr-list-items">
-            {list.data.map((p) => (
-              <li key={p.id}>
-                <button type="button" onClick={() => navigate(routePaths.agent.conversation(p.conversation_id))}>
-                  <strong>{p.title}</strong>
-                  <span className="mo-pr-tag">{STAGE_ZH[p.stage]}</span>
-                  <small>{p.direction ? `方向：${p.direction}` : p.seed || '未填写想法'}{p.task_count ? ` · 已派生 ${p.task_count} 个任务` : ''}</small>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+    <div className="mo-pr-gemini">
+      <main className="mo-pr-gemini-main">
+        <header className="mo-pr-gemini-hero">
+          <span className="mo-pr-gemini-mark">
+            <MoMark title="MO" />
+          </span>
+          <h1>你想研究什么？</h1>
+          <p>一句话就行，可以很模糊。导师会带你从想法走到可执行的研究任务。</p>
+        </header>
+
+        <section className="mo-pr-gemini-prompt" aria-label="新建开题">
+          <textarea
+            id="proposal-seed"
+            rows={3}
+            value={seed}
+            placeholder="例如：小模型靠检索能否追上大模型的问答效果"
+            onChange={(e) => setSeed(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                if (!create.isPending) void start()
+              }
+            }}
+          />
+          <div className="mo-pr-gemini-prompt-bar">
+            <div className="mo-pr-gemini-chips" role="radiogroup" aria-label="深度档位">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={depth === 'fast'}
+                className={depth === 'fast' ? 'is-on' : ''}
+                onClick={() => setDepth('fast')}
+              >
+                快速 · 约 8 轮
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={depth === 'deep'}
+                className={depth === 'deep' ? 'is-on' : ''}
+                onClick={() => setDepth('deep')}
+              >
+                深入 · 约 16 轮
+              </button>
+            </div>
+            <button
+              type="button"
+              className="mo-pr-gemini-go"
+              disabled={create.isPending}
+              onClick={() => void start()}
+            >
+              开始开题
+              <ArrowRight aria-hidden="true" />
+            </button>
+          </div>
+          {error ? <p role="alert" className="mo-pr-error">{error}</p> : null}
+        </section>
+
+        <section className="mo-pr-gemini-recent" aria-label="最近开题">
+          {list.isLoading ? <LoaderBlock /> : null}
+          {list.isError ? (
+            <p role="alert" className="ui-callout ui-callout--danger">
+              开题列表暂时无法加载。
+            </p>
+          ) : null}
+          {!list.isLoading && !list.isError && recent.length === 0 ? (
+            <p className="mo-pr-gemini-muted">还没有开题。在上方写下想法即可开始。</p>
+          ) : null}
+          {recent.length > 0 ? (
+            <>
+              <div className="mo-pr-gemini-recent-label">
+                <span>最近</span>
+                {sorted.length > RECENT_N ? (
+                  <button type="button" onClick={() => navigate(routePaths.proposalsHistory())}>
+                    展开全部（{sorted.length}）
+                  </button>
+                ) : null}
+              </div>
+              <ul className="mo-pr-gemini-recent-list">
+                {recent.map((p) => (
+                  <li key={p.id}>
+                    <ProposalCard proposal={p} variant="float" onOpen={openProposal} />
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </section>
+      </main>
     </div>
   )
 }
