@@ -78,7 +78,16 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
   const mapEdges = useMemo(() => collectMapEdges(nodes, edgesProp), [nodes, edgesProp])
   const pos = useMemo(() => layoutKnowledgeMap(nodes), [nodes])
   const flowNodes = useMemo<Node<KNodeData>[]>(
-    () => nodes.map((n) => ({ id: n.id, type: 'knowledge', position: pos[n.id] ?? { x: 0, y: 0 }, data: { node: n, selected: n.id === selectedId } })),
+    () =>
+      nodes.map((n) => ({
+        id: n.id,
+        type: 'knowledge',
+        position: pos[n.id] ?? { x: 0, y: 0 },
+        // Explicit extents so MiniMap default rects paint before/without measure races.
+        width: 200,
+        height: 72,
+        data: { node: n, selected: n.id === selectedId },
+      })),
     [nodes, pos, selectedId],
   )
   const flowEdges = useMemo<Edge[]>(
@@ -145,10 +154,14 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
               position="bottom-right"
               className="mo-km-minimap"
               style={{ width: 200, height: 140 }}
-              maskColor="rgba(240,242,247,0.6)"
+              bgColor="#f8f9fa"
+              maskColor="rgba(32, 33, 36, 0.12)"
+              nodeStrokeColor="#fff"
+              nodeStrokeWidth={2}
+              nodeBorderRadius={6}
               nodeColor={(n) => {
                 const s = (n.data as KNodeData).node.status
-                return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#9aa0a6'
+                return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#5f6368'
               }}
             />
           ) : null}
