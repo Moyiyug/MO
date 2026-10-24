@@ -32,22 +32,30 @@ CONTRACT_FIELDS = ("research_question", "scope", "inclusion_criteria", "exclusio
 TEMPLATES = ("research_landscape", "reproduction_review", "method_selection", "experiment_planning")
 
 # Prompt hint only — schemas stay on the wire so prompt-cache prefix stays stable.
+# Learning helpers available in every stage (no WRONG_STAGE); they never advance the stage.
+_LEARN_TOOLS = (
+    "proposal.teach_concept",
+    "proposal.give_analogy",
+    "proposal.propose_guided_learning",
+)
+
 STAGE_TOOLS: dict[str, tuple[str, ...]] = {
-    "intake": ("proposal.record_intake", "proposal.ask_frontier", "proposal.record_answers", "proposal.advance"),
+    "intake": ("proposal.record_intake", "proposal.ask_frontier", "proposal.record_answers", "proposal.advance", *_LEARN_TOOLS),
     "landscape": (
         "proposal.scan_landscape", "proposal.add_landscape_items", "proposal.label_landscape",
         "proposal.flag_background_gap", "proposal.build_knowledge_map", "proposal.ask_frontier",
-        "proposal.record_answers", "proposal.advance", "proposal.go_back",
+        "proposal.record_answers", "proposal.advance", "proposal.go_back", *_LEARN_TOOLS,
     ),
     "converge": (
         "proposal.draft_contract", "proposal.flag_background_gap", "proposal.build_knowledge_map",
-        "proposal.advance", "proposal.go_back",
+        "proposal.advance", "proposal.go_back", *_LEARN_TOOLS,
     ),
     "vet": (
         "proposal.propose_directions", "proposal.critique_direction", "proposal.choose_direction",
         "proposal.scan_landscape", "proposal.draft_contract", "proposal.advance", "proposal.go_back",
+        *_LEARN_TOOLS,
     ),
-    "contract": ("proposal.draft_contract", "proposal.propose_tasks", "proposal.go_back"),
+    "contract": ("proposal.draft_contract", "proposal.propose_tasks", "proposal.go_back", *_LEARN_TOOLS),
 }
 
 
@@ -103,6 +111,7 @@ def _empty_state() -> dict[str, Any]:
         "contract_versions": [],
         "task_proposals": [],
         "stale": [],
+        "guided_offer": None,
     }
 
 
@@ -256,6 +265,11 @@ class ProposalService:
             lines.append(f"扫描候选 {len(s['scan'])} 条（引用用 scan id，如 {s['scan'][0]['id']}）")
         if s["gaps"]:
             lines.append("背景缺口：" + "；".join(f"{g['concept']}[{g['status']}]" for g in s["gaps"]))
+        offer = s.get("guided_offer")
+        if offer and offer.get("status") == "pending":
+            lines.append(
+                f"引导学习待确认：topic={offer.get('topic','')}（已向用户展示确认卡；勿声称已进入引导学习；用户拒绝则继续开题对话辅导）"
+            )
         nodes = s["knowledge_map"]["nodes"]
         if nodes:
             lines.append("知识地图：" + "；".join(f"{n['id']} {n['label']}[{n['status']}]" for n in nodes))
@@ -445,6 +459,125 @@ class ProposalService:
         s["gaps"].append(gap)
         self._save(row, s, "gap", gap)
         return gap
+
+    def _resolve_topic(self, s: dict[str, Any], *, topic: str = "", node_id: str | None = None, gap_id: str | None = None) -> dict[str, Any]:
+        """Pick a concept from KM / gap / free text for teach / analogy / guided offer."""
+        nodes = (s.get("knowledge_map") or {}).get("nodes") or []
+        gaps = s.get("gaps") or []
+        node = next((n for n in nodes if n.get("id") == node_id), None) if node_id else None
+        gap = next((g for g in gaps if g.get("id") == gap_id), None) if gap_id else None
+        label = (topic or "").strip()
+        if node:
+            label = label or str(node.get("label") or "")
+        elif gap:
+            label = label or str(gap.get("concept") or "")
+        label = label.strip()[:80]
+        if not label:
+            raise ProposalError("EMPTY_TOPIC", "topic, node_id or gap_id is required", "Pass a concept name or a knowledge-map / gap id")
+        return {"topic": label, "node": node, "gap": gap}
+
+    def teach_concept(self, cid: str, *, topic: str = "", node_id: str | None = None, gap_id: str | None = None) -> dict[str, Any]:
+        """Return a teaching scaffold for one concept. Model writes the reply; never grades."""
+        row = self.require(cid)
+        s = row.state
+        resolved = self._resolve_topic(s, topic=topic, node_id=node_id, gap_id=gap_id)
+        node, gap = resolved["node"], resolved["gap"]
+        prereqs: list[str] = []
+        summary = ""
+        status = "open"
+        if node:
+            id_to_label = {n["id"]: n["label"] for n in (s.get("knowledge_map") or {}).get("nodes") or []}
+            prereqs = [id_to_label.get(p, p) for p in (node.get("prereqs") or [])]
+            summary = str(node.get("summary") or "")
+            status = str(node.get("status") or "untested")
+        elif gap:
+            summary = str(gap.get("reason") or "")
+            status = str(gap.get("status") or "open")
+        brief = {
+            "topic": resolved["topic"],
+            "summary": summary[:300],
+            "prereqs": prereqs[:5],
+            "status": status,
+            "outline": [
+                "用一句话讲清它是什么、解决什么问题",
+                "补 1 个日常或研究里的小例子",
+                "点明和当前开题方向的关系（若有）",
+            ],
+            "reply_shape": "中文：1–2 句结论 + 至多 3 条要点 + 1 个小例子。不要出题、不要评分。",
+        }
+        return brief
+
+    def give_analogy(self, cid: str, *, topic: str = "", node_id: str | None = None, gap_id: str | None = None, domain: str = "") -> dict[str, Any]:
+        """Return an analogy brief so the mentor can explain with one concrete metaphor."""
+        row = self.require(cid)
+        resolved = self._resolve_topic(row.state, topic=topic, node_id=node_id, gap_id=gap_id)
+        domain = (domain or "").strip()[:40]
+        brief = {
+            "topic": resolved["topic"],
+            "domain": domain or "日常生活或常见工程",
+            "reply_shape": (
+                f"用「{domain or '日常生活'}」里的一个类比讲清「{resolved['topic']}」："
+                "先说类比，再对照回概念本身一句。中文，不超过 5 句。不要出题。"
+            ),
+        }
+        return brief
+
+    def propose_guided_learning(
+        self,
+        cid: str,
+        *,
+        topic: str,
+        reason: str = "",
+        node_id: str | None = None,
+        gap_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Propose entering 引导学习. Does NOT navigate — user must approve the soft-gate card."""
+        row = self.require(cid)
+        s = copy.deepcopy(row.state)
+        resolved = self._resolve_topic(s, topic=topic, node_id=node_id, gap_id=gap_id)
+        offer = {
+            "status": "pending",
+            "topic": resolved["topic"],
+            "reason": (reason or "").strip()[:200],
+            "node_id": node_id,
+            "gap_id": gap_id,
+            "prompt_zh": f"检测到基础缺口「{resolved['topic']}」，是否进入引导学习？",
+        }
+        s["guided_offer"] = offer
+        self._save(row, s, "guided_offer", {"status": "pending", "topic": offer["topic"]})
+        return {
+            **offer,
+            "note": (
+                "A confirm card is shown to the user. Do NOT claim guided learning started. "
+                "If they decline, stay in 开题 chat and keep tutoring with teach_concept / give_analogy."
+            ),
+        }
+
+    def resolve_guided_offer(self, cid: str, decision: str) -> dict[str, Any]:
+        """User accepts or declines the pending guided-learning offer (never called by the model)."""
+        if decision not in ("accept", "decline"):
+            raise ProposalError("INVALID_DECISION", "decision must be accept or decline")
+        row = self.require(cid)
+        s = copy.deepcopy(row.state)
+        offer = s.get("guided_offer")
+        if not offer or offer.get("status") != "pending":
+            raise ProposalError("NO_OFFER", "没有待确认的引导学习邀请", "先由导师调用 proposal.propose_guided_learning")
+        topic = str(offer.get("topic") or "")
+        if decision == "decline":
+            s["guided_offer"] = {**offer, "status": "declined"}
+            self._save(row, s, "guided_offer", {"status": "declined", "topic": topic})
+            return {"status": "declined", "topic": topic, "guided": False}
+        s["guided_offer"] = {**offer, "status": "accepted"}
+        self._save(row, s, "guided_offer", {"status": "accepted", "topic": topic})
+        # Flip notebook into 引导学习 UI; StartScreen prefills goal from topic.
+        from .notebook_service import NotebookService
+
+        ns = NotebookService(self.session)
+        current, rev, exists = ns._load_settings(cid)
+        merged = current.model_copy(update={"guided": True, "goal": (topic or current.goal)[:400]})
+        ns._save_settings(cid, current, merged, rev, exists)
+        return {"status": "accepted", "topic": topic, "guided": True}
+
 
     def build_knowledge_map(self, cid: str, nodes: list[dict[str, Any]]) -> dict:
         """Build a multi-parent DAG knowledge map (prereq / related / parallel edges + optional clusters)."""

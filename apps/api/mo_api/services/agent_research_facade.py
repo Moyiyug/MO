@@ -69,6 +69,9 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
     "proposal.label_landscape": ("The method-family label was recorded.", "Confirm briefly; sidebar click is no longer required to advance."),
     "proposal.flag_background_gap": ("The background gap was noted.", "Offer the knowledge-map check (optional)."),
     "proposal.build_knowledge_map": ("The knowledge map with diagnostic questions is shown in the panel.", "Tell the user they can answer the node questions or skip; never grade in chat."),
+    "proposal.teach_concept": ("Teaching scaffold ready.", "Write a short Chinese tutor reply from the outline (1–2 sentence conclusion, ≤3 bullets, 1 example). Do not quiz or grade."),
+    "proposal.give_analogy": ("Analogy brief ready.", "Reply with one concrete metaphor, then one sentence tying it back to the concept."),
+    "proposal.propose_guided_learning": ("A confirm card was shown asking whether to enter 引导学习.", "Do NOT claim guided learning started. Briefly tell the user the card is waiting; if they decline, keep tutoring in 开题 chat."),
     "proposal.propose_directions": ("Candidate directions are shown in the comparison table.", "Critique each with evidence, then let the user choose."),
     "proposal.critique_direction": ("The critique was added.", "Continue vetting; the user can accept, rebut or mark it as an assumption."),
     "proposal.choose_direction": ("The chosen direction was recorded.", "Suggest drafting the contract and moving on."),
@@ -372,6 +375,29 @@ class AgentDomainServiceFacade:
                     "nodes": [{k: v for k, v in n.items() if k != "question"} for n in kmap["nodes"]],
                     "edges": kmap.get("edges") or [],
                 }
+            elif action == "proposal.teach_concept":
+                data = service.teach_concept(
+                    cid,
+                    topic=arguments.get("topic") or "",
+                    node_id=arguments.get("node_id"),
+                    gap_id=arguments.get("gap_id"),
+                )
+            elif action == "proposal.give_analogy":
+                data = service.give_analogy(
+                    cid,
+                    topic=arguments.get("topic") or "",
+                    node_id=arguments.get("node_id"),
+                    gap_id=arguments.get("gap_id"),
+                    domain=arguments.get("domain") or "",
+                )
+            elif action == "proposal.propose_guided_learning":
+                data = service.propose_guided_learning(
+                    cid,
+                    topic=arguments["topic"],
+                    reason=arguments.get("reason") or "",
+                    node_id=arguments.get("node_id"),
+                    gap_id=arguments.get("gap_id"),
+                )
             elif action == "proposal.propose_directions":
                 dirs = arguments["directions"]
                 created = service.propose_directions(cid, dirs)

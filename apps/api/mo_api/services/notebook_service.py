@@ -248,6 +248,8 @@ class NotebookService:
         statement = (
             select(ConversationTable)
             .where(ConversationTable.status != ConversationStatus.ARCHIVED.value)
+            # 开题 lives under /api/proposals + /proposals UI — exclude from notebook home/search.
+            .where((ConversationTable.kind.is_(None)) | (ConversationTable.kind != "proposal"))
             .order_by(ConversationTable.updated_at.desc(), ConversationTable.id.desc())
         )
         rows = list(self.session.exec(statement).all())

@@ -181,6 +181,16 @@ def checkpoint(cid: str, body: CheckpointBody, session: Session = Depends(get_se
     return _act(session, cid, lambda s: s.answer_checkpoint(cid, body.node_id, body.choice))
 
 
+class GuidedOfferBody(BaseModel):
+    decision: Literal["accept", "decline"]
+
+
+@router.post("/{cid}/guided-offer")
+def guided_offer(cid: str, body: GuidedOfferBody, session: Session = Depends(get_session)):
+    """User accepts or declines a pending 引导学习 handoff proposed by the mentor."""
+    return _act(session, cid, lambda s: s.resolve_guided_offer(cid, body.decision))
+
+
 @router.post("/{cid}/directions/{direction_id}/choose")
 def choose(cid: str, direction_id: str, session: Session = Depends(get_session)):
     return _act(session, cid, lambda s: s.choose_direction(cid, direction_id))
