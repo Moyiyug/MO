@@ -131,7 +131,7 @@
     min-height: calc(100svh - 48px);
     display: grid;
     align-content: start;
-    padding: 20px 24px 72px;
+    padding: 12px 24px 32px;
     color: var(--ui-ink);
     background-color: #fff;
   }
@@ -169,9 +169,9 @@
   .mo-pr-gemini-main {
     width: min(720px, 100%);
     margin: 0 auto;
-    padding-top: clamp(48px, 12vh, 120px);
+    padding-top: clamp(20px, 5vh, 56px);
     display: grid;
-    gap: 28px;
+    gap: 18px;
     justify-items: stretch;
   }
   .mo-pr-gemini-hero { display: grid; gap: 10px; justify-items: center; text-align: center; }
@@ -195,7 +195,7 @@
     box-shadow: var(--ui-sh-2, 0 4px 18px rgba(32, 33, 36, .08));
   }
   .mo-pr-gemini-prompt textarea {
-    width: 100%; min-height: 84px; padding: 18px 20px 8px; border: 0; border-radius: 24px;
+    width: 100%; min-height: 64px; padding: 14px 18px 6px; border: 0; border-radius: 24px;
     background: transparent; resize: none; outline: none; font-size: 1.0625rem; line-height: 1.55;
     color: var(--ui-ink);
   }
@@ -224,7 +224,7 @@
   .mo-pr-gemini-go svg { width: 16px; height: 16px; }
   .mo-pr-gemini-prompt .mo-pr-error { margin: 0 16px 8px; }
 
-  .mo-pr-gemini-recent { display: grid; gap: 10px; width: min(560px, 100%); margin: 8px auto 0; }
+  .mo-pr-gemini-recent { display: grid; gap: 8px; width: min(640px, 100%); margin: 4px auto 0; }
   .mo-pr-gemini-recent-label {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 0 4px; font-size: .75rem; font-weight: 600; letter-spacing: .04em;
@@ -237,20 +237,50 @@
   .mo-pr-gemini-recent-label button:hover { text-decoration: underline; }
   .mo-pr-gemini-recent-list {
     list-style: none; margin: 0; padding: 0;
-    display: grid; gap: 10px;
+    display: grid; gap: 8px;
+    grid-template-columns: 1fr;
+  }
+  @media (min-width: 640px) {
+    .mo-pr-gemini-recent-list { grid-template-columns: 1fr 1fr; }
   }
   .mo-pr-float-card {
-    display: grid; gap: 8px; width: 100%;
-    padding: 14px 16px; text-align: left; cursor: pointer;
+    position: relative; overflow: hidden;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto auto;
+    column-gap: 8px; row-gap: 4px;
+    align-items: center;
+    width: 100%; min-height: 64px;
+    padding: 10px 12px 10px 14px; text-align: left; cursor: pointer;
     border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
-    border-radius: 18px; background: color-mix(in srgb, var(--ui-surface) 92%, transparent);
-    box-shadow: 0 8px 28px rgba(32, 33, 36, .08);
+    border-radius: 16px; background: color-mix(in srgb, var(--ui-surface) 92%, transparent);
+    box-shadow: 0 6px 20px rgba(32, 33, 36, .07);
     backdrop-filter: blur(8px);
+    box-sizing: border-box;
   }
-  .mo-pr-float-card:hover { box-shadow: 0 10px 32px rgba(32, 33, 36, .12); border-color: var(--ui-line); }
-  .mo-pr-float-card strong { font-size: .9375rem; font-weight: 500; }
-  .mo-pr-card-meta { display: flex; align-items: center; gap: 10px; }
-  .mo-pr-card-meta time { font-size: .75rem; color: var(--ui-ink-3); }
+  .mo-pr-float-card::before {
+    content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    background: var(--mo-pr-stage, var(--ui-brand));
+  }
+  .mo-pr-float-card:hover { box-shadow: 0 8px 24px rgba(32, 33, 36, .11); border-color: var(--ui-line); }
+  .mo-pr-float-card .mo-pr-card-title {
+    grid-column: 1; grid-row: 1;
+    margin: 0; font-size: .875rem; font-weight: 500; line-height: 1.35; color: var(--ui-ink);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .mo-pr-float-card .mo-pr-card-meta { grid-column: 1; grid-row: 2; }
+  .mo-pr-float-card .mo-pr-card-go {
+    grid-column: 2; grid-row: 1 / span 2;
+    display: inline-flex; align-items: center; gap: 2px;
+    color: var(--ui-brand); font-size: .75rem; font-weight: 600; white-space: nowrap;
+  }
+  .mo-pr-float-card .mo-pr-card-go svg { width: 14px; height: 14px; }
+  .mo-pr-float-card .mo-pr-card-go-text { display: none; }
+  @media (min-width: 900px) {
+    .mo-pr-float-card .mo-pr-card-go-text { display: inline; }
+  }
+  .mo-pr-card-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .mo-pr-card-meta time { font-size: .6875rem; color: var(--ui-ink-3); }
   .mo-pr-gemini-muted { margin: 0; text-align: center; color: var(--ui-ink-3); font-size: .875rem; }
 
   .mo-pr-guided-offer {
@@ -403,12 +433,32 @@
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
   .mo-pr-grid-card .mo-pr-card-meta { margin-top: auto; }
-  /* Soft stage tint on hub float cards (identity without heavy chrome). */
-  .mo-pr-float-card.is-stage-intake { border-color: color-mix(in srgb, #4285F4 28%, transparent); }
-  .mo-pr-float-card.is-stage-landscape { border-color: color-mix(in srgb, #34A853 28%, transparent); }
-  .mo-pr-float-card.is-stage-converge { border-color: color-mix(in srgb, #FBBC05 32%, transparent); }
-  .mo-pr-float-card.is-stage-vet { border-color: color-mix(in srgb, #EA4335 28%, transparent); }
-  .mo-pr-float-card.is-stage-contract { border-color: color-mix(in srgb, #7B61FF 28%, transparent); }
+  /* Stage stripe + tint on hub float cards (same language as history grid). */
+  .mo-pr-float-card.is-stage-intake {
+    --mo-pr-stage: #4285F4;
+    background: color-mix(in srgb, #4285F4 8%, #fff);
+    border-color: color-mix(in srgb, #4285F4 22%, var(--ui-line));
+  }
+  .mo-pr-float-card.is-stage-landscape {
+    --mo-pr-stage: #34A853;
+    background: color-mix(in srgb, #34A853 8%, #fff);
+    border-color: color-mix(in srgb, #34A853 22%, var(--ui-line));
+  }
+  .mo-pr-float-card.is-stage-converge {
+    --mo-pr-stage: #FBBC05;
+    background: color-mix(in srgb, #FBBC05 12%, #fff);
+    border-color: color-mix(in srgb, #FBBC05 28%, var(--ui-line));
+  }
+  .mo-pr-float-card.is-stage-vet {
+    --mo-pr-stage: #EA4335;
+    background: color-mix(in srgb, #EA4335 8%, #fff);
+    border-color: color-mix(in srgb, #EA4335 22%, var(--ui-line));
+  }
+  .mo-pr-float-card.is-stage-contract {
+    --mo-pr-stage: #7B61FF;
+    background: color-mix(in srgb, #7B61FF 9%, #fff);
+    border-color: color-mix(in srgb, #7B61FF 24%, var(--ui-line));
+  }
 
 
   /* 历史页掀布：右下→左上 clip-path（非翻页 / book curl）；减动效见下方 media。 */

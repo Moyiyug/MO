@@ -51,7 +51,8 @@ import { ProposalEmptyState } from '@/features/proposal/ProposalEmptyState'
 import { useProposalAction } from '@/api/proposals'
 import type { ProposalStage } from '@/types/proposal'
 
-const ANSWER_READABLE = { disclosure: 'answer' } as const
+/** Typography only — no disclosure fold on chat bubbles (playtest: users hated mid-answer「展开详情»). */
+const ANSWER_READABLE = true
 
 type SkillId = 'report-critic' | 'literature-scout' | 'task-workflow' | 'notebook-qa'
 
@@ -267,6 +268,7 @@ export function NotebookLayout({
           rawTitle={conversation.title ?? ''}
           streamConnection={streamConnection}
           archived={archived}
+          isProposal={isProposal}
         />
       </HeaderPortal>
       <div className={`mo-nb-grid ${isProposal ? 'mo-nb-grid--proposal' : `${leftOpen ? '' : 'no-left'} ${rightOpen ? '' : 'no-right'}`}`}>
@@ -303,6 +305,11 @@ export function NotebookLayout({
             enabledSources={enabled.length}
             onOpenRef={openRef}
             onExit={() => setGuided(false)}
+            initialGoal={
+              isProposal && proposal.data?.guided_offer?.status === 'accepted'
+                ? proposal.data.guided_offer.topic
+                : undefined
+            }
             modeSwitch={modeSwitch}
             lensSwitch={<LensQuickSwitch notebookId={conversationId} archived={archived} />}
             onOpenSettings={() => setSettingsOpen(true)}
@@ -480,19 +487,24 @@ function NotebookHeader({
   rawTitle,
   streamConnection,
   archived,
+  isProposal = false,
 }: {
   notebookId: string
   title: string
   rawTitle: string
   streamConnection: string
   archived: boolean
+  isProposal?: boolean
 }) {
   const rename = useRenameNotebook()
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(rawTitle)
+  const backTo = isProposal ? routePaths.proposals() : routePaths.agent.list()
+  const backLabel = isProposal ? '返回开题' : '返回笔记本列表'
+  const backTip = isProposal ? '全部开题' : '全部笔记本'
   return (
     <div className="mo-nb-head">
-      <Link to={routePaths.agent.list()} className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="返回笔记本列表" data-tip="全部笔记本" data-tip-side="bottom">
+      <Link to={backTo} className="ui-btn ui-btn--ghost ui-btn--icon" aria-label={backLabel} data-tip={backTip} data-tip-side="bottom">
         <ArrowLeft aria-hidden="true" />
       </Link>
       {editing ? (

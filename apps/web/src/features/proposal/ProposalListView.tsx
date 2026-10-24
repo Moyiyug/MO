@@ -121,11 +121,9 @@ export function ProposalListView() {
             <>
               <div className="mo-pr-gemini-recent-label">
                 <span>最近</span>
-                {sorted.length > RECENT_N ? (
-                  <button type="button" onClick={() => navigate(routePaths.proposalsHistory())}>
-                    展开全部（{sorted.length}）
-                  </button>
-                ) : null}
+                <button type="button" onClick={() => navigate(routePaths.proposalsHistory())}>
+                  {sorted.length > RECENT_N ? `展开全部（${sorted.length}）` : '全部历史'}
+                </button>
               </div>
               <ul className="mo-pr-gemini-recent-list">
                 {recent.map((p) => (

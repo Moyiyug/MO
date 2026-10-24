@@ -66,10 +66,17 @@ describe('ProposalListView hub', () => {
     expect(screen.queryByRole('button', { name: /^历史$/ })).toBeNull()
   })
 
-  it('shows float recent card for a single proposal without 展开全部', () => {
+  it('shows float recent card and 全部历史 for a single proposal', () => {
     renderHub()
-    expect(screen.getByRole('button', { name: /图谱验证/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /继续全景：图谱验证/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^全部历史$/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /展开全部/ })).toBeNull()
+  })
+
+  it('全部历史 navigates to /proposals/history', () => {
+    renderHub()
+    fireEvent.click(screen.getByRole('button', { name: /^全部历史$/ }))
+    expect(navigate).toHaveBeenCalledWith('/proposals/history')
   })
 
   it('shows 展开全部 and navigates to /proposals/history when more than RECENT_N', () => {
