@@ -75,11 +75,14 @@ describe('ProposalHistoryView', () => {
     expect(screen.queryByRole('button', { name: /图谱验证/ })).toBeNull()
   })
 
-  it('always reserves a summary slot on grid cards even when seed matches title', () => {
+  it('marks grid cards with stage data and class, no summary slot', () => {
     mockData = [row({ id: '3', title: '同题', seed: '同题', direction: null, conversation_id: 'c3' })]
     renderHistory()
     const card = screen.getByRole('button', { name: /同题/ })
-    expect(card.querySelector('.mo-pr-card-summary')).toBeTruthy()
     expect(card.className).toContain('mo-pr-grid-card')
+    expect(card.className).toContain('is-stage-landscape')
+    expect(card.getAttribute('data-stage')).toBe('landscape')
+    expect(card.querySelector('.mo-pr-card-summary')).toBeNull()
+    expect(card.querySelector('.mo-pr-tag.is-stage-landscape')).toBeTruthy()
   })
 })
