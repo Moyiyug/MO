@@ -65,6 +65,8 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
   const [selectedId, setSelectedId] = useState<string | null>(() => nodes.find((n) => n.status === 'untested')?.id ?? nodes[0]?.id ?? null)
   const [choice, setChoice] = useState<number | null>(null)
   const [result, setResult] = useState<CheckpointResult | null>(null)
+  const [minimapOpen, setMinimapOpen] = useState(false)
+  const showMinimapToggle = nodes.length > 3
   const selected = nodes.find((n) => n.id === selectedId) ?? null
   useEffect(() => {
     const prior = selected ? persistedResult(selected) : null
@@ -136,10 +138,20 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
         >
           <Background gap={20} size={1.2} color="var(--m3-outline-variant)" />
           <Controls showInteractive={false} position="bottom-left" />
-          <MiniMap pannable zoomable position="bottom-right" className="mo-km-minimap" maskColor="rgba(240,242,247,0.6)" nodeColor={(n) => {
-            const s = (n.data as KNodeData).node.status
-            return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#9aa0a6'
-          }} />
+          {showMinimapToggle && minimapOpen ? (
+            <MiniMap
+              pannable
+              zoomable
+              position="bottom-right"
+              className="mo-km-minimap"
+              style={{ width: 200, height: 140 }}
+              maskColor="rgba(240,242,247,0.6)"
+              nodeColor={(n) => {
+                const s = (n.data as KNodeData).node.status
+                return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#9aa0a6'
+              }}
+            />
+          ) : null}
         </ReactFlow>
         <div className="mo-km-legend" aria-label="图例">
           <span className="is-mastered">已掌握 {counts.mastered}</span>
@@ -149,6 +161,22 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
           <span className="mo-km-legend-edge is-related">⋯ 相关</span>
           <span className="mo-km-legend-edge is-parallel">– – 并列</span>
         </div>
+        {showMinimapToggle ? (
+          <div className="mo-km-minimap-chrome">
+            {minimapOpen ? (
+              <div className="mo-km-minimap-panel" role="group" aria-label="小地图">
+                <header className="mo-km-minimap-panel-head">
+                  <strong>小地图</strong>
+                  <button type="button" aria-label="关闭小地图" onClick={() => setMinimapOpen(false)}>×</button>
+                </header>
+              </div>
+            ) : (
+              <button type="button" className="mo-km-minimap-btn" aria-expanded={false} onClick={() => setMinimapOpen(true)}>
+                小地图
+              </button>
+            )}
+          </div>
+        ) : null}
       </div>
       {selected ? (
         <aside className="mo-km-card" aria-label={`检查题：${selected.label}`}>
