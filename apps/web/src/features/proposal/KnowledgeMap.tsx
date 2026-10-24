@@ -1,11 +1,31 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Background, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, type Edge, type Node, type NodeProps } from '@xyflow/react'
+import {
+  Background,
+  Controls,
+  Handle,
+  MarkerType,
+  MiniMap,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { Check, CircleHelp, MessageCircleQuestion, TriangleAlert, X } from 'lucide-react'
 
 import type { CheckpointResult, MapEdge, MapNode } from '@/types/proposal'
 
-import { EDGE_KIND_LABEL, MASTERY_TEXT, collectMapEdges, explainRequest, layoutKnowledgeMap } from './knowledgeLayout'
+import {
+  EDGE_KIND_LABEL,
+  MASTERY_TEXT,
+  collectMapEdges,
+  explainRequest,
+  layoutKnowledgeMap,
+  layoutKnowledgeMapAsync,
+} from './knowledgeLayout'
 
 type KNodeData = { node: MapNode; selected: boolean }
 
@@ -61,6 +81,17 @@ export function KnowledgeMap(props: KnowledgeMapProps) {
   )
 }
 
+function FitOnLayout({ token }: { token: string }) {
+  const { fitView } = useReactFlow()
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      fitView({ padding: 0.22, maxZoom: 1.15, duration: 200 })
+    })
+    return () => cancelAnimationFrame(id)
+  }, [token, fitView])
+  return null
+}
+
 function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent }: KnowledgeMapProps) {
   const [selectedId, setSelectedId] = useState<string | null>(() => nodes.find((n) => n.status === 'untested')?.id ?? nodes[0]?.id ?? null)
   const [choice, setChoice] = useState<number | null>(null)
@@ -74,20 +105,50 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
   }, [selectedId])
 
   const mapEdges = useMemo(() => collectMapEdges(nodes, edgesProp), [nodes, edgesProp])
-  const pos = useMemo(() => layoutKnowledgeMap(nodes), [nodes])
+  const [pos, setPos] = useState(() => layoutKnowledgeMap(nodes))
+  useEffect(() => {
+    setPos(layoutKnowledgeMap(nodes))
+    let cancelled = false
+    void layoutKnowledgeMapAsync(nodes, edgesProp).then((next) => {
+      if (!cancelled) setPos(next)
+    })
+    return () => { cancelled = true }
+  }, [nodes, edgesProp])
+
+  const layoutToken = useMemo(
+    () => nodes.map((n) => `${n.id}:${pos[n.id]?.x ?? 0},${pos[n.id]?.y ?? 0}`).join('|'),
+    [nodes, pos],
+  )
+
   const flowNodes = useMemo<Node<KNodeData>[]>(
-    () => nodes.map((n) => ({ id: n.id, type: 'knowledge', position: pos[n.id] ?? { x: 0, y: 0 }, data: { node: n, selected: n.id === selectedId } })),
+    () => nodes.map((n) => ({
+      id: n.id,
+      type: 'knowledge',
+      position: pos[n.id] ?? { x: 0, y: 0 },
+      data: { node: n, selected: n.id === selectedId },
+      // Match ELK box so edges leave from the true node extent
+      style: { width: 208 },
+    })),
     [nodes, pos, selectedId],
   )
   const flowEdges = useMemo<Edge[]>(
     () => mapEdges.map((e) => {
       const mastered = e.kind === 'prereq' && nodes.find((x) => x.id === e.source)?.status === 'mastered'
       const animated = e.kind === 'related'
+      const hierarchical = e.kind === 'prereq'
+      const sy = pos[e.source]?.y ?? 0
+      const ty = pos[e.target]?.y ?? 0
+      const sameBand = Math.abs(sy - ty) < 48
+      // Same-layer related/parallel use side handles; vertical prereq uses top/bottom.
+      const sourceHandle = hierarchical ? 's' : sameBand ? 'sr' : 's'
+      const targetHandle = hierarchical ? 't' : sameBand ? 'tl' : 't'
       return {
         id: e.id,
         source: e.source,
         target: e.target,
-        type: e.kind === 'prereq' ? 'smoothstep' : 'default',
+        sourceHandle,
+        targetHandle,
+        type: hierarchical || !sameBand ? 'smoothstep' : 'bezier',
         className: `mo-km-edge is-${e.kind} ${mastered ? 'is-mastered' : ''}`,
         animated,
         label: EDGE_KIND_LABEL[e.kind],
@@ -106,7 +167,7 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
             : undefined,
       }
     }),
-    [mapEdges, nodes],
+    [mapEdges, nodes, pos],
   )
   const counts = { mastered: nodes.filter((n) => n.status === 'mastered').length, gap: nodes.filter((n) => n.status === 'gap').length }
 
@@ -126,14 +187,15 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
           edges={flowEdges}
           nodeTypes={nodeTypes}
           fitView
-          fitViewOptions={{ padding: 0.15, maxZoom: 1.3 }}
-          minZoom={0.35}
+          fitViewOptions={{ padding: 0.22, maxZoom: 1.15 }}
+          minZoom={0.3}
           maxZoom={1.8}
           nodesDraggable
           nodesConnectable={false}
           onNodeClick={(_, n) => setSelectedId(n.id)}
           proOptions={{ hideAttribution: true }}
         >
+          <FitOnLayout token={layoutToken} />
           <Background gap={20} size={1.2} color="var(--m3-outline-variant)" />
           <Controls showInteractive={false} position="bottom-left" />
           <MiniMap pannable zoomable position="bottom-right" className="mo-km-minimap" maskColor="rgba(240,242,247,0.6)" nodeColor={(n) => {

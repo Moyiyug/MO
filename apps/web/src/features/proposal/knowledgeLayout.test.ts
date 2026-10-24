@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { MapNode } from '@/types/proposal'
 
-import { collectMapEdges, explainRequest, layoutKnowledgeMap } from './knowledgeLayout'
+import { collectMapEdges, explainRequest, layoutKnowledgeMap, layoutKnowledgeMapAsync } from './knowledgeLayout'
 
 const node = (id: string, extra: Partial<MapNode> = {}): MapNode => ({
   id, label: id.toUpperCase(), summary: '', prereqs: [], status: 'untested', attempts: 0, last_answer: null,
@@ -38,6 +38,28 @@ describe('knowledge map layout', () => {
     ])
     expect(pos.a.x).not.toEqual(pos.b.x)
     expect(pos.c.y).toBeGreaterThan(pos.a.y)
+  })
+
+  it('ELK async keeps prereq layering and spaces siblings', async () => {
+    const nodes = [
+      node('rag', { label: '检索增强生成', cluster: '输入侧' }),
+      node('ctx', { label: '上下文窗口与长上下文输入', cluster: '输入侧', related: ['rag'] }),
+      node('cite', { label: '引用可追溯与证据绑定', cluster: '评测侧', prereqs: ['rag'] }),
+      node('cov', { label: '证据覆盖与召回', cluster: '评测侧', prereqs: ['rag'], related: ['cite'] }),
+      node('budget', { label: '输入规模与上下文预算', cluster: '系统侧', prereqs: ['ctx'] }),
+      node('audit', { label: '综述质量与可审计评测', cluster: '评测侧', prereqs: ['cite', 'cov'] }),
+      node('frame', { label: 'RAG vs 长上下文取舍框架', cluster: '系统侧', prereqs: ['budget', 'audit', 'cov'] }),
+    ]
+    const pos = await layoutKnowledgeMapAsync(nodes)
+    expect(Object.keys(pos)).toHaveLength(7)
+    expect(pos.rag.y).toBeLessThan(pos.cite.y)
+    expect(pos.ctx.y).toBeLessThan(pos.budget.y)
+    expect(pos.cite.y).toBeLessThan(pos.audit.y)
+    expect(pos.audit.y).toBeLessThan(pos.frame.y)
+    // siblings on same layer should not share the exact same x
+    expect(pos.rag.x).not.toEqual(pos.ctx.x)
+    // spacing: at least ~half a node width between roots
+    expect(Math.abs(pos.rag.x - pos.ctx.x)).toBeGreaterThan(40)
   })
 
   it('restores the last wrong attempt so the explain button survives a reload', async () => {

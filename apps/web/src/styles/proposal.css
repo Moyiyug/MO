@@ -139,7 +139,7 @@
   .mo-km-sub { margin: 0; font-size: .8125rem; color: var(--ui-ink-3); }
   .mo-km { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; min-height: 0; }
   .mo-km-canvas { position: relative; min-height: 420px; border: 1px solid var(--ui-line); border-radius: var(--ui-r-xl); overflow: hidden; background: var(--ui-surface-2); }
-  .mo-km-node { display: flex; align-items: center; gap: 10px; min-width: 168px; max-width: 220px; padding: 10px 14px 10px 10px; border: 1.5px solid var(--ui-line-2); border-radius: 16px; background: var(--ui-surface); box-shadow: var(--ui-sh-1); cursor: pointer; transition: box-shadow var(--ui-t-fast), transform var(--ui-t-fast), border-color var(--ui-t-fast); }
+  .mo-km-node { display: flex; align-items: center; gap: 10px; min-width: 180px; max-width: 230px; padding: 10px 14px 10px 10px; border: 1.5px solid var(--ui-line-2); border-radius: 16px; background: var(--ui-surface); box-shadow: var(--ui-sh-1); cursor: pointer; transition: box-shadow var(--ui-t-fast), transform var(--ui-t-fast), border-color var(--ui-t-fast); }
   .mo-km-node:hover { box-shadow: var(--ui-sh-2); transform: translateY(-1px); }
   .mo-km-node.is-selected { border-color: var(--ui-brand); box-shadow: 0 0 0 4px var(--ui-brand-ring), var(--ui-sh-2); }
   .mo-km-node-icon { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #e8eaed; color: #5f6368; }
@@ -149,7 +149,7 @@
   .mo-km-node.is-gap .mo-km-node-icon { background: #fef7e0; color: #b06000; }
   .mo-km-node.is-gap { border-color: #fdd663; }
   .mo-km-node-text { display: grid; min-width: 0; }
-  .mo-km-node-text strong { overflow: hidden; font-size: .875rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-ink); }
+  .mo-km-node-text strong { overflow: hidden; font-size: .875rem; font-weight: 600; text-overflow: ellipsis; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--ui-ink); }
   .mo-km-node-text small { font-size: .6875rem; color: var(--ui-ink-3); }
   .mo-km-handle { opacity: 0; }
   .mo-km-edge path { stroke: #9aa0a6 !important; stroke-width: 1.6px !important; }
