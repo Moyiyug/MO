@@ -32,6 +32,7 @@ export interface ScanItem {
   url?: string | null
   year?: number | null
   summary: string
+  reliability?: 'reliable' | 'unreliable' | 'unknown'
 }
 
 export type LandscapeLabel = 'interested' | 'irrelevant' | 'confusing'

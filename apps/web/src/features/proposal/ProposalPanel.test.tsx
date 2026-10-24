@@ -8,6 +8,7 @@ import type { ProposalView } from '@/types/proposal'
 import {
   ProposalPanel,
   SCAN_LANDSCAPE_ASK,
+  BUILD_MAP_ASK,
   DRAFT_CONTRACT_ASK,
   PROPOSE_DIRECTIONS_ASK,
   PROPOSE_TASKS_ASK,
@@ -96,14 +97,27 @@ describe('ProposalPanel', () => {
     expect(onAsk).toHaveBeenCalledWith(SCAN_LANDSCAPE_ASK)
   })
 
-  it('does not auto-scan when landscape already has items', () => {
+  it('does not re-scan when landscape already has items; auto-asks knowledge map instead', () => {
     const onAsk = renderPanel(base({
       stage: 'landscape',
       landscape: [{ id: 'L1', family: '检索', title: 'Dense retrieval', summary: '', refs: [], label: null }],
-      scan: [{ id: 'P1', title: 'DPR', url: null, year: 2020 }],
+      scan: [{ id: 'P1', kind: 'paper', title: 'DPR', url: null, year: 2020, summary: '' }],
     }))
     expect(screen.queryByTestId('scan-landscape')).not.toBeInTheDocument()
-    expect(onAsk).not.toHaveBeenCalled()
+    expect(screen.getByTestId('build-knowledge-map')).toBeInTheDocument()
+    expect(onAsk).toHaveBeenCalledWith(BUILD_MAP_ASK)
+  })
+
+  it('shows 质询风险 label not bare 可行性·低', () => {
+    renderPanel(base({
+      stage: 'vet',
+      directions: [{
+        id: 'D1', title: '方向甲', summary: '', research_question: 'Q', recommended: true,
+        critiques: [{ id: 'D1-c1', kind: 'feasibility', severity: 'low', text: '能搭', evidence: [], resolution: null }],
+      }],
+    }))
+    expect(screen.getByText(/可行性 · 质询风险 · 低/)).toBeInTheDocument()
+    expect(screen.queryByText(/^可行性 · 低$/)).not.toBeInTheDocument()
   })
 
   it('converge empty contract shows 起草研究契约 and auto-asks once', () => {

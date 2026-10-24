@@ -192,3 +192,6 @@
   .mo-km-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
   @media (max-width: 900px) { .mo-km { grid-template-columns: 1fr; } .mo-km-dialog { height: auto; } }
 }
+
+.mo-pr-empty-hint { margin: 0 0 0.75rem; color: var(--mo-muted, #64748b); font-size: 0.875rem; }
+.mo-pr-tag--warn { background: #fef3c7; color: #92400e; }

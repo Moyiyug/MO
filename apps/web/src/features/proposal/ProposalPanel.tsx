@@ -14,11 +14,12 @@ const STAGE_ORDER: ProposalStage[] = ['intake', 'landscape', 'converge', 'vet', 
 
 /** Chat texts that kick off the first agent pass for a stage (button + one-shot auto). */
 export const SCAN_LANDSCAPE_ASK = '先扫一遍全景'
+export const BUILD_MAP_ASK = '帮我画一张这些背景概念的知识地图，每个节点出一道基础检查题。'
 export const DRAFT_CONTRACT_ASK = '请根据已有全景起草研究契约：写清研究问题、范围、成功标准和假设。'
 export const PROPOSE_DIRECTIONS_ASK = '请提出候选方向，并给每个方向做质询（新颖性、可行性、可证伪性等）。'
 export const PROPOSE_TASKS_ASK = '请把研究契约拆成 1–4 个研究任务提议（没有代码就用仅论文）。'
 
-type KickoffKind = 'landscape' | 'converge' | 'vet' | 'contract-draft' | 'contract-tasks'
+type KickoffKind = 'landscape' | 'landscape-map' | 'converge' | 'vet' | 'contract-draft' | 'contract-tasks'
 
 /** Once per conversation+kind in this tab session — remount must not re-fire. */
 const stageKickoffStarted = new Set<string>()
@@ -27,7 +28,11 @@ export function resetLandscapeAutoScanForTests() { stageKickoffStarted.clear() }
 export function resetStageKickoffsForTests() { stageKickoffStarted.clear() }
 
 function kickoffNeeded(view: ProposalView, stage: ProposalStage): KickoffKind | null {
-  if (stage === 'landscape' && !view.landscape.length && !view.scan.length) return 'landscape'
+  if (stage === 'landscape') {
+    if (!view.landscape.length && !view.scan.length) return 'landscape'
+    // After scan/landscape fill: auto-offer map so check questions are reachable.
+    if (!(view.knowledge_map?.nodes?.length)) return 'landscape-map'
+  }
   if (stage === 'converge' && !(view.contract.research_question || '').trim()) return 'converge'
   if (stage === 'vet' && !view.directions.length) return 'vet'
   if (stage === 'contract') {
@@ -39,6 +44,7 @@ function kickoffNeeded(view: ProposalView, stage: ProposalStage): KickoffKind | 
 
 const KICKOFF_ASK: Record<KickoffKind, string> = {
   landscape: SCAN_LANDSCAPE_ASK,
+  'landscape-map': BUILD_MAP_ASK,
   converge: DRAFT_CONTRACT_ASK,
   vet: PROPOSE_DIRECTIONS_ASK,
   'contract-draft': DRAFT_CONTRACT_ASK,
@@ -51,6 +57,7 @@ const LABELS: { value: LandscapeLabel; text: string }[] = [
 ]
 const CRITIQUE_ZH = { novelty: '新颖性', feasibility: '可行性', falsifiability: '可证伪', scope: '范围', contrarian: '反方' } as const
 const SEVERITY_ZH = { low: '低', medium: '中', high: '高' } as const
+const severityLabel = (s: keyof typeof SEVERITY_ZH) => `质询风险 · ${SEVERITY_ZH[s]}`
 const RESOLUTION_ZH = { accepted: '已接受', rebutted: '已反驳', assumption: '记为假设' } as const
 
 export interface ProposalPanelProps {
@@ -301,6 +308,7 @@ function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel }: {
                       <li key={s.id}>
                         {s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.title}<ExternalLink aria-hidden="true" /></a> : s.title}
                         {s.year ? <span> · {s.year}</span> : null}
+                        {s.reliability === 'unreliable' ? <span className="mo-pr-tag mo-pr-tag--warn">链接存疑</span> : null}
                       </li>
                     ))}
                   </ul>
@@ -321,17 +329,23 @@ function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel }: {
 }
 
 function GapsView({ view, onOpenMap, onAsk }: { view: ProposalView; onOpenMap: () => void; onAsk: (t: string) => void }) {
-  if (!view.gaps.length && !view.knowledge_map.nodes.length) return null
+  const nodes = view.knowledge_map?.nodes ?? []
+  const hasContext = view.gaps.length || nodes.length || view.landscape.length || view.scan.length
+  if (!hasContext) return null
   return (
     <section className="mo-pr-section" aria-label="背景缺口">
       <h3><BookOpen aria-hidden="true" />背景知识</h3>
-      <ul className="mo-pr-gaps">
-        {view.gaps.map((g) => <li key={g.id} className={`is-${g.status}`}>{g.concept}<em>{g.status === 'mastered' ? '已掌握' : g.status === 'gap' ? '需补' : '待检查'}</em></li>)}
-      </ul>
-      {view.knowledge_map.nodes.length ? (
+      {view.gaps.length ? (
+        <ul className="mo-pr-gaps">
+          {view.gaps.map((g) => <li key={g.id} className={`is-${g.status}`}>{g.concept}<em>{g.status === 'mastered' ? '已掌握' : g.status === 'gap' ? '需补' : '待检查'}</em></li>)}
+        </ul>
+      ) : (
+        <p className="mo-pr-empty-hint">全景已有材料时，可生成知识地图做基础概念检查。</p>
+      )}
+      {nodes.length ? (
         <button type="button" className="ui-btn ui-btn--secondary" onClick={onOpenMap}><MapIcon aria-hidden="true" />打开知识地图做检查</button>
       ) : (
-        <button type="button" className="ui-btn ui-btn--ghost" onClick={() => onAsk('帮我画一张这些背景概念的知识地图，每个节点出一道基础检查题。')}>生成知识地图（可选）</button>
+        <button type="button" className="ui-btn ui-btn--primary" data-testid="build-knowledge-map" onClick={() => onAsk(BUILD_MAP_ASK)}>生成知识地图</button>
       )}
     </section>
   )
@@ -371,7 +385,7 @@ function DirectionsView({ view, busy, isCurrent, onAsk, onChoose, onResolve }: {
               <ul className="mo-pr-crits">
                 {d.critiques.map((c) => (
                   <li key={c.id} className={`sev-${c.severity}`}>
-                    <span className="mo-pr-crit-kind">{CRITIQUE_ZH[c.kind]} · {SEVERITY_ZH[c.severity]}</span>
+                    <span className="mo-pr-crit-kind">{CRITIQUE_ZH[c.kind]} · {severityLabel(c.severity)}</span>
                     <p>{c.text}{c.evidence.length ? <small> 〔{c.evidence.join('、')}〕</small> : null}</p>
                     {c.resolution ? <em>{RESOLUTION_ZH[c.resolution]}</em> : (
                       <div className="mo-pr-chips">
