@@ -268,6 +268,7 @@ export function NotebookLayout({
           rawTitle={conversation.title ?? ''}
           streamConnection={streamConnection}
           archived={archived}
+          isProposal={isProposal}
         />
       </HeaderPortal>
       <div className={`mo-nb-grid ${isProposal ? 'mo-nb-grid--proposal' : `${leftOpen ? '' : 'no-left'} ${rightOpen ? '' : 'no-right'}`}`}>
@@ -486,19 +487,24 @@ function NotebookHeader({
   rawTitle,
   streamConnection,
   archived,
+  isProposal = false,
 }: {
   notebookId: string
   title: string
   rawTitle: string
   streamConnection: string
   archived: boolean
+  isProposal?: boolean
 }) {
   const rename = useRenameNotebook()
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(rawTitle)
+  const backTo = isProposal ? routePaths.proposals() : routePaths.agent.list()
+  const backLabel = isProposal ? '返回开题' : '返回笔记本列表'
+  const backTip = isProposal ? '全部开题' : '全部笔记本'
   return (
     <div className="mo-nb-head">
-      <Link to={routePaths.agent.list()} className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="返回笔记本列表" data-tip="全部笔记本" data-tip-side="bottom">
+      <Link to={backTo} className="ui-btn ui-btn--ghost ui-btn--icon" aria-label={backLabel} data-tip={backTip} data-tip-side="bottom">
         <ArrowLeft aria-hidden="true" />
       </Link>
       {editing ? (

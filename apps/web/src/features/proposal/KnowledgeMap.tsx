@@ -98,6 +98,8 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
   const [selectedId, setSelectedId] = useState<string | null>(() => nodes.find((n) => n.status === 'untested')?.id ?? nodes[0]?.id ?? null)
   const [choice, setChoice] = useState<number | null>(null)
   const [result, setResult] = useState<CheckpointResult | null>(null)
+  const [minimapOpen, setMinimapOpen] = useState(false)
+  const showMinimapToggle = nodes.length > 3
   const selected = nodes.find((n) => n.id === selectedId) ?? null
   useEffect(() => {
     const prior = selected ? persistedResult(selected) : null
@@ -205,26 +207,27 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
           <FitOnLayout token={layoutToken} />
           <Background gap={20} size={1.2} color="var(--m3-outline-variant)" />
           <Controls showInteractive={false} position="bottom-left" />
-          <MiniMap
-            key={layoutToken}
-            pannable
-            zoomable
-            position="bottom-right"
-            className="mo-km-minimap"
-            ariaLabel="知识地图缩略图"
-            // Must match CSS box — class-only size leaves SVG at 200×150 and clips/skews the map.
-            style={{ width: 168, height: 120 }}
-            offsetScale={2}
-            bgColor="var(--ui-surface, #fff)"
-            maskColor="rgba(47, 79, 208, 0.10)"
-            nodeStrokeColor="#ffffff"
-            nodeStrokeWidth={2}
-            nodeBorderRadius={6}
-            nodeColor={(n) => {
-              const s = (n.data as KNodeData | undefined)?.node?.status
-              return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#9aa0a6'
-            }}
-          />
+          {showMinimapToggle && minimapOpen ? (
+            <MiniMap
+              key={layoutToken}
+              pannable
+              zoomable
+              position="bottom-right"
+              className="mo-km-minimap"
+              ariaLabel="知识地图缩略图"
+              style={{ width: 200, height: 140 }}
+              offsetScale={2}
+              bgColor="var(--ui-surface, #fff)"
+              maskColor="rgba(47, 79, 208, 0.10)"
+              nodeStrokeColor="#ffffff"
+              nodeStrokeWidth={2}
+              nodeBorderRadius={6}
+              nodeColor={(n) => {
+                const s = (n.data as KNodeData | undefined)?.node?.status
+                return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#9aa0a6'
+              }}
+            />
+          ) : null}
         </ReactFlow>
         <div className="mo-km-legend" aria-label="图例">
           <span className="is-mastered">已掌握 {counts.mastered}</span>
@@ -234,6 +237,22 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
           <span className="mo-km-legend-edge is-related">⋯ 相关</span>
           <span className="mo-km-legend-edge is-parallel">– – 并列</span>
         </div>
+        {showMinimapToggle ? (
+          <div className="mo-km-minimap-chrome">
+            {minimapOpen ? (
+              <div className="mo-km-minimap-panel" role="group" aria-label="小地图">
+                <header className="mo-km-minimap-panel-head">
+                  <strong>小地图</strong>
+                  <button type="button" aria-label="关闭小地图" onClick={() => setMinimapOpen(false)}>×</button>
+                </header>
+              </div>
+            ) : (
+              <button type="button" className="mo-km-minimap-btn" aria-expanded={false} onClick={() => setMinimapOpen(true)}>
+                小地图
+              </button>
+            )}
+          </div>
+        ) : null}
       </div>
       {selected ? (
         <aside className="mo-km-card" aria-label={`检查题：${selected.label}`}>
