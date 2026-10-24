@@ -1116,6 +1116,106 @@ def _proposal_public(view: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+async def _probe_url_reliability(url: str | None) -> str:
+    """Lightweight reachability check: reliable | unreliable | unknown. Never raises."""
+    import asyncio
+    import urllib.error
+    import urllib.request
+
+    u = (url or "").strip()
+    if not u:
+        return "unknown"
+    if not u.startswith(("http://", "https://")):
+        return "unknown"
+
+    def _head() -> str:
+        try:
+            req = urllib.request.Request(
+                u, method="HEAD",
+                headers={"User-Agent": "MO-proposal-scan/1.0", "Accept": "*/*"},
+            )
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                code = getattr(resp, "status", None) or resp.getcode()
+                if int(code) >= 400:
+                    return "unreliable"
+                return "reliable"
+        except urllib.error.HTTPError as e:
+            # Some hosts reject HEAD; retry GET lightly.
+            if e.code in (403, 405, 501):
+                try:
+                    req = urllib.request.Request(
+                        u, method="GET",
+                        headers={"User-Agent": "MO-proposal-scan/1.0", "Accept": "*/*", "Range": "bytes=0-0"},
+                    )
+                    with urllib.request.urlopen(req, timeout=4) as resp:
+                        code = getattr(resp, "status", None) or resp.getcode()
+                        return "unreliable" if int(code) >= 400 else "reliable"
+                except Exception:  # noqa: BLE001
+                    return "unknown"
+            if e.code == 404:
+                return "unreliable"
+            return "unknown"
+        except Exception:  # noqa: BLE001
+            return "unknown"
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_head), timeout=5)
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def _sync_scan_items_to_notebook_sources(service, cid: str, items: list[dict[str, Any]]) -> int:
+    """Attach reliable scan papers as lightweight notebook sources so composer count > 0."""
+    from .notebook_service import NotebookService, SourceIngestError
+
+    nb = NotebookService(service.session)
+    try:
+        existing = {r.url for r in nb._source_rows(cid) if r.url}
+    except Exception:  # noqa: BLE001
+        return 0
+    added = 0
+    for it in items:
+        if it.get("kind") != "paper":
+            continue
+        if it.get("reliability") == "unreliable":
+            continue
+        url = (it.get("url") or "").strip()
+        if not url or url in existing:
+            continue
+        title = f"{it.get('id', '')} {it.get('title') or '扫描论文'}".strip()[:200]
+        body = "\n\n".join(
+            x for x in [
+                str(it.get("title") or "").strip(),
+                str(it.get("summary") or "").strip(),
+                f"链接：{url}",
+                f"扫描编号：{it.get('id')}",
+            ] if x
+        )
+        try:
+            nb._insert_source(
+                cid,
+                kind="paper",
+                title=title,
+                text=body or title,
+                url=url,
+                mime_type="text/plain",
+                meta={
+                    "paper_key": f"scan:{it.get('id')}",
+                    "scan_id": it.get("id"),
+                    "proposal_scan": True,
+                    "abstract_only": True,
+                    "year": it.get("year"),
+                },
+            )
+            existing.add(url)
+            added += 1
+        except SourceIngestError:
+            continue
+        except Exception:  # noqa: BLE001
+            continue
+    return added
+
+
 async def _proposal_scan(service, cid: str, query: str, *, include_repos: bool) -> dict[str, Any]:
     """Bounded landscape scan (depth decides how many papers/repos)."""
     import asyncio
@@ -1144,13 +1244,27 @@ async def _proposal_scan(service, cid: str, query: str, *, include_repos: bool) 
             return []
 
     paper_items, repo_items = await asyncio.gather(papers(), repos())
-    items = [
+    raw = [
         {"kind": "paper", "title": p["title"], "url": p.get("url"), "year": p.get("year"), "summary": p.get("reason") or p.get("venue") or ""}
         for p in paper_items
     ] + [
         {"kind": "repo", "title": r["title"], "url": r.get("url"), "summary": r.get("description") or ""}
         for r in repo_items
     ]
-    added = service.record_scan(cid, items)
-    return {"items": [{k: v for k, v in i.items() if k in ("id", "kind", "title", "year", "summary")} for i in added],
-            "note": None if added else "扫描没有返回结果（检索源不可用或查询过窄），换个说法再试或请用户贴链接。"}
+    # Probe URLs in parallel; one failure never blocks the whole scan.
+    probes = await asyncio.gather(*[_probe_url_reliability(it.get("url")) for it in raw])
+    for it, rel in zip(raw, probes):
+        it["reliability"] = rel
+    added = service.record_scan(cid, raw)
+    sources_n = _sync_scan_items_to_notebook_sources(service, cid, added)
+    unreliable_n = sum(1 for i in added if i.get("reliability") == "unreliable")
+    note = None if added else "扫描没有返回结果（检索源不可用或查询过窄），换个说法再试或请用户贴链接。"
+    if added and unreliable_n:
+        note = (note or "") + f"其中 {unreliable_n} 条链接未通过可达性检查（已标「链接存疑」，未写入笔记本来源）。"
+    if added and sources_n:
+        note = ((note or "") + f" 已把 {sources_n} 篇可靠论文挂到笔记本来源。").strip()
+    return {
+        "items": [{k: v for k, v in i.items() if k in ("id", "kind", "title", "year", "summary", "reliability")} for i in added],
+        "note": note,
+        "sources_attached": sources_n,
+    }

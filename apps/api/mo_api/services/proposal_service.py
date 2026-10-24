@@ -216,8 +216,19 @@ class ProposalService:
             ok = bool((s["contract"].get("research_question") or "").strip())
             return {"ok": ok, "reason": None if ok else "研究问题草案还没写进契约"}
         if stage == "vet":
-            ok = bool(s.get("chosen_direction"))
-            return {"ok": ok, "reason": None if ok else "还没选定一个方向"}
+            if not s.get("chosen_direction"):
+                return {"ok": False, "reason": "还没选定一个方向"}
+            chosen = next((d for d in s.get("directions") or [] if d.get("id") == s["chosen_direction"]), None)
+            open_med = [
+                c for c in (chosen or {}).get("critiques") or []
+                if c.get("resolution") is None and c.get("severity") != "low"
+            ]
+            if open_med:
+                return {
+                    "ok": False,
+                    "reason": f"还有 {len(open_med)} 条中/高风险质询未处理（接受 / 反驳 / 记为假设）",
+                }
+            return {"ok": True, "reason": None}
         return {"ok": False, "reason": "已是最后一步：确认契约并派生任务"}
 
     def compact_state(self, row: ProposalProjectTable) -> str:
@@ -267,6 +278,14 @@ class ProposalService:
                 f"this action belongs to stage {'/'.join(allowed)}, current stage is {row.stage}",
                 "Follow the current stage; use proposal.advance or proposal.go_back to move",
             )
+
+    def _bump_stage_round(self, row: ProposalProjectTable, s: dict[str, Any]) -> None:
+        """Count a substantive stage tool (scan/draft/directions/tasks/map) toward depth budget.
+
+        ask_frontier already increments; kickoff-driven tools used to skip this, so fast/deep
+        stayed at 1 after a full flow. Bump once per qualifying tool call.
+        """
+        s["rounds"][row.stage] = int(s["rounds"].get(row.stage, 0)) + 1
 
     def record_intake(self, cid: str, *, motivation: str, constraints: list[str] | None = None, seeds: list[str] | None = None, audience: str = "") -> dict:
         constraints, seeds = list(constraints or []), list(seeds or [])
@@ -354,9 +373,23 @@ class ProposalService:
         start = len(s["scan"])
         new = []
         for i, it in enumerate(items):
-            new.append({"id": f"P{start + i + 1}", "kind": it.get("kind", "paper"), "title": str(it.get("title") or "")[:240],
-                        "url": it.get("url"), "year": it.get("year"), "summary": str(it.get("summary") or "")[:400]})
+            rel = it.get("reliability")
+            if rel not in ("reliable", "unreliable", "unknown"):
+                rel = "unknown"
+            summary = str(it.get("summary") or "")[:400]
+            if rel == "unreliable" and summary and "链接存疑" not in summary:
+                summary = f"〔链接存疑〕{summary}"[:400]
+            elif rel == "unreliable" and not summary:
+                summary = "〔链接存疑〕未通过可达性检查"
+            new.append({
+                "id": f"P{start + i + 1}", "kind": it.get("kind", "paper"),
+                "title": str(it.get("title") or "")[:240],
+                "url": it.get("url"), "year": it.get("year"), "summary": summary,
+                "reliability": rel,
+            })
         s["scan"].extend(new)
+        if new:
+            self._bump_stage_round(row, s)
         self._save(row, s, "scan", {"count": len(new)})
         return new
 
@@ -471,6 +504,7 @@ class ProposalService:
         for n in out:
             if not any(g["concept"] == n["label"] for g in s["gaps"]):
                 s["gaps"].append({"id": _id("g"), "concept": n["label"], "reason": "知识地图节点（待检查）", "status": "open", "origin": n["id"]})
+        self._bump_stage_round(row, s)
         self._save(row, s, "knowledge_map", {"count": len(out), "edges": len(edges)})
         return s["knowledge_map"]
 
@@ -525,6 +559,8 @@ class ProposalService:
         if any(not d["title"] for d in s["directions"]):
             raise ProposalError("EMPTY_TITLE", "every direction needs a title")
         s["chosen_direction"] = None
+        if not row.state.get("directions"):
+            self._bump_stage_round(row, s)
         self._save(row, s, "directions", {"count": len(directions)})
         return s["directions"]
 
@@ -576,9 +612,7 @@ class ProposalService:
         s["chosen_direction"] = direction_id
         if d.get("research_question"):
             s["contract"]["research_question"] = d["research_question"]
-        for c in d["critiques"]:
-            if c["resolution"] is None and c["severity"] != "low":
-                s["contract"]["unknowns"] = list(dict.fromkeys([*s["contract"]["unknowns"], f"{c['text'][:100]}（未处理的{c['kind']}质询）"]))
+        # Medium+ critiques must be resolved before gate.ok; force-advance records them as unknowns.
         self._save(row, s, "choose", {"direction": direction_id})
         return d
 
@@ -591,6 +625,7 @@ class ProposalService:
         if unknown:
             raise ProposalError("UNKNOWN_FIELD", f"unknown contract fields: {', '.join(unknown)}")
         c = s["contract"]
+        rq_was_empty = not str(c.get("research_question") or "").strip()
         for k, v in fields.items():
             if k == "research_question":
                 c[k] = str(v or "").strip()[:400]
@@ -598,6 +633,8 @@ class ProposalService:
                 items = v if isinstance(v, list) else [v]
                 c[k] = [str(x).strip()[:300] for x in items if str(x).strip()][:12]
         s["contract"] = c
+        if rq_was_empty and str(c.get("research_question") or "").strip():
+            self._bump_stage_round(row, s)
         self._save(row, s, "contract_draft", {"fields": sorted(fields)})
         return c
 
@@ -628,7 +665,10 @@ class ProposalService:
                 raise ProposalError("EMPTY_GOAL", "every task needs a goal")
             out.append({"id": f"T{i + 1}", "title": str(t.get("title") or goal)[:80], "goal": goal[:1000], "template": template,
                         "research_mode": mode, "repo_urls": repos, "paper_urls": papers, "task_id": None})
+        first = not row.state.get("task_proposals")
         s["task_proposals"] = out
+        if first and out:
+            self._bump_stage_round(row, s)
         self._save(row, s, "task_proposals", {"count": len(out)})
         return out
 
@@ -652,6 +692,12 @@ class ProposalService:
             elif unlabeled:
                 note = "全景未标注：" + "、".join(i["title"][:24] for i in unlabeled[:4])
                 s["contract"]["assumptions"] = list(dict.fromkeys([*s["contract"].get("assumptions", []), note + "（推进时未标，默认非主线）"]))
+        if row.stage == "vet" and force:
+            chosen = next((d for d in s.get("directions") or [] if d.get("id") == s.get("chosen_direction")), None)
+            for c in (chosen or {}).get("critiques") or []:
+                if c.get("resolution") is None and c.get("severity") != "low":
+                    note = f"{c['text'][:100]}（强制推进时未处理的{c['kind']}质询）"
+                    s["contract"]["unknowns"] = list(dict.fromkeys([*s["contract"].get("unknowns", []), note]))
         s["stale"] = [x for x in s.get("stale", []) if x != row.stage]
         row.stage = STAGES[idx + 1]
         self._save(row, s, "advance", {"to": row.stage, "forced": force})
