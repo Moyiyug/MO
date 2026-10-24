@@ -166,6 +166,18 @@
   .mo-km-legend .is-mastered::before { background: #34a853; }
   .mo-km-legend .is-gap::before { background: #f29900; }
   .mo-km-legend .mo-km-legend-edge::before { display: none; }
+
+  .mo-km-minimap {
+    width: 140px !important;
+    height: 104px !important;
+    border: 1px solid var(--ui-line) !important;
+    border-radius: 10px !important;
+    overflow: hidden !important;
+    box-shadow: var(--ui-sh-1);
+    background: var(--ui-surface) !important;
+  }
+  .mo-km-minimap svg { display: block; }
+  .mo-km-minimap .react-flow__minimap-node { opacity: 1; }
   .mo-km-card { display: grid; align-content: start; gap: 10px; padding: 16px; overflow-y: auto; border: 1px solid var(--ui-line); border-radius: var(--ui-r-xl); background: var(--ui-surface); }
   .mo-km-card header { display: grid; gap: 4px; }
   .mo-km-card h3 { margin: 0; font-size: 1.0625rem; font-weight: 600; }

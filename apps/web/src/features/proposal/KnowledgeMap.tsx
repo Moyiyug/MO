@@ -23,6 +23,8 @@ import {
   MASTERY_TEXT,
   collectMapEdges,
   explainRequest,
+  KM_NODE_H,
+  KM_NODE_W,
   layoutKnowledgeMap,
   layoutKnowledgeMapAsync,
 } from './knowledgeLayout'
@@ -126,8 +128,10 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
       type: 'knowledge',
       position: pos[n.id] ?? { x: 0, y: 0 },
       data: { node: n, selected: n.id === selectedId },
-      // Match ELK box so edges leave from the true node extent
-      style: { width: 208 },
+      // Explicit size so MiniMap can paint custom nodes (RF needs width/height).
+      width: KM_NODE_W,
+      height: KM_NODE_H,
+      style: { width: KM_NODE_W, height: KM_NODE_H },
     })),
     [nodes, pos, selectedId],
   )
@@ -198,10 +202,22 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
           <FitOnLayout token={layoutToken} />
           <Background gap={20} size={1.2} color="var(--m3-outline-variant)" />
           <Controls showInteractive={false} position="bottom-left" />
-          <MiniMap pannable zoomable position="bottom-right" className="mo-km-minimap" maskColor="rgba(240,242,247,0.6)" nodeColor={(n) => {
-            const s = (n.data as KNodeData).node.status
-            return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#9aa0a6'
-          }} />
+          <MiniMap
+            pannable
+            zoomable
+            position="bottom-right"
+            className="mo-km-minimap"
+            ariaLabel="知识地图缩略图"
+            bgColor="var(--ui-surface, #fff)"
+            maskColor="rgba(47, 79, 208, 0.12)"
+            nodeStrokeColor="#ffffff"
+            nodeStrokeWidth={2}
+            nodeBorderRadius={6}
+            nodeColor={(n) => {
+              const s = (n.data as KNodeData | undefined)?.node?.status
+              return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#9aa0a6'
+            }}
+          />
         </ReactFlow>
         <div className="mo-km-legend" aria-label="图例">
           <span className="is-mastered">已掌握 {counts.mastered}</span>
