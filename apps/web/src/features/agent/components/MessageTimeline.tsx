@@ -21,7 +21,8 @@ import { safeAgentMarkdown } from '../toolPresentation'
 import { AssistantStream } from './AssistantStream'
 import { ToolCallCard } from './ToolCallCard'
 
-const ANSWER_READABLE = { disclosure: 'answer' } as const
+/** Typography only — no disclosure fold on chat bubbles. */
+const ANSWER_READABLE = true
 
 type TimelineItem =
   | { kind: 'message'; message: ConversationMessage }

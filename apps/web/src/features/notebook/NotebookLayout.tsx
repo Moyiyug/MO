@@ -51,7 +51,8 @@ import { ProposalEmptyState } from '@/features/proposal/ProposalEmptyState'
 import { useProposalAction } from '@/api/proposals'
 import type { ProposalStage } from '@/types/proposal'
 
-const ANSWER_READABLE = { disclosure: 'answer' } as const
+/** Typography only — no disclosure fold on chat bubbles (playtest: users hated mid-answer「展开详情»). */
+const ANSWER_READABLE = true
 
 type SkillId = 'report-critic' | 'literature-scout' | 'task-workflow' | 'notebook-qa'
 
@@ -303,6 +304,11 @@ export function NotebookLayout({
             enabledSources={enabled.length}
             onOpenRef={openRef}
             onExit={() => setGuided(false)}
+            initialGoal={
+              isProposal && proposal.data?.guided_offer?.status === 'accepted'
+                ? proposal.data.guided_offer.topic
+                : undefined
+            }
             modeSwitch={modeSwitch}
             lensSwitch={<LensQuickSwitch notebookId={conversationId} archived={archived} />}
             onOpenSettings={() => setSettingsOpen(true)}
