@@ -47,6 +47,10 @@
 .mo-read p { margin: 0 0 var(--ds-para-gap); }
 .mo-read > :last-child, .mo-read .mo-more-body > :last-child { margin-bottom: 0; }
 .mo-read p.mo-lead { font-size: var(--ds-fs-lead); font-weight: 500; line-height: 1.75; color: var(--ds-ink); }
+/* unfolder chat polish: full answer stays open; keep scanning easy */
+.mo-read.mo-msg-prose > p:first-child { font-size: var(--ds-fs-lead); font-weight: 500; }
+.mo-read.mo-msg-prose ul > li, .mo-read.mo-msg-prose ol > li { margin: 0.28em 0; }
+.mo-read.mo-msg-prose h2, .mo-read.mo-msg-prose h3 { margin-top: 1.1em; }
 .mo-read ul, .mo-read ol { margin: 0 0 var(--ds-para-gap); padding-left: 1.25em; }
 .mo-read li { margin: 0.35em 0; padding-left: 0.15em; }
 .mo-read li::marker { color: var(--ds-ink-3); }

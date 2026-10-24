@@ -45,6 +45,8 @@ export interface GuidedLearningViewProps {
   modeSwitch?: ReactNode
   lensSwitch?: ReactNode
   onOpenSettings?: () => void
+  /** Prefill StartScreen goal (e.g. accepted 开题 guided offer topic). */
+  initialGoal?: string
 }
 
 const LEVELS: { level: GuidedLevel; label: string; hint: string }[] = [
@@ -86,7 +88,7 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
 
   let body: ReactNode
   if (guided.isLoading) body = <div className="mo-guided-center"><Skeleton shape="lesson" className="w-full max-w-xl" /></div>
-  else if (!session) body = <StartScreen {...props} state={guided.data} runBlocked={runBlocked} />
+  else if (!session) body = <StartScreen {...props} state={guided.data} runBlocked={runBlocked} initialGoal={props.initialGoal} />
   else if (session.phase === 'planning' || (session.phase === 'failed' && !session.steps.length)) body = <Planning session={session} onRetry={() => act('retry')} />
   else if (session.phase === 'ready') body = <RoutePreview session={session} onBegin={() => act('begin')} pending={action.isPending} />
   else if (session.phase === 'done') body = <Completion session={session} {...props} onRestart={() => act('restart')} />
@@ -125,9 +127,9 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
   )
 }
 
-function StartScreen({ notebookId, enabledSources, state, runBlocked = false }: GuidedLearningViewProps & { state: GuidedState | undefined; runBlocked?: boolean }) {
+function StartScreen({ notebookId, enabledSources, state, runBlocked = false, initialGoal }: GuidedLearningViewProps & { state: GuidedState | undefined; runBlocked?: boolean }) {
   const start = useGuidedStart()
-  const [goal, setGoal] = useState('')
+  const [goal, setGoal] = useState(() => (initialGoal || '').trim())
   const [level, setLevel] = useState<GuidedLevel>('mainline')
   const weak = state?.weak_concepts ?? []
   return (

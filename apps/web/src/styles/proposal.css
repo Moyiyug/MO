@@ -118,20 +118,89 @@
   .mo-pr-starters button { padding: 12px 16px; border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg); background: var(--ui-surface); text-align: left; font-size: .875rem; transition: background-color var(--ui-t-fast), border-color var(--ui-t-fast); }
   .mo-pr-starters button:hover:not(:disabled) { border-color: var(--ui-brand); background: var(--ui-brand-50); }
 
-  .mo-pr-list { max-width: 880px; margin: 0 auto; padding: 40px 24px 64px; display: grid; gap: 28px; }
-  .mo-pr-list-head h1 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.75rem; font-weight: 500; }
-  .mo-pr-list-head h1 svg { width: 28px; height: 28px; color: var(--ui-brand); }
-  .mo-pr-list-head p { margin: 8px 0 0; color: var(--ui-ink-2); }
-  .mo-pr-new { display: grid; gap: 10px; padding: 20px; border-radius: 24px; background: var(--ui-surface); box-shadow: var(--ui-sh-2); }
-  .mo-pr-new label { font-size: .875rem; font-weight: 600; }
-  .mo-pr-new textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg); font-size: .9375rem; resize: vertical; outline: none; }
-  .mo-pr-new textarea:focus { border-color: var(--ui-brand); box-shadow: 0 0 0 3px var(--ui-brand-ring); }
-  .mo-pr-new-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-  .mo-pr-list h2 { margin: 0 0 10px; font-size: 1rem; font-weight: 600; }
-  .mo-pr-list-items { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-  .mo-pr-list-items button { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; width: 100%; padding: 14px 16px; border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg); background: var(--ui-surface); text-align: left; }
-  .mo-pr-list-items button:hover { box-shadow: var(--ui-sh-2); }
-  .mo-pr-list-items small { grid-column: 1 / -1; color: var(--ui-ink-3); font-size: .8125rem; }
+  /* 开题 hub — Docs/Drive document library (table), not Keep cards / notebook grid. */
+  .mo-pr-drive { max-width: 1100px; margin: 0 auto; padding: 28px 24px 64px; display: grid; gap: 20px; }
+  .mo-pr-drive-head { display: grid; gap: 16px; }
+  .mo-pr-drive-title h1 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.5rem; font-weight: 500; color: var(--ui-ink); }
+  .mo-pr-drive-title h1 svg { width: 26px; height: 26px; color: var(--ui-brand); }
+  .mo-pr-drive-title p { margin: 6px 0 0; color: var(--ui-ink-2); font-size: .875rem; }
+  .mo-pr-drive-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .mo-pr-drive-search {
+    display: inline-flex; align-items: center; gap: 8px; flex: 1 1 220px; min-width: 180px; max-width: 360px;
+    height: 36px; padding: 0 12px; border: 1px solid var(--ui-line); border-radius: 999px; background: var(--ui-surface);
+  }
+  .mo-pr-drive-search svg { width: 16px; height: 16px; color: var(--ui-ink-3); flex: none; }
+  .mo-pr-drive-search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: .875rem; }
+  .mo-pr-drive-filter select {
+    height: 36px; padding: 0 12px; border: 1px solid var(--ui-line); border-radius: 999px;
+    background: var(--ui-surface); font-size: .8125rem; color: var(--ui-ink-2);
+  }
+  .mo-pr-drive-table-wrap {
+    border: 1px solid var(--ui-line); border-radius: 12px; background: var(--ui-surface); overflow: auto;
+  }
+  .mo-pr-drive-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+  .mo-pr-drive-table th, .mo-pr-drive-table td {
+    padding: 12px 14px; border-bottom: 1px solid var(--ui-line); text-align: left; vertical-align: middle;
+  }
+  .mo-pr-drive-table thead th {
+    position: sticky; top: 0; background: var(--ui-surface-2, #f8f9fa);
+    color: var(--ui-ink-3); font-weight: 500; font-size: .75rem; letter-spacing: .02em;
+  }
+  .mo-pr-drive-table tbody tr:last-child td { border-bottom: 0; }
+  .mo-pr-drive-table tbody tr:hover { background: var(--ui-hover); }
+  .mo-pr-drive-table th:nth-child(2), .mo-pr-drive-table td:nth-child(2),
+  .mo-pr-drive-table th:nth-child(3), .mo-pr-drive-table td:nth-child(3),
+  .mo-pr-drive-table th:nth-child(4), .mo-pr-drive-table td:nth-child(4) { white-space: nowrap; width: 1%; }
+  .mo-pr-drive-table th:nth-child(5), .mo-pr-drive-table td:nth-child(5) { min-width: 160px; width: 22%; }
+  .mo-pr-drive-title-btn {
+    display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 0;
+    border: 0; background: transparent; text-align: left; cursor: pointer;
+  }
+  .mo-pr-drive-title-btn > svg { width: 18px; height: 18px; margin-top: 2px; color: var(--ui-brand); flex: none; }
+  .mo-pr-drive-title-btn span { display: grid; gap: 2px; min-width: 0; }
+  .mo-pr-drive-title-btn strong {
+    font-size: .9375rem; font-weight: 500; color: var(--ui-ink);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .mo-pr-drive-title-btn small {
+    color: var(--ui-ink-3); font-size: .75rem; line-height: 1.4;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .mo-pr-drive-progress { display: grid; gap: 6px; align-content: center; }
+  .mo-pr-drive-progress em { font-style: normal; font-size: .75rem; color: var(--ui-ink-3); }
+  .mo-pr-drive-bar-track {
+    height: 6px; border-radius: 999px; background: var(--ui-line); overflow: hidden;
+  }
+  .mo-pr-drive-bar {
+    display: block; height: 100%; border-radius: 999px; background: var(--ui-brand);
+  }
+  .mo-pr-drive-empty {
+    display: grid; justify-items: center; gap: 10px; padding: 56px 24px; color: var(--ui-ink-3); text-align: center;
+  }
+  .mo-pr-drive-empty svg { width: 36px; height: 36px; opacity: .55; }
+  .mo-pr-drive-empty p { margin: 0; font-size: .875rem; }
+  .mo-pr-drive-field { display: grid; gap: 8px; font-size: .8125rem; font-weight: 500; color: var(--ui-ink-2); }
+  .mo-pr-drive-field textarea {
+    width: 100%; padding: 12px 14px; border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg);
+    font-size: .9375rem; font-weight: 400; color: var(--ui-ink); resize: vertical; outline: none;
+  }
+  .mo-pr-drive-field textarea:focus { border-color: var(--ui-brand); box-shadow: 0 0 0 3px var(--ui-brand-ring); }
+  .mo-pr-drive-dialog { gap: 16px; }
+
+  .mo-pr-guided-offer {
+    display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: start;
+    padding: 14px 16px; border: 1px solid var(--ui-brand-100); border-radius: var(--ui-r-xl);
+    background: linear-gradient(180deg, var(--ui-brand-50), var(--ui-surface));
+  }
+  .mo-pr-guided-offer-icon {
+    display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
+    background: var(--ui-brand); color: #fff;
+  }
+  .mo-pr-guided-offer-icon svg { width: 18px; height: 18px; }
+  .mo-pr-guided-offer-body { display: grid; gap: 8px; min-width: 0; }
+  .mo-pr-guided-offer-body strong { font-size: .9375rem; font-weight: 600; color: var(--ui-ink); line-height: 1.45; }
+  .mo-pr-guided-offer-body p { margin: 0; font-size: .8125rem; line-height: 1.55; color: var(--ui-ink-2); }
+  .mo-pr-guided-offer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 
   /* knowledge map */
   .mo-km-dialog { width: min(1180px, calc(100vw - 48px)) !important; max-width: none !important; height: min(760px, calc(100svh - 48px)); grid-template-rows: auto auto minmax(0, 1fr); gap: 6px !important; padding: 20px 20px 16px !important; }
@@ -168,15 +237,15 @@
   .mo-km-legend .mo-km-legend-edge::before { display: none; }
 
   .mo-km-minimap {
-    width: 140px !important;
-    height: 104px !important;
+    width: 168px !important;
+    height: 120px !important;
     border: 1px solid var(--ui-line) !important;
-    border-radius: 10px !important;
+    border-radius: 12px !important;
     overflow: hidden !important;
     box-shadow: var(--ui-sh-1);
     background: var(--ui-surface) !important;
   }
-  .mo-km-minimap svg { display: block; }
+  .mo-km-minimap svg { display: block; width: 100% !important; height: 100% !important; }
   .mo-km-minimap .react-flow__minimap-node { opacity: 1; }
   .mo-km-card { display: grid; align-content: start; gap: 10px; padding: 16px; overflow-y: auto; border: 1px solid var(--ui-line); border-radius: var(--ui-r-xl); background: var(--ui-surface); }
   .mo-km-card header { display: grid; gap: 4px; }

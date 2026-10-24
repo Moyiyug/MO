@@ -45,6 +45,7 @@ export type ProposalAction =
   | { type: 'resolve'; critiqueId: string; resolution: 'accepted' | 'rebutted' | 'assumption' }
   | { type: 'contract'; fields: Partial<ResearchContract> }
   | { type: 'derive'; proposalIds: string[] }
+  | { type: 'guidedOffer'; decision: 'accept' | 'decline' }
 
 function request(cid: string, a: ProposalAction): Promise<ProposalView> {
   const base = `/api/proposals/${encodeURIComponent(cid)}`
@@ -59,6 +60,7 @@ function request(cid: string, a: ProposalAction): Promise<ProposalView> {
     case 'resolve': return api(`${base}/critiques/${encodeURIComponent(a.critiqueId)}/resolve`, post({ resolution: a.resolution }))
     case 'contract': return api(base + '/contract', { method: 'PATCH', body: JSON.stringify(a.fields) })
     case 'derive': return api(`${base}/derive`, post({ proposal_ids: a.proposalIds }), undefined, 60_000)
+    case 'guidedOffer': return api(`${base}/guided-offer`, post({ decision: a.decision }))
   }
 }
 
