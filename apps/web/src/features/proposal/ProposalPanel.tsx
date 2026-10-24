@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, BookOpen, CheckCircle2, ExternalLink, FileSignature, Map as MapIcon, Radar, Sparkles, Undo2 } from 'lucide-react'
+import { ArrowRight, BookOpen, CheckCircle2, ExternalLink, FileSignature, ListChecks, Map as MapIcon, Radar, Sparkles, Undo2 } from 'lucide-react'
 
 import { useProposalAction } from '@/api/proposals'
 import { notebookErrorText } from '@/api/notebooks'
@@ -11,13 +11,39 @@ import type { CheckpointResult, LandscapeLabel, ProposalQuestion, ProposalStage,
 import { KnowledgeMap } from './KnowledgeMap'
 
 const STAGE_ORDER: ProposalStage[] = ['intake', 'landscape', 'converge', 'vet', 'contract']
-/** Chat text that kicks off the landscape scan agent turn (button + auto-start). */
-export const SCAN_LANDSCAPE_ASK = '先扫一遍全景'
 
-/** Once per conversation in this tab session — remount must not re-fire auto-scan. */
-const landscapeAutoScanStarted = new Set<string>()
+/** Chat texts that kick off the first agent pass for a stage (button + one-shot auto). */
+export const SCAN_LANDSCAPE_ASK = '先扫一遍全景'
+export const DRAFT_CONTRACT_ASK = '请根据已有全景起草研究契约：写清研究问题、范围、成功标准和假设。'
+export const PROPOSE_DIRECTIONS_ASK = '请提出候选方向，并给每个方向做质询（新颖性、可行性、可证伪性等）。'
+export const PROPOSE_TASKS_ASK = '请把研究契约拆成 1–4 个研究任务提议（没有代码就用仅论文）。'
+
+type KickoffKind = 'landscape' | 'converge' | 'vet' | 'contract-draft' | 'contract-tasks'
+
+/** Once per conversation+kind in this tab session — remount must not re-fire. */
+const stageKickoffStarted = new Set<string>()
 /** @internal vitest only */
-export function resetLandscapeAutoScanForTests() { landscapeAutoScanStarted.clear() }
+export function resetLandscapeAutoScanForTests() { stageKickoffStarted.clear() }
+export function resetStageKickoffsForTests() { stageKickoffStarted.clear() }
+
+function kickoffNeeded(view: ProposalView, stage: ProposalStage): KickoffKind | null {
+  if (stage === 'landscape' && !view.landscape.length && !view.scan.length) return 'landscape'
+  if (stage === 'converge' && !(view.contract.research_question || '').trim()) return 'converge'
+  if (stage === 'vet' && !view.directions.length) return 'vet'
+  if (stage === 'contract') {
+    if (!(view.contract.research_question || '').trim()) return 'contract-draft'
+    if (!view.task_proposals.length) return 'contract-tasks'
+  }
+  return null
+}
+
+const KICKOFF_ASK: Record<KickoffKind, string> = {
+  landscape: SCAN_LANDSCAPE_ASK,
+  converge: DRAFT_CONTRACT_ASK,
+  vet: PROPOSE_DIRECTIONS_ASK,
+  'contract-draft': DRAFT_CONTRACT_ASK,
+  'contract-tasks': PROPOSE_TASKS_ASK,
+}
 const LABELS: { value: LandscapeLabel; text: string }[] = [
   { value: 'interested', text: '感兴趣' },
   { value: 'irrelevant', text: '不相关' },
@@ -53,18 +79,17 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
   const earlier = STAGE_ORDER.indexOf(viewing) < STAGE_ORDER.indexOf(view.stage)
   const nodes = view.knowledge_map?.nodes ?? []
   const mapEdges = view.knowledge_map?.edges
-  const needsLandscapeScan = !view.landscape.length && !view.scan.length
-  // Auto-start the first landscape scan once when the user lands on an empty 全景 stage.
-  const autoScanArmed = useRef(false)
+  const kickoff = isCurrent && viewing === view.stage ? kickoffNeeded(view, view.stage) : null
+  // One-shot auto agent turn when landing on a stage whose first pass is clearly automatic.
+  const autoKickArmed = useRef<string | null>(null)
   useEffect(() => {
-    if (!isCurrent || viewing !== 'landscape' || !needsLandscapeScan) return
-    if (pending || view.frontier?.open) return
-    const key = view.conversation_id
-    if (landscapeAutoScanStarted.has(key) || autoScanArmed.current) return
-    landscapeAutoScanStarted.add(key)
-    autoScanArmed.current = true
-    onAsk(SCAN_LANDSCAPE_ASK)
-  }, [isCurrent, viewing, needsLandscapeScan, pending, view.frontier?.open, view.conversation_id, onAsk])
+    if (!kickoff || pending || view.frontier?.open) return
+    const key = `${view.conversation_id}:${kickoff}`
+    if (stageKickoffStarted.has(key) || autoKickArmed.current === key) return
+    stageKickoffStarted.add(key)
+    autoKickArmed.current = key
+    onAsk(KICKOFF_ASK[kickoff])
+  }, [kickoff, pending, view.frontier?.open, view.conversation_id, onAsk])
 
   return (
     <aside className="mo-nb-col mo-pr-panel" aria-label="开题面板">
@@ -99,16 +124,41 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
         {viewing === 'landscape' || viewing === 'converge' ? (
           <GapsView view={view} onOpenMap={() => setMapOpen(true)} onAsk={onAsk} />
         ) : null}
-        {viewing === 'converge' ? <ContractEditor contract={view.contract} busy={pending} compact onSave={(fields) => void run({ type: 'contract', fields })} /> : null}
+        {viewing === 'converge' ? (
+          <>
+            {!(view.contract.research_question || '').trim() ? (
+              <StageKickoffCta
+                testId="draft-contract"
+                label="起草研究契约"
+                hint="根据全景收敛出一个研究问题，并写入契约草案。"
+                busy={pending} isCurrent={isCurrent}
+                onAsk={() => onAsk(DRAFT_CONTRACT_ASK)}
+                icon={<FileSignature aria-hidden="true" />}
+              />
+            ) : null}
+            <ContractEditor contract={view.contract} busy={pending} compact onSave={(fields) => void run({ type: 'contract', fields })} />
+          </>
+        ) : null}
         {viewing === 'vet' ? (
-          <DirectionsView view={view} busy={pending}
+          <DirectionsView view={view} busy={pending} isCurrent={isCurrent} onAsk={onAsk}
             onChoose={(directionId) => void run({ type: 'choose', directionId })}
             onResolve={(critiqueId, resolution) => void run({ type: 'resolve', critiqueId, resolution })} />
         ) : null}
         {viewing === 'contract' ? (
           <>
+            {!(view.contract.research_question || '').trim() ? (
+              <StageKickoffCta
+                testId="draft-contract"
+                label="起草研究契约"
+                hint="契约还没有研究问题，先让 Agent 起草一版。"
+                busy={pending} isCurrent={isCurrent}
+                onAsk={() => onAsk(DRAFT_CONTRACT_ASK)}
+                icon={<FileSignature aria-hidden="true" />}
+              />
+            ) : null}
             <ContractEditor contract={view.contract} busy={pending} onSave={(fields) => void run({ type: 'contract', fields })} />
-            <TaskProposals view={view} busy={pending} onDerive={(ids) => void run({ type: 'derive', proposalIds: ids })} />
+            <TaskProposals view={view} busy={pending} isCurrent={isCurrent} onAsk={onAsk}
+              onDerive={(ids) => void run({ type: 'derive', proposalIds: ids })} />
           </>
         ) : null}
 
@@ -185,6 +235,22 @@ function FrontierCards({ questions, busy, onSubmit }: { questions: ProposalQuest
   )
 }
 
+function StageKickoffCta({ testId, label, hint, busy, isCurrent, onAsk, icon }: {
+  testId: string; label: string; hint: string; busy: boolean; isCurrent: boolean
+  onAsk: () => void; icon: ReactNode
+}) {
+  const can = isCurrent && !busy
+  return (
+    <div className="mo-pr-empty-cta" role="status">
+      <p>{hint}</p>
+      <button type="button" className="ui-btn ui-btn--primary" disabled={!can} data-testid={testId} onClick={onAsk}>
+        {icon}{label}
+      </button>
+      {!isCurrent ? <p className="mo-pr-hint">回到当前阶段后才能继续。</p> : null}
+    </div>
+  )
+}
+
 function IntakeView({ view }: { view: ProposalView }) {
   const it = view.intake
   if (!it.motivation) {
@@ -205,17 +271,15 @@ function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel }: {
   onAsk: (text: string) => void; onLabel: (id: string, l: LandscapeLabel | null) => void
 }) {
   if (!view.landscape.length) {
-    const canScan = isCurrent && !busy
     return (
-      <div className="mo-pr-empty-cta" role="status">
-        <p>Agent 会先扫描这个领域，再把代表工作按方法族摆在这里。</p>
-        <button type="button" className="ui-btn ui-btn--primary" disabled={!canScan}
-          data-testid="scan-landscape"
-          onClick={() => onAsk(SCAN_LANDSCAPE_ASK)}>
-          <Radar aria-hidden="true" />扫描全景
-        </button>
-        {!isCurrent ? <p className="mo-pr-hint">回到当前阶段后才能扫描。</p> : null}
-      </div>
+      <StageKickoffCta
+        testId="scan-landscape"
+        label="扫描全景"
+        hint="Agent 会先扫描这个领域，再把代表工作按方法族摆在这里。"
+        busy={busy} isCurrent={isCurrent}
+        onAsk={() => onAsk(SCAN_LANDSCAPE_ASK)}
+        icon={<Radar aria-hidden="true" />}
+      />
     )
   }
   const families = [...new Set(view.landscape.map((i) => i.family))]
@@ -273,11 +337,23 @@ function GapsView({ view, onOpenMap, onAsk }: { view: ProposalView; onOpenMap: (
   )
 }
 
-function DirectionsView({ view, busy, onChoose, onResolve }: {
-  view: ProposalView; busy: boolean; onChoose: (id: string) => void
+function DirectionsView({ view, busy, isCurrent, onAsk, onChoose, onResolve }: {
+  view: ProposalView; busy: boolean; isCurrent: boolean
+  onAsk: (text: string) => void; onChoose: (id: string) => void
   onResolve: (id: string, r: 'accepted' | 'rebutted' | 'assumption') => void
 }) {
-  if (!view.directions.length) return <p className="mo-pr-empty">Agent 会提出 {view.limits.directions.join('–')} 个候选方向并逐个质询（新颖性、可行性、可证伪性……）。</p>
+  if (!view.directions.length) {
+    return (
+      <StageKickoffCta
+        testId="propose-directions"
+        label="提出候选方向"
+        hint={`Agent 会提出 ${view.limits.directions.join('–')} 个候选方向并逐个质询（新颖性、可行性、可证伪性……）。`}
+        busy={busy} isCurrent={isCurrent}
+        onAsk={() => onAsk(PROPOSE_DIRECTIONS_ASK)}
+        icon={<Sparkles aria-hidden="true" />}
+      />
+    )
+  }
   return (
     <section className="mo-pr-section" aria-label="候选方向">
       <h3>候选方向</h3>
@@ -358,9 +434,25 @@ function ContractEditor({ contract, busy, compact, onSave }: { contract: Researc
   )
 }
 
-function TaskProposals({ view, busy, onDerive }: { view: ProposalView; busy: boolean; onDerive: (ids: string[]) => void }) {
+function TaskProposals({ view, busy, isCurrent, onAsk, onDerive }: {
+  view: ProposalView; busy: boolean; isCurrent: boolean
+  onAsk: (text: string) => void; onDerive: (ids: string[]) => void
+}) {
   const [picked, setPicked] = useState<string[]>([])
-  if (!view.task_proposals.length) return <p className="mo-pr-empty">契约定稿后，Agent 会把它拆成 1–4 个研究任务（可选“仅论文”）。</p>
+  if (!view.task_proposals.length) {
+    const hasRq = Boolean((view.contract.research_question || '').trim())
+    if (!hasRq) return null
+    return (
+      <StageKickoffCta
+        testId="propose-tasks"
+        label="拆成研究任务"
+        hint="契约定稿后，Agent 会把它拆成 1–4 个研究任务（可选“仅论文”）。"
+        busy={busy} isCurrent={isCurrent}
+        onAsk={() => onAsk(PROPOSE_TASKS_ASK)}
+        icon={<ListChecks aria-hidden="true" />}
+      />
+    )
+  }
   const open = view.task_proposals.filter((t) => !t.task_id)
   return (
     <section className="mo-pr-section" aria-label="派生任务">

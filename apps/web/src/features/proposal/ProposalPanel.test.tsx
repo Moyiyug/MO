@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProposalView } from '@/types/proposal'
 
-import { ProposalPanel, SCAN_LANDSCAPE_ASK, resetLandscapeAutoScanForTests } from './ProposalPanel'
+import {
+  ProposalPanel,
+  SCAN_LANDSCAPE_ASK,
+  DRAFT_CONTRACT_ASK,
+  PROPOSE_DIRECTIONS_ASK,
+  PROPOSE_TASKS_ASK,
+  resetStageKickoffsForTests,
+} from './ProposalPanel'
 
 vi.mock('@xyflow/react', () => ({
   ReactFlowProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -36,7 +43,7 @@ function renderPanel(view: ProposalView, onAsk = vi.fn()) {
   return onAsk
 }
 
-afterEach(() => { vi.restoreAllMocks(); resetLandscapeAutoScanForTests() })
+afterEach(() => { vi.restoreAllMocks(); resetStageKickoffsForTests() })
 
 describe('ProposalPanel', () => {
   it('submits frontier answers; 不知道 sends an empty answer for the default', async () => {
@@ -96,6 +103,42 @@ describe('ProposalPanel', () => {
       scan: [{ id: 'P1', title: 'DPR', url: null, year: 2020 }],
     }))
     expect(screen.queryByTestId('scan-landscape')).not.toBeInTheDocument()
+    expect(onAsk).not.toHaveBeenCalled()
+  })
+
+  it('converge empty contract shows 起草研究契约 and auto-asks once', () => {
+    const onAsk = renderPanel(base({ stage: 'converge', gate: { ok: false, reason: '研究问题草案还没写进契约' } }))
+    expect(screen.getByTestId('draft-contract')).toHaveTextContent('起草研究契约')
+    expect(onAsk).toHaveBeenCalledWith(DRAFT_CONTRACT_ASK)
+    onAsk.mockClear()
+    fireEvent.click(screen.getByTestId('draft-contract'))
+    expect(onAsk).toHaveBeenCalledWith(DRAFT_CONTRACT_ASK)
+  })
+
+  it('vet empty directions shows 提出候选方向 and auto-asks once', () => {
+    const onAsk = renderPanel(base({ stage: 'vet', gate: { ok: false, reason: '还没选定一个方向' } }))
+    expect(screen.getByTestId('propose-directions')).toHaveTextContent('提出候选方向')
+    expect(onAsk).toHaveBeenCalledWith(PROPOSE_DIRECTIONS_ASK)
+  })
+
+  it('contract with RQ but no tasks shows 拆成研究任务 and auto-asks once', () => {
+    const onAsk = renderPanel(base({
+      stage: 'contract',
+      gate: { ok: false, reason: '已是最后一步：确认契约并派生任务' },
+      contract: {
+        research_question: '小模型 RAG 能否追上大模型？',
+        scope: [], inclusion_criteria: [], exclusion_criteria: [], success_criteria: [],
+        assumptions: [], unknowns: [], must_cover: [],
+      },
+    }))
+    expect(screen.getByTestId('propose-tasks')).toHaveTextContent('拆成研究任务')
+    expect(onAsk).toHaveBeenCalledWith(PROPOSE_TASKS_ASK)
+  })
+
+  it('intake empty has no stage kickoff auto-ask (chat starters own that)', () => {
+    const onAsk = renderPanel(base({ stage: 'intake' }))
+    expect(screen.queryByTestId('scan-landscape')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('draft-contract')).not.toBeInTheDocument()
     expect(onAsk).not.toHaveBeenCalled()
   })
 })
