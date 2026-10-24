@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, BookOpen, CheckCircle2, ExternalLink, FileSignature, ListChecks, Map as MapIcon, Radar, Sparkles, Undo2 } from 'lucide-react'
+import { ArrowRight, BookOpen, CheckCircle2, ExternalLink, FileSignature, GraduationCap, ListChecks, Map as MapIcon, Radar, Sparkles, Undo2 } from 'lucide-react'
+
+import { useQueryClient } from '@tanstack/react-query'
 
 import { useProposalAction } from '@/api/proposals'
-import { notebookErrorText } from '@/api/notebooks'
+import { notebookErrorText, notebookKeys } from '@/api/notebooks'
 import { routePaths } from '@/app/routePaths'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import type { CheckpointResult, LandscapeLabel, ProposalQuestion, ProposalStage, ProposalView, ResearchContract } from '@/types/proposal'
@@ -69,12 +71,17 @@ export interface ProposalPanelProps {
 
 export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps) {
   const action = useProposalAction(view.conversation_id)
+  const qc = useQueryClient()
   const [mapOpen, setMapOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const run = async (a: Parameters<typeof action.mutateAsync>[0]) => {
     setError(null)
     try {
-      return await action.mutateAsync(a)
+      const next = await action.mutateAsync(a)
+      if (a.type === 'guidedOffer' && a.decision === 'accept') {
+        void qc.invalidateQueries({ queryKey: notebookKeys.settings(view.conversation_id) })
+      }
+      return next
     } catch (e) {
       setError(notebookErrorText(e, '操作没有成功，请重试。'))
       return undefined
@@ -112,6 +119,7 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
       </header>
       <div className="mo-nb-col-body mo-pr-body">
         {error ? <p role="alert" className="mo-pr-error">{error}</p> : null}
+        <GuidedOfferCard view={view} busy={pending} onResolve={(decision) => void run({ type: 'guidedOffer', decision })} />
         {earlier ? (
           <div className="mo-pr-banner">
             <span>这是已完成的阶段。</span>
@@ -324,6 +332,32 @@ function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel }: {
           </div>
         </div>
       ))}
+    </section>
+  )
+}
+
+function GuidedOfferCard({ view, busy, onResolve }: {
+  view: ProposalView
+  busy: boolean
+  onResolve: (decision: 'accept' | 'decline') => void
+}) {
+  const offer = view.guided_offer
+  if (!offer || offer.status !== 'pending') return null
+  return (
+    <section className="mo-pr-guided-offer" aria-label="引导学习确认" data-testid="guided-offer-card">
+      <div className="mo-pr-guided-offer-icon" aria-hidden="true"><GraduationCap /></div>
+      <div className="mo-pr-guided-offer-body">
+        <strong>{offer.prompt_zh || `检测到基础缺口「${offer.topic}」，是否进入引导学习？`}</strong>
+        {offer.reason ? <p>{offer.reason}</p> : <p>进入后按路线一步步补「{offer.topic}」；也可以先留在开题对话里继续问。</p>}
+        <div className="mo-pr-guided-offer-actions">
+          <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={() => onResolve('accept')}>
+            进入引导学习
+          </button>
+          <button type="button" className="ui-btn ui-btn--ghost" disabled={busy} onClick={() => onResolve('decline')}>
+            先留在开题对话
+          </button>
+        </div>
+      </div>
     </section>
   )
 }

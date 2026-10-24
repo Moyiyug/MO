@@ -24,6 +24,14 @@ import { maskTaskIds, notebookTitle, relativeTime } from './notebookText'
 
 type SortKey = 'recent' | 'title'
 
+
+/** kind=proposal is canonical; title「开题：」covers any legacy row missing kind. */
+function isProposalNotebook(item: NotebookSummary): boolean {
+  if (item.kind === 'proposal') return true
+  const title = (item.title || '').trim()
+  return title.startsWith('开题：') || title.startsWith('开题:')
+}
+
 const TONES = ['tone-blue', 'tone-violet', 'tone-teal', 'tone-amber', 'tone-rose', 'tone-green']
 
 export function NotebookListView() {
@@ -39,7 +47,8 @@ export function NotebookListView() {
     [taskOptions.data],
   )
   const items = useMemo(() => {
-    const list = [...(notebooks.data?.items ?? [])]
+    // 开题 is only under /proposals (sidebar). Never mix into notebook home grid/list/search/sort.
+    const list = [...(notebooks.data?.items ?? [])].filter((item) => !isProposalNotebook(item))
     if (sort === 'title') list.sort((a, b) => notebookTitle(a.title, titleById).localeCompare(notebookTitle(b.title, titleById), 'zh-CN'))
     return list
   }, [notebooks.data, sort, titleById])
@@ -113,7 +122,7 @@ function NotebookCard({ item, titleById }: { item: NotebookSummary; titleById: R
         <span className="mo-nb-card-icon">{item.task_titles.length ? <ScrollText aria-hidden="true" /> : <FolderGit2 aria-hidden="true" />}</span>
         <b className="mo-nb-card-title">{title}</b>
         <small className="mo-nb-card-meta">
-          {item.kind === 'proposal' ? '开题 · ' : ''}{relativeTime(item.updated_at)} · {item.source_count} 个来源{item.note_count ? ` · ${item.note_count} 条笔记` : ''}
+          {relativeTime(item.updated_at)} · {item.source_count} 个来源{item.note_count ? ` · ${item.note_count} 条笔记` : ''}
         </small>
         {topics.length ? (
           <span className="mo-nb-card-topics">

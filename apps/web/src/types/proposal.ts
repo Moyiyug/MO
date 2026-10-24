@@ -55,6 +55,15 @@ export interface BackgroundGap {
   origin: string
 }
 
+export interface GuidedOffer {
+  status: 'pending' | 'accepted' | 'declined'
+  topic: string
+  reason?: string
+  node_id?: string | null
+  gap_id?: string | null
+  prompt_zh?: string
+}
+
 export type MapEdgeKind = 'prereq' | 'related' | 'parallel'
 
 export interface MapEdge {
@@ -141,6 +150,7 @@ export interface ProposalView {
   scan: ScanItem[]
   landscape: LandscapeItem[]
   gaps: BackgroundGap[]
+  guided_offer?: GuidedOffer | null
   knowledge_map: KnowledgeMapData
   directions: Direction[]
   chosen_direction: string | null
