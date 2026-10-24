@@ -8,6 +8,7 @@ import { LoaderBlock } from '@/components/ui/loading'
 import type { ProposalSummary } from '@/types/proposal'
 
 import { ProposalCard } from './ProposalCard'
+import { ProposalClothReveal } from './ProposalClothReveal'
 import { STAGE_ZH, displayTitle } from './proposalDisplay'
 
 export function ProposalHistoryView() {
@@ -29,6 +30,7 @@ export function ProposalHistoryView() {
   const open = (p: ProposalSummary) => navigate(routePaths.agent.conversation(p.conversation_id))
 
   return (
+    <ProposalClothReveal>
     <div className="mo-pr-history">
       <header className="mo-pr-history-bar">
         <Link to={routePaths.proposals()} className="mo-pr-history-back">
@@ -59,5 +61,6 @@ export function ProposalHistoryView() {
         </ul>
       </main>
     </div>
+    </ProposalClothReveal>
   )
 }
