@@ -21,8 +21,8 @@ export function ProposalCard({
       className={variant === 'float' ? 'mo-pr-float-card' : 'mo-pr-grid-card'}
       onClick={() => onOpen(p)}
     >
-      <strong>{title}</strong>
-      {variant === 'grid' && summary ? <small className="mo-pr-card-summary">{summary}</small> : null}
+      <strong className="mo-pr-card-title">{title}</strong>
+      {variant === 'grid' ? <small className="mo-pr-card-summary">{summary}</small> : null}
       <span className="mo-pr-card-meta">
         <span className="mo-pr-tag">{STAGE_ZH[p.stage as ProposalStage]}</span>
         <time dateTime={String(p.updated_at)}>{relativeTime(p.updated_at)}</time>
