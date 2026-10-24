@@ -39,6 +39,10 @@ const lazyProposalListRoute = async () => ({
   Component: (await import('./routes/ProposalListRoute')).ProposalListRoute,
 })
 
+const lazyProposalHistoryRoute = async () => ({
+  Component: (await import('./routes/ProposalHistoryRoute')).ProposalHistoryRoute,
+})
+
 const lazyWelcomeRoute = async () => ({
   Component: (await import('./routes/WelcomeRoute')).WelcomeRoute,
 })
@@ -113,6 +117,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: 'proposals',
         lazy: lazyProposalListRoute,
+      },
+      {
+        path: 'proposals/history',
+        lazy: lazyProposalHistoryRoute,
       },
       {
         id: 'agent-workspace',
