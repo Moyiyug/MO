@@ -147,6 +147,26 @@ class ProposalGapArgs(_LearningMutation):
     reason: str = Field(default="", max_length=200)
 
 
+class ProposalTeachArgs(_LearningMutation):
+    topic: str = Field(default="", max_length=80, description="Concept to teach; optional if node_id/gap_id given")
+    node_id: str | None = Field(default=None, max_length=20, description="Knowledge-map node id")
+    gap_id: str | None = Field(default=None, max_length=20, description="Background gap id")
+
+
+class ProposalAnalogyArgs(_LearningMutation):
+    topic: str = Field(default="", max_length=80)
+    node_id: str | None = Field(default=None, max_length=20)
+    gap_id: str | None = Field(default=None, max_length=20)
+    domain: str = Field(default="", max_length=40, description="Everyday domain for the analogy, e.g. 图书馆 / 快递")
+
+
+class ProposalGuidedOfferArgs(_LearningMutation):
+    topic: str = Field(min_length=1, max_length=80, description="Foundational topic the user should learn guided")
+    reason: str = Field(default="", max_length=200, description="Why a gap was detected")
+    node_id: str | None = Field(default=None, max_length=20)
+    gap_id: str | None = Field(default=None, max_length=20)
+
+
 class ProposalMapQuestion(BaseModel):
     stem: str = Field(min_length=2, max_length=400)
     options: list[str] = Field(min_length=2, max_length=5)
@@ -389,6 +409,9 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("proposal.label_landscape", ProposalLabelArgs, "low", True, "Stage landscape/converge: mark a method-family card interested/irrelevant/confusing (mentor can do this; sidebar click optional)"),
         ("proposal.flag_background_gap", ProposalGapArgs, "low", True, "Note a concept the user seems not to know (background gap)"),
         ("proposal.build_knowledge_map", ProposalMapArgs, "low", True, "Build a 3-8 node DAG knowledge map (multi-parent prereqs + related/parallel edges + optional cluster). Each node needs one diagnostic question. Prefer a graph, not a single chain. User answers in the map; never grade in chat"),
+        ("proposal.teach_concept", ProposalTeachArgs, "low", True, "开题 only: get a teaching scaffold for one foundational concept (from KM/gap/topic). Then write a short tutor reply in chat; never grade"),
+        ("proposal.give_analogy", ProposalAnalogyArgs, "low", True, "开题 only: get an analogy brief for one concept, then reply with one concrete metaphor"),
+        ("proposal.propose_guided_learning", ProposalGuidedOfferArgs, "low", True, "开题 only: propose entering 引导学习 for a foundational gap. Shows a confirm card; does NOT navigate. User must approve; on decline stay in 开题 chat"),
         ("proposal.propose_directions", ProposalDirectionsArgs, "low", True, "Stage vet ONLY: propose candidate research directions (count capped by depth). Not for landscape/converge"),
         ("proposal.critique_direction", ProposalCritiqueArgs, "low", True, "Stage vet: add one critique to a direction; novelty/contrarian critiques must cite P#/L# evidence"),
         ("proposal.choose_direction", ProposalChooseArgs, "low", True, "Stage vet: record the direction the USER chose"),

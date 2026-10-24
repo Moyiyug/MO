@@ -84,3 +84,52 @@ def test_force_advance_dumps_open_critiques(service):
     assert out["stage"] == "contract"
     unknowns = svc.require(cid).state["contract"]["unknowns"]
     assert any("强制推进" in u for u in unknowns)
+
+
+def test_teach_and_analogy_from_gap(service):
+    svc, cid = service
+    svc.record_intake(cid, motivation="动机")
+    gap = svc.flag_background_gap(cid, "注意力", "用户问什么是 attention")
+    teach = svc.teach_concept(cid, gap_id=gap["id"])
+    assert teach["topic"] == "注意力"
+    assert "reply_shape" in teach
+    analogy = svc.give_analogy(cid, topic="注意力", domain="图书馆")
+    assert "图书馆" in analogy["reply_shape"]
+
+
+def test_guided_offer_requires_user_resolve(service):
+    svc, cid = service
+    svc.record_intake(cid, motivation="动机")
+    offer = svc.propose_guided_learning(cid, topic="Transformer", reason="基础缺口")
+    assert offer["status"] == "pending"
+    assert "确认" in (offer.get("prompt_zh") or "") or "引导学习" in (offer.get("prompt_zh") or "")
+    row = svc.require(cid)
+    assert row.state["guided_offer"]["status"] == "pending"
+    declined = svc.resolve_guided_offer(cid, "decline")
+    assert declined["status"] == "declined"
+    assert declined["guided"] is False
+    assert svc.require(cid).state["guided_offer"]["status"] == "declined"
+    # Propose again then accept flips guided settings
+    svc.propose_guided_learning(cid, topic="自注意力")
+    accepted = svc.resolve_guided_offer(cid, "accept")
+    assert accepted["status"] == "accepted"
+    assert accepted["guided"] is True
+    from mo_api.services.notebook_service import NotebookService
+    settings = NotebookService(svc.session).get_settings(cid)
+    assert settings.guided is True
+    assert "自注意力" in settings.goal
+
+
+def test_learn_tools_listed_every_stage():
+    from mo_api.services.proposal_service import STAGE_TOOLS, _LEARN_TOOLS
+    for stage, tools in STAGE_TOOLS.items():
+        for name in _LEARN_TOOLS:
+            assert name in tools, stage
+
+
+def test_notebook_list_excludes_proposals(service):
+    svc, cid = service
+    from mo_api.services.notebook_service import NotebookService
+    page = NotebookService(svc.session).list_notebooks(limit=200)
+    assert all(getattr(i, "kind", None) != "proposal" for i in page.items)
+    assert all(i.id != cid for i in page.items)

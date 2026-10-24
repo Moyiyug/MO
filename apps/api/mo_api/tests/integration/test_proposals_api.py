@@ -24,7 +24,13 @@ async def test_proposal_full_flow(client, engine, monkeypatch) -> None:
     cid = created.json()["conversation_id"]
     assert created.json()["stage"] == "intake"
     nb = await client.get("/api/notebooks")
-    assert any(i["id"] == cid and i["kind"] == "proposal" for i in nb.json()["items"])
+    # Notebook home must not list 开题; they only appear via /api/proposals.
+    assert all(i.get("kind") != "proposal" for i in nb.json()["items"])
+    assert all(i["id"] != cid for i in nb.json()["items"])
+    props = await client.get("/api/proposals")
+    assert props.status_code == 200
+    prop_items = props.json() if isinstance(props.json(), list) else props.json().get("items", [])
+    assert any(p.get("conversation_id") == cid for p in prop_items)
 
     async def call(action, args):
         with Session(engine) as s:
