@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProposalView } from '@/types/proposal'
 
-import { ProposalPanel } from './ProposalPanel'
+import { ProposalPanel, SCAN_LANDSCAPE_ASK, resetLandscapeAutoScanForTests } from './ProposalPanel'
 
 vi.mock('@xyflow/react', () => ({
   ReactFlowProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -36,7 +36,7 @@ function renderPanel(view: ProposalView, onAsk = vi.fn()) {
   return onAsk
 }
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); resetLandscapeAutoScanForTests() })
 
 describe('ProposalPanel', () => {
   it('submits frontier answers; 不知道 sends an empty answer for the default', async () => {
@@ -76,5 +76,26 @@ describe('ProposalPanel', () => {
     expect(await screen.findByText(/你的答案：人工神经网络；正确答案：近似最近邻/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /让 Agent 讲解/ }))
     expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('我的答案：人工神经网络'), { explain: true })
+  })
+
+  it('landscape empty state shows 扫描全景 and clicking it asks the agent', () => {
+    const onAsk = renderPanel(base({ stage: 'landscape' }))
+    const btn = screen.getByTestId('scan-landscape')
+    expect(btn).toHaveTextContent('扫描全景')
+    // auto-scan also fires once on mount
+    expect(onAsk).toHaveBeenCalledWith(SCAN_LANDSCAPE_ASK)
+    onAsk.mockClear()
+    fireEvent.click(btn)
+    expect(onAsk).toHaveBeenCalledWith(SCAN_LANDSCAPE_ASK)
+  })
+
+  it('does not auto-scan when landscape already has items', () => {
+    const onAsk = renderPanel(base({
+      stage: 'landscape',
+      landscape: [{ id: 'L1', family: '检索', title: 'Dense retrieval', summary: '', refs: [], label: null }],
+      scan: [{ id: 'P1', title: 'DPR', url: null, year: 2020 }],
+    }))
+    expect(screen.queryByTestId('scan-landscape')).not.toBeInTheDocument()
+    expect(onAsk).not.toHaveBeenCalled()
   })
 })

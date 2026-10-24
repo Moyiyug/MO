@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, BookOpen, CheckCircle2, ExternalLink, FileSignature, Map as MapIcon, Sparkles, Undo2 } from 'lucide-react'
+import { ArrowRight, BookOpen, CheckCircle2, ExternalLink, FileSignature, Map as MapIcon, Radar, Sparkles, Undo2 } from 'lucide-react'
 
 import { useProposalAction } from '@/api/proposals'
 import { notebookErrorText } from '@/api/notebooks'
@@ -11,6 +11,13 @@ import type { CheckpointResult, LandscapeLabel, ProposalQuestion, ProposalStage,
 import { KnowledgeMap } from './KnowledgeMap'
 
 const STAGE_ORDER: ProposalStage[] = ['intake', 'landscape', 'converge', 'vet', 'contract']
+/** Chat text that kicks off the landscape scan agent turn (button + auto-start). */
+export const SCAN_LANDSCAPE_ASK = '先扫一遍全景'
+
+/** Once per conversation in this tab session — remount must not re-fire auto-scan. */
+const landscapeAutoScanStarted = new Set<string>()
+/** @internal vitest only */
+export function resetLandscapeAutoScanForTests() { landscapeAutoScanStarted.clear() }
 const LABELS: { value: LandscapeLabel; text: string }[] = [
   { value: 'interested', text: '感兴趣' },
   { value: 'irrelevant', text: '不相关' },
@@ -46,6 +53,18 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
   const earlier = STAGE_ORDER.indexOf(viewing) < STAGE_ORDER.indexOf(view.stage)
   const nodes = view.knowledge_map?.nodes ?? []
   const mapEdges = view.knowledge_map?.edges
+  const needsLandscapeScan = !view.landscape.length && !view.scan.length
+  // Auto-start the first landscape scan once when the user lands on an empty 全景 stage.
+  const autoScanArmed = useRef(false)
+  useEffect(() => {
+    if (!isCurrent || viewing !== 'landscape' || !needsLandscapeScan) return
+    if (pending || view.frontier?.open) return
+    const key = view.conversation_id
+    if (landscapeAutoScanStarted.has(key) || autoScanArmed.current) return
+    landscapeAutoScanStarted.add(key)
+    autoScanArmed.current = true
+    onAsk(SCAN_LANDSCAPE_ASK)
+  }, [isCurrent, viewing, needsLandscapeScan, pending, view.frontier?.open, view.conversation_id, onAsk])
 
   return (
     <aside className="mo-nb-col mo-pr-panel" aria-label="开题面板">
@@ -74,7 +93,8 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
 
         {viewing === 'intake' ? <IntakeView view={view} /> : null}
         {viewing === 'landscape' ? (
-          <LandscapeWall view={view} busy={pending} onLabel={(itemId, label) => void run({ type: 'label', itemId, label })} />
+          <LandscapeWall view={view} busy={pending} isCurrent={isCurrent} onAsk={onAsk}
+            onLabel={(itemId, label) => void run({ type: 'label', itemId, label })} />
         ) : null}
         {viewing === 'landscape' || viewing === 'converge' ? (
           <GapsView view={view} onOpenMap={() => setMapOpen(true)} onAsk={onAsk} />
@@ -180,9 +200,23 @@ function IntakeView({ view }: { view: ProposalView }) {
   )
 }
 
-function LandscapeWall({ view, busy, onLabel }: { view: ProposalView; busy: boolean; onLabel: (id: string, l: LandscapeLabel | null) => void }) {
+function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel }: {
+  view: ProposalView; busy: boolean; isCurrent: boolean
+  onAsk: (text: string) => void; onLabel: (id: string, l: LandscapeLabel | null) => void
+}) {
   if (!view.landscape.length) {
-    return <p className="mo-pr-empty">Agent 会先扫描这个领域，再把代表工作按方法族摆在这里。你可以在对话里让它“先扫一遍全景”。</p>
+    const canScan = isCurrent && !busy
+    return (
+      <div className="mo-pr-empty-cta" role="status">
+        <p>Agent 会先扫描这个领域，再把代表工作按方法族摆在这里。</p>
+        <button type="button" className="ui-btn ui-btn--primary" disabled={!canScan}
+          data-testid="scan-landscape"
+          onClick={() => onAsk(SCAN_LANDSCAPE_ASK)}>
+          <Radar aria-hidden="true" />扫描全景
+        </button>
+        {!isCurrent ? <p className="mo-pr-hint">回到当前阶段后才能扫描。</p> : null}
+      </div>
+    )
   }
   const families = [...new Set(view.landscape.map((i) => i.family))]
   const scan = Object.fromEntries(view.scan.map((s) => [s.id, s]))
