@@ -155,4 +155,32 @@ describe('ProposalPanel', () => {
     expect(screen.queryByTestId('draft-contract')).not.toBeInTheDocument()
     expect(onAsk).not.toHaveBeenCalled()
   })
+
+  it('shows guided offer soft-gate and declines stay in 开题 chat', async () => {
+    const view = base({
+      stage: 'landscape',
+      guided_offer: {
+        status: 'pending',
+        topic: '注意力',
+        reason: '用户连 attention 是什么都不清楚',
+        prompt_zh: '检测到基础缺口「注意力」，是否进入引导学习？',
+      },
+    })
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/guided-offer')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { decision: string }
+        expect(body.decision).toBe('decline')
+        return new Response(JSON.stringify({ ...view, guided_offer: { ...view.guided_offer!, status: 'declined' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify(view), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderPanel(view)
+    expect(screen.getByTestId('guided-offer-card')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '先留在开题对话' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/guided-offer'))).toBe(true))
+  })
 })

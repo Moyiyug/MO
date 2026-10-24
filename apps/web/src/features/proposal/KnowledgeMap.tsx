@@ -128,10 +128,13 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
       type: 'knowledge',
       position: pos[n.id] ?? { x: 0, y: 0 },
       data: { node: n, selected: n.id === selectedId },
-      // Explicit size so MiniMap can paint custom nodes (RF needs width/height).
+      // RF12 MiniMap reads measured ?? width ?? initialWidth; set all so nodes paint before measure.
       width: KM_NODE_W,
       height: KM_NODE_H,
+      initialWidth: KM_NODE_W,
+      initialHeight: KM_NODE_H,
       style: { width: KM_NODE_W, height: KM_NODE_H },
+      measured: { width: KM_NODE_W, height: KM_NODE_H },
     })),
     [nodes, pos, selectedId],
   )
@@ -203,13 +206,17 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
           <Background gap={20} size={1.2} color="var(--m3-outline-variant)" />
           <Controls showInteractive={false} position="bottom-left" />
           <MiniMap
+            key={layoutToken}
             pannable
             zoomable
             position="bottom-right"
             className="mo-km-minimap"
             ariaLabel="知识地图缩略图"
+            // Must match CSS box — class-only size leaves SVG at 200×150 and clips/skews the map.
+            style={{ width: 168, height: 120 }}
+            offsetScale={2}
             bgColor="var(--ui-surface, #fff)"
-            maskColor="rgba(47, 79, 208, 0.12)"
+            maskColor="rgba(47, 79, 208, 0.10)"
             nodeStrokeColor="#ffffff"
             nodeStrokeWidth={2}
             nodeBorderRadius={6}
