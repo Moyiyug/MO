@@ -1107,6 +1107,7 @@ class NotebookService:
                 "response_length": payload.response_length,
                 "guided": payload.guided,
                 **({"lens": payload.lens} if "lens" in payload.model_fields_set else {}),
+                **({"thinking": payload.thinking} if payload.thinking is not None else {}),
             }
         )
         return self._save_settings(notebook_id, current, merged, expected, exists)

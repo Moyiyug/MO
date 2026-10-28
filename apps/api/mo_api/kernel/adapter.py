@@ -60,6 +60,10 @@ class KernelModelClient:
     async def select_skill(self, messages, skills):
         return await self.inner.select_skill(messages, skills)
 
+    @property
+    def last_reasoning(self):
+        return getattr(self.inner, "last_reasoning", None)
+
     async def complete(self, messages, tools, **kwargs):
         rt = self.runtime
         digest = tools_hash(tools)
@@ -75,7 +79,10 @@ class KernelModelClient:
             "turn_id": rt.current_turn_id, "toolset_hash": digest, "tool_drift": drift,
             "messages": len(messages), "tool_choice": kwargs.get("tool_choice", "auto"),
             "prefix_hash": _prefix_hash(messages)}, rt.current_session_id))
-        if "need_reasoning" in kwargs and rt.kernel_active and flow_enabled("frozen_tools"):
+        # An explicit user level is an explicit mode switch (dsh model/selection change); only the
+        # per-skill auto default is pinned to the conversation's first mode.
+        if ("need_reasoning" in kwargs and "thinking_level" not in kwargs
+                and rt.kernel_active and flow_enabled("frozen_tools")):
             kwargs["need_reasoning"] = sticky_reasoning_mode(messages, kwargs["need_reasoning"])
         reply = await self.inner.complete(messages, tools, **kwargs)
         await rt.hooks.emit(Event("assistant/message", {

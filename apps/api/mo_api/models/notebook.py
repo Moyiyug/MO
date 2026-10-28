@@ -158,6 +158,9 @@ _Focus = Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)
 _Level = Literal["beginner", "intermediate", "expert"]
 _ChatMode = Literal["default", "tutor"]
 _ResponseLength = Literal["shorter", "default", "longer"]
+# dsh-style reasoning effort for agent turns. auto = per-skill default (fast unless the skill
+# needs deep reasoning); off/low/high/max map to DeepSeek thinking disabled / effort low|high|max.
+ThinkingChoice = Literal["auto", "off", "low", "high", "max"]
 
 
 class NotebookSettings(BaseModel):
@@ -175,6 +178,8 @@ class NotebookSettings(BaseModel):
     # Guided learning view is open: chat turns use the guided-tutor skill (no skill routing).
     guided: bool = False
     lens: Lens = NOTEBOOK_LENS_DEFAULT
+    # Sticky per conversation: changing it re-bills the history once (cache miss).
+    thinking: ThinkingChoice = "auto"
 
 
 class NotebookSettingsResponse(NotebookSettings):
@@ -195,6 +200,7 @@ class NotebookSettingsPatch(BaseModel):
     response_length: _ResponseLength | None = None
     guided: bool | None = None
     lens: Lens | None = None
+    thinking: ThinkingChoice | None = None
     expected_revision: int = Field(ge=0)
 
     @model_validator(mode="after")
@@ -220,6 +226,7 @@ class NotebookSettingsPut(BaseModel):
     response_length: _ResponseLength = "default"
     guided: bool = False
     lens: Lens | None = None
+    thinking: ThinkingChoice | None = None
     expected_revision: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")

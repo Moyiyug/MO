@@ -37,6 +37,7 @@ from .skills.catalog import SkillCatalog
 from .tools.contracts import AgentToolContext, AgentToolDefinition
 from .tools.registry import AgentToolRegistry, sanitize_summary
 
+_REASONING_SHOW_CHARS = 6000
 _REASONING_KEEP_CHARS = 6000
 # A sentence about missing / planned / hypothetical reproduction ("报告缺少实测数据", "需要复现")
 # does not assert that a run succeeded (eval qa04, rd02, m01).
@@ -864,13 +865,16 @@ class AgentTurnRuntime:
                 allowed_definitions = self._wire_definitions(skill, visible, switched_skill)
                 self.repository.begin_model_operation(turn_id, kind="complete")
                 try:
+                    choice = self._thinking_choice(turn.conversation_id)
+                    level_kw = {} if choice == "auto" else {"thinking_level": choice}
                     reply = await self.model.complete(
                         self._model_messages(turn, visible),
                         allowed_definitions,
-                        need_reasoning=skill.id in {
+                        need_reasoning=(choice != "off") if choice != "auto" else skill.id in {
                             "research-design",
                             "report-critic",
                         },
+                        **level_kw,
                         long_context=skill.id in {
                             "evidence-qa",
                             "research-design",
@@ -886,6 +890,7 @@ class AgentTurnRuntime:
                 self.repository.finish_model_operation(
                     turn_id, status="completed"
                 )
+                self._show_reasoning(turn_id)
                 normalized = (
                     reply
                     if isinstance(reply, AgentModelTurn)
@@ -1636,6 +1641,7 @@ class AgentTurnRuntime:
         except _ClaimGateError as exc:
             return self._fail(turn_id, exc.code)
         content = self._with_page_mentions(turn.conversation_id, content)
+        self._meta_turn_id = turn_id
         message = self.repository.append_message(
             turn.conversation_id,
             role=MessageRole.ASSISTANT,
@@ -1886,6 +1892,9 @@ class AgentTurnRuntime:
                 }
                 for claim in reply.claims
             ]
+        shown = getattr(self, "_shown_reasoning", {}).get(getattr(self, "_meta_turn_id", None) or "")
+        if shown:
+            meta["reasoning"] = shown[-8:]
         if self.notebook is not None:
             refs = [ref for group in _S_REF.findall(content or "") for ref in _SPLIT.split(group)]
             if refs:
@@ -2184,6 +2193,15 @@ class AgentTurnRuntime:
                     logging.getLogger(__name__).warning("TURN_CONTEXT_PERSIST_FAILED turn=%s", turn.id)
         return {**cached, "_stable": stable}
 
+    def _thinking_choice(self, conversation_id: str) -> str:
+        """User-selected reasoning effort (dsh reasoningEffort), sticky per conversation."""
+        if self.notebook is None:
+            return "auto"
+        try:
+            return str(getattr(self.notebook.get_settings(conversation_id), "thinking", "auto") or "auto")
+        except Exception:
+            return "auto"
+
     def _guided_on(self, conversation_id: str) -> bool:
         if self.notebook is None:
             return False
@@ -2377,6 +2395,28 @@ class AgentTurnRuntime:
             return bool(self.notebook.enabled_chunks(conversation_id))
         except Exception:
             return True
+
+    def _show_reasoning(self, turn_id: str) -> None:
+        """Stream this step's thinking to the UI (folded "thinking/process" block) and keep it
+        for the final message's meta. Display only: never part of the model history."""
+        text = (getattr(self.model, "last_reasoning", None) or "").strip()
+        try:
+            setattr(self.model, "last_reasoning", None)
+        except Exception:  # noqa: BLE001 - read-only wrapper
+            pass
+        if not isinstance(text, str) or not text:
+            return
+        text = text[:_REASONING_SHOW_CHARS]
+        log = self.__dict__.setdefault("_shown_reasoning", {})
+        log.setdefault(turn_id, []).append(text)
+        try:
+            turn = self.repository.get_turn(turn_id)
+            self.repository.append_event(
+                turn.conversation_id, ConversationEventType.MODEL_STATUS,
+                {"kind": "reasoning", "turn_id": turn_id, "text": text},
+            )
+        except Exception:  # noqa: BLE001 - display only
+            return
 
     def _keep_reasoning(self, turn_id: str, reply: AgentModelTurn) -> None:
         """Store a thinking step's reasoning under its first provider call id (DeepSeek
