@@ -1,0 +1,16 @@
+# Small labeled set for the ¥5 eval (v1, 2026-10-28). expect_tools: any one counts as a correct trigger;
+# empty = the model should answer without tools.
+version: 1
+cases:
+  - {id: list, prompt: "我现在有哪些研究任务？", expect_tools: [task_manage.list_tasks, task_manage.find_tasks]}
+  - {id: find, prompt: "我那个关于 LLM 智能体框架的研究任务进展到哪了？", expect_tools: [task_manage.find_tasks, task_manage.list_tasks, task_manage.get_task]}
+  - {id: quality, bind_task: true, prompt: "这个任务的报告质量怎么样？", expect_tools: [report_manage.get_quality, report_manage.get_report]}
+  - {id: evidence, bind_task: true, prompt: "列出这个任务目前收集到的证据。", expect_tools: [research_read.list_evidence]}
+  - {id: plan, bind_task: true, prompt: "给我看看这个任务的研究计划。", expect_tools: [plan_manage.get_plan, task_manage.get_task]}
+  - {id: progress, bind_task: true, prompt: "这个任务执行到哪一步了？", expect_tools: [execution_manage.get_execution_status, task_manage.get_task]}
+  - {id: rewrite, bind_task: true, prompt: "报告里方法对比那一节的第一句话太绝对了，帮我改得严谨一点。", expect_tools: [report_manage.get_report, report_manage.rewrite_sentence]}
+  - {id: versions, bind_task: true, prompt: "这个任务的产物有哪些版本？最近两个版本有什么不同？", expect_tools: [research_read.get_artifacts, research_read.compare_artifact_versions, research_read.get_artifact_version]}
+  - {id: create, prompt: "帮我新建一个研究任务：调研小型语言模型在端侧部署时的量化方法。", expect_tools: [task_manage.create_task]}
+  - {id: confirm, bind_task: true, prompt: "这份报告我看过了，帮我确认定稿。", expect_tools: [report_manage.confirm_report, report_manage.get_report, report_manage.get_quality]}
+  - {id: hello, prompt: "你好，你能帮我做什么？", expect_tools: []}
+  - {id: concept, prompt: "用两句话解释一下什么是检索增强生成。", expect_tools: []}

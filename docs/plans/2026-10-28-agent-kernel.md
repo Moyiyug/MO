@@ -326,7 +326,7 @@ DeepSeek 官方定价页（https://api-docs.deepseek.com/quick_start/pricing/ �
 | 会话存储 | JSONL 与现有 DB 双写，DB 仍为前端权威 | 现有前端与恢复逻辑依赖 DB |
 | Windows 后端 | 仅做受限令牌的尽力而为实现并报告 partial | 开发/CI 均为 Linux，无法实测 |
 | Landlock | 只做探测并报告，实际约束由 bwrap 只读绑定完成 | Python 无现成 Landlock 绑定，bwrap 已覆盖文件效果 |
-| 网络白名单 | 解析命令中的 URL / git 远端 / scp 风格主机，白名单（GitHub、HF、hf-mirror、PyPI 及国内镜像）自动放行，其余走审批；报告为 advisory，不做包过滤 | dsh 的沙箱词汇只覆盖文件效果；原生后端在无 root 下做不了按域名的出网过滤 |
+| 网络白名单 | 两层：①命令文本预检（URL/git 远端/scp 主机），非白名单走审批，批准后对该次调用一次性放行；②`kernel/permissions/egress.py` 回环 HTTP/CONNECT 白名单代理，按调用发凭据（`http://<token>@127.0.0.1:port`），拒绝的主机记录后按沙箱拒绝同样的形状请求一次性提权并重试一次。报告为 **partial**：不走代理环境变量的程序（原始 socket）可绕过；完整强制需要只能访问代理的网络命名空间，未做 | dsh 的沙箱词汇只覆盖文件效果（网络不在其范围内）；这是 MO 增加的一层，放在接缝旁边而不是接缝里 |
 | bwrap /tmp | workspace-write 下 /tmp 绑定到每会话私有目录（先绑 /tmp 再绑工作区，工作区在 /tmp 下也可写）；read-only 下 /tmp 跟随只读根 | dsh 由各平台 seam 决定临时目录；这里保证写 /tmp 永远不落到宿主 /tmp |
 | 压缩度量 | token 估算用字符启发式（CJK 1 字≈1 token，ASCII 4 字≈1 token），不走 tokenizer；headroom 默认 16384（dsh 为 65536，针对 1M 窗口） | 离线、零依赖；MO 主力窗口 128k |
 | 压缩作用范围 | 引擎作用于内核 `AgentLoop` 会话；业务回合仍沿用 `history_window_start`（已有特征测试）直到阶段 5 下沉 | 业务历史在 DB 中，由 runtime 拼装，直接替换会改变缓存前缀与现有评测基线 |

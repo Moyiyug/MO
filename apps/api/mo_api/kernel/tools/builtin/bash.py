@@ -52,13 +52,47 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
     if shell is None:
         raise ToolError("SHELL_UNAVAILABLE", "No supported shell (bash/sh, or pwsh/powershell on Windows)")
     argv = shell_argv(shell, args.command)
-    res = await run_confined(argv, policy, provider, timeout_s=args.timeout_s, token=token)
+    egress = ctx.services.get("egress")
+    grant = ctx.services.pop("net_grant_once", None)
+    extra = tuple(grant[1]) if grant and grant[0] == ctx.call_id else ()
+
+    async def run(pol, hosts):
+        if egress is None:
+            return await run_confined(argv, pol, provider, timeout_s=args.timeout_s, token=token), []
+        tok = egress.open_call(hosts)
+        try:
+            r = await run_confined(argv, pol, provider, timeout_s=args.timeout_s, token=token, env=egress.env(tok))
+        finally:
+            used = egress.close_call(tok)
+        return r, sorted(set(used.denied))
+
+    res, blocked = await run(policy, extra)
+    approvals = ctx.services.get("approvals")
+    if blocked and res.outcome != "runner_failure":
+        # egress denial: same one-shot escalation shape as a sandbox denial
+        if approvals is None:
+            payload = _payload(res)
+            payload["network_blocked"] = blocked
+            return payload
+        outcome = await approvals.request(ApprovalRequest(
+            ctx.session_id, "bash", ctx.call_id,
+            f"Network whitelist blocked: {', '.join(blocked)}. Allow these hosts once and retry?",
+            "escalation", {"network": blocked, "command": args.command}))
+        if outcome != "allowed-once":
+            payload = _payload(res)
+            payload["network_blocked"] = blocked
+            payload["escalation"] = outcome
+            return payload
+        res, blocked = await run(policy, (*extra, *blocked))
+        payload = _payload(res, escalated_from=policy.mode)
+        if blocked:
+            payload["network_blocked"] = blocked
+        return payload
     if res.outcome == "runner_failure":
         raise ToolError("SANDBOX_RUNNER_FAILED", f"Sandbox runner failed before the command ran: {res.detail}",
                         resolution="This is an infrastructure problem, not a command error")
     if res.outcome != "denied":
         return _payload(res)
-    approvals = ctx.services.get("approvals")
     wider = MODES[min(MODES.index(policy.mode) + 1, len(MODES) - 1)]
     if approvals is None or wider == policy.mode:
         return _payload(res)
@@ -70,8 +104,7 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
         payload = _payload(res)
         payload["escalation"] = outcome
         return payload
-    retry = await run_confined(argv, state.resolve(ctx.session_id, override=wider), provider,
-                               timeout_s=args.timeout_s, token=token)
+    retry, _ = await run(state.resolve(ctx.session_id, override=wider), extra)
     return _payload(retry, escalated_from=policy.mode)
 
 

@@ -23,6 +23,7 @@ class PermissionGate:
         sandbox: SessionSandboxState | None = session.services.get("sandbox_state")
         if decision != "deny" and spec.effect == "write" and sandbox is not None and sandbox.mode == "read-only":
             decision, reason = "ask", "this session is read-only; writing needs approval"
+        hosts: list[str] = []
         if decision == "allow" and spec.effect == "exec":
             hosts = unlisted_hosts(str(arguments.get("command", "")))
             if hosts:
@@ -38,6 +39,8 @@ class PermissionGate:
         if outcome == "allowed-once":
             if sandbox is not None and sandbox.mode == "read-only" and spec.effect == "write":
                 session.services["write_grant_once"] = call.id
+            if hosts:  # one-shot egress grant for exactly this call (consumed by bash)
+                session.services["net_grant_once"] = (call.id, tuple(hosts))
             return None
         return ToolError("APPROVAL_" + outcome.upper().replace("-", "_"),
                          f"Not run: approval {outcome}",
