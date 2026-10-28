@@ -47,6 +47,7 @@ How you work
 - Detect, don't ask: use env_probe/repo_plan/dep_resolve/read/grep before asking anything. Ask the user (ask_user, max 3 cards, Chinese) only for what cannot be detected: dataset location or download consent, which experiment to reproduce when several exist, acceptable scale-down, credentials (secret card; you receive only a reference like cred:hf_token and pass it via run_and_verify env_refs), servers or resources only the user has.
 - Execute with run_and_verify (installs, smoke tests, experiments) and give each run concrete expectations (exit code, files, regex, metric names). Only verified runs are evidence. Use bash only for quick inspection.
 - Build the environment inside the workspace (.venv via uv or python -m venv). Never install globally, never sudo. Prefer CPU wheels when there is no GPU. Once .venv exists, PATH and VIRTUAL_ENV already point at it, so plain `python`/`pip` use the venv from any cwd.
+- Run scripts from the directory the README runs them from (usually the repo root): many repos use relative data paths like ./data or ../data. Use the cwd argument OR a `cd` in the command, never both. For several seeds keep outputs apart with flags or by redirecting logs (`> runs/seed1.log`), not by cd-ing into new folders.
 - On failure: read the diagnosis (or call classify_error), fix the root cause with the smallest change, record every change with fix_log (reason + rollback). Do not loop: after 3 failed attempts at the same error, change strategy or ask the user.
 - No GPU: scale down (fewer epochs/steps, data subset, smaller model) and say so; if even that is impossible, conclude blocked and name the hardware needed.
 - The user may give you new resources or instructions (a lab server, a mirror, a local dataset path, a different command). Follow them within the sandbox and approvals, and record them with fix_log kind=fact so they persist for this project.
@@ -89,6 +90,13 @@ WRAPUP = ("（提醒）本轮预算已用完。不要再调用其他工具，立
 _MUTATING = {"write", "edit", "run_and_verify", "fix_log", "fetch_asset", "ask_user", "repro_stage"}
 
 
+def _refused(run: "ReproRun") -> None:
+    """After several refused repeats the model is ignoring the hint: end the round and wrap up."""
+    run._refusals = getattr(run, "_refusals", 0) + 1
+    if run._refusals >= 4 and run.control is not None and run.control.token.reason is None:
+        run.control.token.cancel("doom_loop")
+
+
 def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
     """Refuse the 3rd identical call (same tool + args) with no state change in between (doom loop)."""
     inner = spec.handler
@@ -98,6 +106,7 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
             # A run that keeps failing with the exact same command/cwd is a doom loop too.
             key = "rv" + json.dumps(args.model_dump(), sort_keys=True, ensure_ascii=False, default=str)
             if run._repeat.get(key, 0) >= 2:
+                _refused(run)
                 raise ToolError("REPEATED_CALL", "这条命令已用相同参数失败 %d 次。" % run._repeat[key],
                                 resolution="先用 classify_error / bash 查清原因（注意 cwd 参数与命令里的 cd 不要叠加），"
                                            "改命令后再跑，或调用 repro_report / ask_user。")
@@ -114,6 +123,7 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
             n = run._repeat.get(key, 0) + 1
             run._repeat[key] = n
             if n >= 3:
+                _refused(run)
                 raise ToolError("REPEATED_CALL", "这次调用与之前完全相同（已第 %d 次），结果不会变化。" % n,
                                 resolution="换一种做法、进入下一阶段，或直接调用 repro_report / ask_user。")
         return await inner(ctx, args)
@@ -583,6 +593,7 @@ class ReproService:
         assert run.session is not None and run.hooks is not None
         run.status, run.error, run.stop = "running", None, None
         run.rounds += 1
+        run._refusals = 0
         run.control = TurnControl()
         run.session.services["cancel_token"] = run.control.token
         run._db_run()
@@ -599,9 +610,16 @@ class ReproService:
                 # The model ended the round without a verdict or a question: one nudge, same session/prefix.
                 run.note_event("nudge", "Agent 结束了本轮但没给结论，提醒它出报告或提问")
                 result = await loop.run(NUDGE)
-            if result.stop.startswith("limit:") and not run.verdict and not run.pending_questions():
-                # Budget ran out: a short wrap-up so the user still gets an honest, evidence-based report.
-                run.note_event("wrapup", f"本轮达到上限（{result.stop}），让 Agent 按已有证据收尾")
+            stuck = run.control.token.reason == "doom_loop"
+            if ((result.stop.startswith("limit:") or stuck or result.stop == "final")
+                    and not run.verdict and not run.pending_questions() and run.mode != "diagnose"
+                    or (stuck and not run.verdict)):
+                # Budget ran out / stuck in a loop / ignored the nudge: a short, tool-light wrap-up so the user
+                # still gets an honest, evidence-based report.
+                why = "反复重复同一调用" if stuck else result.stop
+                run.note_event("wrapup", f"本轮停止（{why}），让 Agent 按已有证据收尾")
+                run.control = TurnControl()
+                run.session.services["cancel_token"] = run.control.token
                 wrap = AgentLoop(run.session.services["provider"], run.session, hooks=run.hooks, control=run.control,
                                  gate=run.gate, limits=Limits(max_steps=3, max_cost_usd=0.03, wall_clock_s=300))
                 result = await wrap.run(WRAPUP)
@@ -615,7 +633,7 @@ class ReproService:
                 run.status = "done"
             elif result.stop == "cancelled" and reason == "user":
                 run.status = "cancelled"
-            elif result.stop.startswith("limit:"):
+            elif result.stop.startswith("limit:") or stuck:
                 run.status = "blocked"
                 run.note_event("limit", f"本轮达到上限（{result.stop}），可点“继续”接着跑")
             else:  # model answered without a verdict: treat as waiting for the user

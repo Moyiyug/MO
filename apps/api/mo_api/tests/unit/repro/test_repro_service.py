@@ -202,3 +202,16 @@ def test_repeat_guard_stops_identical_failing_runs():
         asyncio.run(rv.handler(None, A(cmd="bad")))
     for _ in range(3):
         asyncio.run(rv.handler(None, A(cmd="good")))  # successful reruns are fine
+
+
+def test_repeated_refusals_end_the_round():
+    from mo_api.kernel.control import TurnControl
+    from mo_api.repro.service import ReproRun, _refused
+
+    run = ReproRun.__new__(ReproRun)
+    run.control = TurnControl()
+    for _ in range(3):
+        _refused(run)
+    assert run.control.token.reason is None
+    _refused(run)
+    assert run.control.token.reason == "doom_loop"
