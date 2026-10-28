@@ -68,7 +68,7 @@ def main():
         rid = pg.url.rstrip("/").rsplit("/", 1)[-1]
         row["run_id"] = rid
         say("run", rid)
-        shot_q = False
+        shot_q = shot_a = False
         while True:
             run = api(f"/repro/runs/{rid}")
             if time.time() - t0 > BUDGET:
@@ -80,8 +80,8 @@ def main():
             if appr:
                 card = pg.get_by_test_id("repro-approval").first
                 card.wait_for(timeout=15000)
-                if not shot_q:
-                    pg.screenshot(path=f"{OUT}/{NAME}-approval.png")
+                if not shot_a:
+                    pg.screenshot(path=f"{OUT}/{NAME}-approval.png"); shot_a = True
                 say("approve:", appr[0]["reason"][:120])
                 card.get_by_role("button", name="允许一次").click()
                 row["approvals"] += 1
