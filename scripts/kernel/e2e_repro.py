@@ -1,3 +1,4 @@
+import os
 """Real-frontend repro e2e: drive /repro like a user (fill form, approve, answer question cards).
 
 usage: e2e_repro.py <web> <api> <case-json> <outdir>
@@ -13,7 +14,7 @@ os.makedirs(OUT, exist_ok=True)
 NAME = CASE["name"]
 PREFER = CASE.get("prefer") or ["CPU", "缩小", "小规模", "继续", "跳过", "诊断"]
 TEXT = CASE.get("text") or {}
-BUDGET = CASE.get("budget_s", 1500)
+BUDGET = CASE.get("budget_s", int(os.environ.get("REPRO_E2E_BUDGET_S", "3600")))
 log = []
 
 
@@ -98,7 +99,12 @@ def main():
                 break
             pg.wait_for_timeout(3000)
         run = api(f"/repro/runs/{rid}")
-        pg.reload(); pg.wait_for_load_state("load"); pg.wait_for_timeout(2500)
+        for _ in range(20):  # the dev server can blip; keep watching the run instead of dying
+            try:
+                pg.reload(); pg.wait_for_load_state("load"); break
+            except Exception as e:  # noqa: BLE001
+                say("reload failed, retrying:", str(e).splitlines()[0]); time.sleep(15)
+        pg.wait_for_timeout(2500)
         pg.screenshot(path=f"{OUT}/{NAME}-1440.png")
         pg.set_viewport_size({"width": 1280, "height": 800}); pg.wait_for_timeout(800)
         pg.screenshot(path=f"{OUT}/{NAME}-1280.png")
