@@ -215,3 +215,23 @@ def test_repeated_refusals_end_the_round():
     assert run.control.token.reason is None
     _refused(run)
     assert run.control.token.reason == "doom_loop"
+
+
+def test_remembered_answer_becomes_project_fact(tmp_path):
+    from mo_api.repro.service import ReproRun
+    from mo_api.storage.repro_memory_tables import MemoryAuditTable, MemoryItemTable
+
+    run = ReproRun.__new__(ReproRun)
+    run.id, run.project_id, run.workspace = "r1", "p1", tmp_path
+    added = []
+
+    class S:
+        def add(self, row):
+            added.append(row)
+
+    run._db = lambda fn: fn(S())
+    run._remember({"scope": "project", "project_id": "p1", "content": "数据在 data/cora"})
+    item = next(r for r in added if isinstance(r, MemoryItemTable))
+    assert (item.scope, item.scope_id, item.kind, item.source_ref) == ("project", "p1", "fact", "repro_run:r1")
+    assert any(isinstance(r, MemoryAuditTable) and r.item_id == item.id for r in added)
+    assert "data/cora" in (tmp_path / ".mo" / "facts.md").read_text(encoding="utf-8")

@@ -331,6 +331,7 @@ class ReproRun:
                 hook(item)
             except Exception:  # noqa: BLE001
                 log.debug("memory hook failed", exc_info=True)
+        self._db_memory(item)
         try:  # durable project facts travel with the workspace
             path = self.workspace / ".mo" / "facts.md"
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -376,6 +377,27 @@ class ReproRun:
                 s.commit()
         except Exception:  # noqa: BLE001
             log.debug("repro persist failed", exc_info=True)
+
+    def _db_memory(self, item: dict) -> None:
+        """Store a remembered answer as a long-term memory item (project fact / user preference) + audit row."""
+        import uuid
+
+        from ..storage.repro_memory_tables import MemoryAuditTable, MemoryItemTable
+
+        scope = item.get("scope") or "project"
+        content = str(item.get("content") or "").strip()
+        if not content:
+            return
+
+        def fn(s):
+            mid = uuid.uuid4().hex[:12]
+            row = MemoryItemTable(id=mid, scope=scope, scope_id=self.project_id if scope == "project" else None,
+                                  kind="preference" if scope == "user" else "fact", content=content[:2000],
+                                  source_ref=f"repro_run:{self.id}")
+            s.add(row)
+            s.add(MemoryAuditTable(id=uuid.uuid4().hex[:12], item_id=mid, action="create", actor="user",
+                                   after={"scope": scope, "content": content[:2000]}))
+        self._db(fn)
 
     def _db_project(self, **fields_) -> None:
         from datetime import datetime, timezone
