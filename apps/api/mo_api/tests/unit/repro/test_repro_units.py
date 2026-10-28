@@ -155,3 +155,34 @@ def test_shell_rules_cover_run_and_verify():
     assert t.decide("run_and_verify", "exec", {"cmd": "rm -rf / --no-preserve-root"})[0] == "deny"
     assert t.decide("run_and_verify", "exec", {"cmd": "sudo apt install x"})[0] == "ask"
     assert t.decide("run_and_verify", "exec", {"cmd": "python train.py"})[0] == "allow"
+
+
+def test_run_and_verify_anchors_leading_cd_at_repo_root(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import pytest
+
+    from mo_api.kernel.tools.schema import ToolError
+    from mo_api.repro import tools as T
+
+    seen = []
+
+    async def fake_bash(ctx, args):
+        seen.append(args.command)
+        return {"outcome": "failed", "exit_code": 1, "stdout": "",
+                "stderr": "FileNotFoundError: [Errno 2] No such file or directory: '../data/cora/cora.content'"}
+
+    monkeypatch.setattr(T, "bash_handler", fake_bash)
+    steps = []
+    run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="experiment", record=lambda e: None),
+                          begin_step=lambda *a: steps.append(a) or {}, end_step=lambda *a, **k: None)
+    ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c1", session_id="s")
+    (tmp_path / "sub").mkdir()
+    out = asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="cd sub && python x.py", cwd="sub")))
+    assert seen[-1] == "cd sub && python x.py"  # not "cd 'sub' && cd sub && ..."
+    assert any("忽略 cwd" in n for n in out["notes"])
+    out = asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="python x.py", cwd="sub")))
+    assert seen[-1] == "cd 'sub' && python x.py" and any("相对路径" in n for n in out["notes"])
+    with pytest.raises(ToolError):
+        asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="python x.py", cwd="nope")))

@@ -154,7 +154,8 @@ class Expect(BaseModel):
 
 class RunVerifyArgs(BaseModel):
     cmd: str = Field(description="command (bash on Linux/macOS, PowerShell on Windows)")
-    cwd: str = Field(".", description="workspace-relative directory")
+    cwd: str = Field(".", description="workspace-relative directory; default and recommended: the repo root. "
+                                      "Ignored when cmd itself starts with cd")
     timeout_s: float = Field(600, ge=1, le=1800)
     expect: Expect = Field(default_factory=Expect)
     env_refs: dict[str, str] = Field(default_factory=dict,
@@ -173,6 +174,10 @@ def _metrics(text: str, names: list[str]) -> dict[str, float]:
     return out
 
 
+_LEADING_CD = re.compile(r"^\s*(cd|pushd|Set-Location|sl)\s", re.I)
+_REL_PATH_ERR = re.compile(r"(No such file or directory|FileNotFoundError|cannot find the path)[^\n]*['\"]\.{1,2}[/\\]", re.I)
+
+
 async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     run = _run(ctx)
     ws = Path(ctx.workspace or ".")
@@ -188,6 +193,14 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
                 raise ToolError("CREDENTIAL_MISSING", f"{ref} 未保存", resolution="用 ask_user 的 secret 卡片向用户索取")
             env[var] = val
         ctx.services["exec_env_once"] = (ctx.call_id, env)
+    notes: list[str] = []
+    if _LEADING_CD.match(a.cmd) and a.cwd not in (".", "", "./"):
+        # cwd + a leading `cd` stack up (runs/x/runs/x...): anchor at the repo root and let the cmd's cd decide.
+        cwd = ws
+        notes.append(f"命令自带 cd，已忽略 cwd='{a.cwd}'，从仓库根目录执行")
+    if not cwd.is_dir():
+        raise ToolError("CWD_MISSING", f"工作目录不存在：{a.cwd}",
+                        resolution="不传 cwd（默认仓库根目录），或先建目录；输出请用参数/重定向分开，不要 cd 进新目录")
     rel = os.path.relpath(cwd, ws)
     if run.flow.os_name == "windows":
         command = a.cmd if rel == "." else f"Set-Location -LiteralPath '{rel}'; {a.cmd}"
@@ -225,6 +238,10 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     for key in ("network_blocked", "escalation", "escalated_from", "detail"):
         if key in result:
             payload[key] = result[key]
+    if not verified and rel != "." and _REL_PATH_ERR.search(out_text):
+        notes.append("报错是相对路径找不到：多数仓库按 README 从根目录运行，去掉 cwd 再试")
+    if notes:
+        payload["notes"] = notes
     if not verified:
         payload["diagnosis"] = errors.classify(out_text[-12_000:], a.cmd)
     run.end_step(step, exit_code=exit_code, verified=verified, outcome=result.get("outcome"), checks=checks,
