@@ -230,3 +230,32 @@ async def test_paper_metric_extraction_user():
     assert out["p1"]["metrics"] == {"accuracy": "92.1% (GLUE)", "params": "110M", "latency": None}
     assert out["p1"]["parsed"] and not out["p2"]["parsed"]
     assert out["p2"]["metrics"] == {"accuracy": None, "params": None, "latency": None}
+
+
+async def test_paper_metrics_use_paperqa_search_and_flag_unverified(tmp_path):
+    from mo_api.adapters.paper_research.base import PaperAnswer, PaperContext
+    from mo_api.adapters.paper_research.paperqa_adapter import PaperDoc
+
+    pdf = PaperDoc(path=str(tmp_path / "x.pdf"), docname="x", citation="x.pdf")
+    asked = []
+
+    class FakeQA:
+        async def query_papers(self, doc_paths, question, *, task_id, papers=None):
+            asked.append((doc_paths, question, papers[0].docname))
+            return PaperAnswer(answer="Top-1 is 81.3%.", contexts=[PaperContext(
+                text="Our model reaches 81.3% top-1 on ImageNet.", source_name="x", locator="x · 第 4 页",
+                quote="reaches 81.3% top-1")])
+
+    class P:
+        async def complete(self, messages, tools, **kw):
+            assert [t["function"]["name"] for t in tools] == ["paper.search"]
+            if not any(m["role"] == "tool" for m in messages):
+                return ProviderReply(None, (ToolCall("s", "paper.search", {"question": "top-1?"}),))
+            out = [m for m in messages if m["role"] == "tool"][0]["content"]
+            assert "第 4 页" in out and "81.3%" in out
+            return ProviderReply('{"top1": "81.3%", "params": "25M"}')
+    mgr, _ = _mgr(P())
+    out = await extract_paper_metrics(mgr, {"x": pdf}, ["top1", "params"], retrieval=FakeQA())
+    assert asked == [([pdf.path], "top-1?", "x")]
+    assert out["x"]["metrics"] == {"top1": "81.3%", "params": "25M"}
+    assert out["x"]["unverified"] == ["params"]
