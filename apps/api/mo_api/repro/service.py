@@ -82,6 +82,9 @@ def _short(v: Any, n: int = 600) -> str:
 NUDGE = ("（提醒）你结束了本轮，但既没有调用 repro_report 给出结论，也没有用 ask_user 提问。"
          "需要用户的信息或决定就用 ask_user；否则按已有证据调用 repro_report（证据不足就如实给 blocked/diagnosed/not_reproduced）。")
 
+WRAPUP = ("（提醒）本轮预算已用完。不要再调用其他工具，立刻按已有证据调用 repro_report；没跑通就如实给 "
+          "blocked/not_reproduced/diagnosed，并在 next_steps 写清还差什么。")
+
 # Tools whose identical repeat cannot change the outcome unless something was written/run in between.
 _MUTATING = {"write", "edit", "run_and_verify", "fix_log", "fetch_asset", "ask_user", "repro_stage"}
 
@@ -148,6 +151,7 @@ class ReproRun:
     _seq: int = 0
     _call_names: dict = field(default_factory=dict)
     _repeat: dict = field(default_factory=dict)
+    _model_retries: int = 0
 
     # ---- tool callbacks ------------------------------------------------------------
     def on_stage(self, stage: str, note: str) -> None:
@@ -494,6 +498,11 @@ class ReproService:
         hooks.on("*", lambda ev: self._observe(run, ev))
         await hooks.emit(Event("session/start", {**session.header(), "depth": 0}, session.id))
         run.gate = await configure_session(session, hooks, preset="workspace-write", ui_approvals=True)
+        from ..kernel.permissions.tiers import Rule
+
+        # fetch_asset runs its own size-aware approval (Chinese, second confirm over 2 GB); don't ask twice.
+        run.gate.table = replace(run.gate.table, rules=(*run.gate.table.rules,
+                                                        Rule("fetch_asset", "allow", "*", "fetch_asset 自带大小确认")))
         cache = run.workspace / ".cache"
         home = run.workspace / ".mo" / "home"
         for d in (cache, home):
@@ -565,8 +574,11 @@ class ReproService:
         run.session.services["cancel_token"] = run.control.token
         run._db_run()
         loop = AgentLoop(run.session.services["provider"], run.session, hooks=run.hooks, control=run.control,
-                         gate=run.gate, limits=limits or Limits(max_steps=60, max_cost_usd=0.40, wall_clock_s=2400))
+                         gate=run.gate, limits=limits or (Limits(max_steps=30, max_cost_usd=0.12, wall_clock_s=900)
+                                                           if run.mode == "diagnose" else
+                                                           Limits(max_steps=60, max_cost_usd=0.40, wall_clock_s=2400)))
         t0 = time.time()
+        retry = False
         try:
             result = await loop.run(text)
             if (result.stop == "final" and not run.verdict and not run.pending_questions()
@@ -574,6 +586,12 @@ class ReproService:
                 # The model ended the round without a verdict or a question: one nudge, same session/prefix.
                 run.note_event("nudge", "Agent 结束了本轮但没给结论，提醒它出报告或提问")
                 result = await loop.run(NUDGE)
+            if result.stop.startswith("limit:") and not run.verdict and not run.pending_questions():
+                # Budget ran out: a short wrap-up so the user still gets an honest, evidence-based report.
+                run.note_event("wrapup", f"本轮达到上限（{result.stop}），让 Agent 按已有证据收尾")
+                wrap = AgentLoop(run.session.services["provider"], run.session, hooks=run.hooks, control=run.control,
+                                 gate=run.gate, limits=Limits(max_steps=3, max_cost_usd=0.03, wall_clock_s=300))
+                result = await wrap.run(WRAPUP)
             run.stop = result.stop
             if result.text:
                 run.last_text = result.text
@@ -590,8 +608,14 @@ class ReproService:
             else:  # model answered without a verdict: treat as waiting for the user
                 run.status = "needs_user" if run.mode != "diagnose" else "done"
         except Exception as exc:  # noqa: BLE001
-            run.status, run.error = "failed", f"{type(exc).__name__}: {exc}"[:400]
-            log.exception("repro round failed")
+            if type(exc).__name__ == "ModelCallError" and run._model_retries < 2:
+                run._model_retries += 1
+                retry = True
+                run.status = "running"
+                run.note_event("retry", "模型调用失败，稍后自动接着上一步继续")
+            else:
+                run.status, run.error = "failed", f"{type(exc).__name__}: {exc}"[:400]
+            log.warning("repro round failed", exc_info=True)
         finally:
             for st in run.steps:
                 if st.get("status") == "running":
@@ -601,6 +625,10 @@ class ReproService:
                 run.finished = _now()
                 await run.hooks.emit(Event("session/end", {"stop": run.status}, run.session.id))
             run._db_run()
+        if retry:
+            await asyncio.sleep(5 * run._model_retries)
+            run.rounds -= 1
+            await self._round(run, "（上一次模型调用中断了，请接着刚才的进度继续。）", limits)
 
     def _start_round(self, run: ReproRun, text: str) -> None:
         if run.status in ("running", "preparing"):
