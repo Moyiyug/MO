@@ -149,7 +149,7 @@ async def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="mo-eval-"))
     os.environ["DATABASE_URL"] = f"sqlite:///{work}/eval.db"
     os.environ["MO_KERNEL_SESSION_DIR"] = str(work / "sessions")
-    os.environ.setdefault("MO_CACHE_LOG", "0")
+    os.environ.setdefault("MO_CACHE_LOG", str(work / "cache.jsonl"))
     from mo_api.config import get_settings
     get_settings.cache_clear()
     from sqlmodel import Session

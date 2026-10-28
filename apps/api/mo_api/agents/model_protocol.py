@@ -90,6 +90,27 @@ def _routing_transcript(messages: list[dict[str, Any]], *, limit: int = 8) -> st
     return "对话摘录（最后一条是需要路由的用户消息）：\n" + "\n\n".join(recent)
 
 
+
+_NO_REASONING = " "  # DeepSeek's minimum accepted value; litellm would inject it with a warning
+
+
+def _history_for_mode(messages: list[dict[str, Any]], *, thinking: bool) -> list[dict[str, Any]]:
+    """Fast calls drop reasoning; thinking calls keep every saved reasoning_content.
+
+    DeepSeek thinking mode needs reasoning_content on every assistant message.
+    Messages from fast steps or earlier final answers never had one, so mark them
+    explicitly instead of letting the provider adapter patch them (and warn).
+    """
+    if not thinking:
+        return [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+    return [
+        {**m, "reasoning_content": _NO_REASONING}
+        if m.get("role") == "assistant" and not m.get("reasoning_content")
+        else m
+        for m in messages
+    ]
+
+
 class GatewayAgentModelClient:
     """Recipe router; it never names a provider or profile."""
 
@@ -186,11 +207,7 @@ class GatewayAgentModelClient:
                         "the repository location is unknown."
                     ),
                 },
-                *(
-                    messages
-                    if need_reasoning
-                    else [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
-                ),
+                *_history_for_mode(messages, thinking=need_reasoning),
             ],
             tools=provider_tools,
             tool_choice=tool_choice,
