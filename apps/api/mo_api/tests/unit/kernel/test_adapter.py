@@ -9,7 +9,7 @@ def _make():
 
 
 def test_flag_off_builds_legacy(monkeypatch):
-    monkeypatch.delenv("MO_AGENT_KERNEL", raising=False)
+    monkeypatch.setenv("MO_AGENT_KERNEL", "off")
     assert type(_make()) is AgentTurnRuntime
 
 

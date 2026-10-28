@@ -1,10 +1,13 @@
 from mo_api.kernel import flags
 
 
-def test_off_by_default(monkeypatch):
+def test_on_by_default(monkeypatch):
     monkeypatch.delenv("MO_AGENT_KERNEL", raising=False)
-    assert flags.kernel_mode() == "off"
-    assert not flags.flow_enabled("proposal")
+    assert flags.kernel_mode() == "on"
+    assert flags.flow_enabled("proposal")
+    for v in ("0", "off", "false", "no"):
+        monkeypatch.setenv("MO_AGENT_KERNEL", v)
+        assert flags.kernel_mode() == "off"
 
 
 def test_master_on_flows_follow(monkeypatch):

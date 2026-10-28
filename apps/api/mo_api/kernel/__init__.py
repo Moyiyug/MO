@@ -5,5 +5,5 @@ cancel/interject/idle, frozen per-session tool sets, result spill, append-only c
 JSONL session log, subagents, sandbox seam with native OS backends, fail-closed approvals,
 hook bus and YAML profiles. No dsh code is copied; see docs/plans/dsh-mapping.md.
 
-The kernel is opt-in: ``MO_AGENT_KERNEL`` off (default) keeps the legacy runtime path.
+The kernel is on by default; ``MO_AGENT_KERNEL=0`` (off) keeps the legacy runtime path.
 """

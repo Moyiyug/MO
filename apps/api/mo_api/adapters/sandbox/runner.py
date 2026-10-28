@@ -92,6 +92,11 @@ class SandboxRunner:
                 guard_reason="empty argv",
             )
 
+        from ...kernel.flags import kernel_enabled
+
+        if kernel_enabled():
+            return await self._run_kernel(cmd, args, cwd)
+
         # 解析可执行文件完整路径，避免 Windows PATH 查找问题
         resolved = shutil.which(args[0])
         if resolved:
@@ -129,4 +134,47 @@ class SandboxRunner:
             stderr_tail=stderr[-self._output_limit:],
             duration_seconds=round(duration, 3),
             timed_out=timed_out,
+        )
+
+    async def _run_kernel(self, cmd: str, args: list[str], cwd: Path) -> SandboxRunResult:
+        """新内核路径：原生 OS 沙箱（只可写工作目录）+ 非白名单主机走 UI 审批，失败即关闭。"""
+        from ...kernel.hooks import HookBus
+        from ...kernel.permissions.approvals import ApprovalRequest, ApprovalService
+        from ...kernel.permissions.broker import get_broker
+        from ...kernel.permissions.network import unlisted_hosts
+        from ...kernel.sandbox.policy import SandboxPolicy
+        from ...kernel.sandbox.runner import run_confined
+        from ...kernel.sandbox.seam import default_provider
+
+        session_id = f"smoke:{cwd.parent.name}"
+        hosts = unlisted_hosts(cmd)
+        if hosts:
+            approvals = ApprovalService(HookBus())
+            approvals.add_answerer(get_broker().answer)
+            outcome = await approvals.request(ApprovalRequest(
+                session_id, "smoke_test", None,
+                f"冒烟测试命令要访问白名单外的主机：{'、'.join(hosts)}。是否仅本次允许运行？",
+                "network", {"command": cmd, "network": hosts}))
+            if outcome != "allowed-once":
+                return SandboxRunResult(command=cmd, cwd=str(cwd), guard_rejected=True,
+                                        guard_reason=f"approval {outcome}")
+        provider = default_provider()
+        if not provider.available:
+            return SandboxRunResult(command=cmd, cwd=str(cwd), guard_rejected=True,
+                                    guard_reason="no sandbox backend (fail closed)")
+        resolved = shutil.which(args[0])
+        if resolved:
+            args = [resolved, *args[1:]]
+        policy = SandboxPolicy("workspace-write", str(cwd.resolve()), (), session_id)
+        start = time.monotonic()
+        res = await run_confined(args, policy, provider,
+                                 timeout_s=float(self.settings.sandbox_timeout_seconds))
+        return SandboxRunResult(
+            command=cmd,
+            cwd=str(cwd),
+            exit_code=res.exit_code,
+            stdout_tail=res.stdout[-self._output_limit:],
+            stderr_tail=res.stderr[-self._output_limit:],
+            duration_seconds=round(time.monotonic() - start, 3),
+            timed_out=res.outcome == "timeout",
         )

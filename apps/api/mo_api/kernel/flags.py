@@ -23,9 +23,9 @@ _OFF = {"0", "off", "false", "no", ""}
 
 
 def kernel_mode() -> str:
-    """``off`` (legacy, default) or ``on``."""
-    value = os.environ.get("MO_AGENT_KERNEL", "off").strip().lower()
-    return "on" if value in _ON else "off"
+    """``on`` (default) or ``off`` (legacy fallback via MO_AGENT_KERNEL=0)."""
+    value = os.environ.get("MO_AGENT_KERNEL", "on").strip().lower()
+    return "off" if value in _OFF - {""} else "on"
 
 
 def kernel_enabled() -> bool:

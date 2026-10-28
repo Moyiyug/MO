@@ -19,7 +19,7 @@ Build a provider-neutral agent kernel inside the API process, following DeepSeek
 - `profiles/` – YAML agent profiles (prompt + tools + permissions + model + limits).
 
 ## Compatibility
-`MO_AGENT_KERNEL=off` (default) leaves every legacy code path untouched. With `on`, business
+`MO_AGENT_KERNEL` defaults to `on`; `MO_AGENT_KERNEL=0|off` leaves every legacy code path untouched. With `on`, business
 turns still run through `AgentTurnRuntime`'s domain logic, but via `KernelTurnRuntime`, which
 adds the kernel infrastructure (frozen tool set check, JSONL session log, hook events,
 profile resolution, compaction). Per-flow switches: `MO_KERNEL_PROPOSAL`, `MO_KERNEL_GUIDED`,
