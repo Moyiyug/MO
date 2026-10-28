@@ -109,78 +109,123 @@ def _label(roots: list[str], level: str) -> str | None:
     return None
 
 
-def _rm(path: str) -> None:
+def _validate(mode: str, argv: list[str]) -> str | None:
+    """Reject bad launches before touching tokens or ACLs."""
+    if mode not in ("read-only", "workspace-write", "danger-full-access"):
+        return f"unknown mode {mode!r}"
+    if not argv or not str(argv[0]).strip():
+        return "empty argv"
+    return None
+
+
+# --- integrity-label snapshot/rollback -------------------------------------------------
+# Why not ``icacls /save`` + ``/restore``: those round-trip the DACL only. The mandatory label
+# lives in the SACL, so /restore "succeeds" and leaves the Low label behind (seen on a real
+# Windows 11 retest of b622648). And ``/remove:g *S-1-16-4096`` removes trustee ACEs, never
+# a label. So we snapshot/restore just the label (LABEL_SECURITY_INFORMATION) as SDDL via
+# Get/SetNamedSecurityInfoW. Writing an empty SACL with LABEL_SECURITY_INFORMATION deletes the
+# label; Windows re-propagates the root's (now absent) inheritable label to children.
+# Verified only by mocks on Linux; real behaviour must be checked on Windows.
+LABEL_SECURITY_INFORMATION = 0x10
+SE_FILE_OBJECT = 1
+
+
+def _label_sddl(path: str) -> str | None:  # pragma: no cover - Windows only
+    """Current label as SDDL ("S:(ML;OICI;NW;;;LW)" or "" when unlabelled); None on error."""
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    sd, s = ctypes.c_void_p(), ctypes.c_wchar_p()
+    adv.GetNamedSecurityInfoW.restype = W.DWORD
+    adv.GetNamedSecurityInfoW.argtypes = [W.LPCWSTR, ctypes.c_int, W.DWORD] + [ctypes.c_void_p] * 4 + [
+        ctypes.POINTER(ctypes.c_void_p)]
+    if adv.GetNamedSecurityInfoW(path, SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION,
+                                 None, None, None, None, ctypes.byref(sd)) != 0:
+        return None
     try:
-        os.remove(path)
-    except OSError:
-        pass
+        adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+            ctypes.c_void_p, W.DWORD, W.DWORD, ctypes.POINTER(ctypes.c_wchar_p), ctypes.c_void_p]
+        if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                sd, 1, LABEL_SECURITY_INFORMATION, ctypes.byref(s), None):
+            return None
+        out = s.value or ""
+        k32.LocalFree(s)
+        return out if "ML;" in out else ""
+    finally:
+        k32.LocalFree(sd)
 
 
-def _save_acls(roots: list[str]) -> dict[str, str | None]:
-    """Snapshot each root's own ACL (non-recursive) so a failed launch can restore it exactly.
+def _set_label_sddl(path: str, sddl: str) -> bool:  # pragma: no cover - Windows only
+    """Apply a label SDDL; "" removes the label (empty SACL under LABEL_SECURITY_INFORMATION)."""
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    sd = ctypes.c_void_p()
+    adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        W.LPCWSTR, W.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl or "S:", 1, ctypes.byref(sd), None):
+        return False
+    try:
+        present, dflt, sacl = W.BOOL(), W.BOOL(), ctypes.c_void_p()
+        adv.GetSecurityDescriptorSacl.argtypes = [ctypes.c_void_p, ctypes.POINTER(W.BOOL),
+                                                  ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(W.BOOL)]
+        if not adv.GetSecurityDescriptorSacl(sd, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(dflt)):
+            return False
+        if not sacl:  # "S:" may parse to a NULL SACL; build an explicit empty ACL instead
+            buf = ctypes.create_string_buffer(64)
+            adv.InitializeAcl.argtypes = [ctypes.c_void_p, W.DWORD, W.DWORD]
+            if not adv.InitializeAcl(buf, 64, 2):
+                return False
+            sacl = ctypes.cast(buf, ctypes.c_void_p)
+        adv.SetNamedSecurityInfoW.restype = W.DWORD
+        adv.SetNamedSecurityInfoW.argtypes = [W.LPWSTR, ctypes.c_int, W.DWORD] + [ctypes.c_void_p] * 4
+        return adv.SetNamedSecurityInfoW(path, SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION,
+                                         None, None, None, sacl) == 0
+    finally:
+        k32.LocalFree(sd)
 
-    Maps root -> temp file written by ``icacls <root> /save``, or None when the snapshot failed.
-    """
-    import tempfile
 
-    saved: dict[str, str | None] = {}
-    for root in roots:
-        fd, tmp = tempfile.mkstemp(prefix="mo-acl-", suffix=".txt")
-        os.close(fd)
-        r = subprocess.run(["icacls", os.path.normpath(root), "/save", tmp, "/C", "/Q"], capture_output=True)
-        if r.returncode == 0:
-            saved[root] = tmp
-        else:
-            _rm(tmp)
-            saved[root] = None
-    return saved
+def _sddl_to_icacls(sddl: str) -> str:
+    """Map a label SDDL to an icacls /setintegritylevel spec (fallback path)."""
+    import re
+
+    m = re.search(r"\(ML;([A-Z]*);[A-Z]*;;;(LW|ME|MI|HI|SI)\)", sddl or "")
+    lvl = {"LW": "low", "ME": "medium", "MI": "medium", "HI": "high", "SI": "high"}[m.group(2)] if m else "medium"
+    fl = m.group(1) if m else ""
+    pre = ("(OI)" if "OI" in fl else "") + ("(CI)" if "CI" in fl else "")
+    return pre + lvl
 
 
-def _had_label(root: str) -> bool:
-    """True when the root's ACL already carries an explicit mandatory label."""
-    r = subprocess.run(["icacls", os.path.normpath(root)], capture_output=True)
-    raw = r.stdout or b""
-    out = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
-    if isinstance(raw, bytes) and "Mandatory" not in out:
-        out += raw.decode("gbk", "replace")
-    return "Mandatory Label" in out or "强制标签" in out
+def _snapshot_labels(roots: list[str]) -> dict[str, str | None]:
+    """root -> original label SDDL ("" = unlabelled, None = unknown). Must run BEFORE _label."""
+    return {r: _label_sddl(os.path.normpath(r)) for r in roots}
 
 
-def _restore_acls(saved: dict[str, str | None], had_label: dict[str, bool]) -> list[str]:
-    """Undo labelling: restore the saved ACL, else drop/reset the label. Returns roots left unrestored."""
+def _restore_labels(orig: dict[str, str | None]) -> list[str]:
+    """Put each root's label back exactly. Returns roots left unrestored."""
     failed: list[str] = []
-    for root, tmp in saved.items():
+    for root, sddl in orig.items():
         norm = os.path.normpath(root)
-        parent = os.path.dirname(norm.rstrip("\\/")) or norm
-        ok = False
-        if tmp:
-            ok = subprocess.run(["icacls", parent, "/restore", tmp, "/C", "/Q"], capture_output=True).returncode == 0
-            _rm(tmp)
-        if not ok:
-            if had_label.get(root, False):
-                cmd = ["icacls", norm, "/setintegritylevel", "(OI)(CI)medium"]
-            else:  # no label originally: remove the Low label we added
-                cmd = ["icacls", norm, "/remove:g", "*S-1-16-4096"]
-            ok = subprocess.run(cmd, capture_output=True).returncode == 0
-            if not ok and not had_label.get(root, False):
-                ok = subprocess.run(["icacls", norm, "/setintegritylevel", "(OI)(CI)medium"],
-                                    capture_output=True).returncode == 0
+        if sddl is None:  # unknown original: best effort is "no explicit label" (default medium)
+            sddl = ""
+        ok = _set_label_sddl(norm, sddl)
+        if not ok and sddl:  # labelled originally: icacls can re-set a level, not delete one
+            ok = subprocess.run(["icacls", norm, "/setintegritylevel", _sddl_to_icacls(sddl)],
+                                capture_output=True).returncode == 0
         if not ok:
             failed.append(root)
     return failed
 
 
-def _discard(saved: dict[str, str | None]) -> None:
-    for tmp in saved.values():
-        if tmp:
-            _rm(tmp)
-
-
 def main() -> int:  # pragma: no cover - Windows only
     import msvcrt
 
-    mode, roots = sys.argv[1], sys.argv[2:sys.argv.index("--")]
-    argv = sys.argv[sys.argv.index("--") + 1:]
+    try:
+        mode, roots = sys.argv[1], sys.argv[2:sys.argv.index("--")]
+        argv = sys.argv[sys.argv.index("--") + 1:]
+    except (IndexError, ValueError):
+        return _fatal("usage: win_launch.py <mode> <roots...> -- argv")
+    err = _validate(mode, argv)
+    if err:  # fail before any token or ACL work, so nothing on disk changes
+        return _fatal(err)
     k32, adv = _bind()
     tok, rtok = W.HANDLE(), W.HANDLE()
     # QUERY | DUPLICATE | ASSIGN_PRIMARY | ADJUST_DEFAULT | ADJUST_SESSIONID
@@ -209,14 +254,12 @@ def main() -> int:  # pragma: no cover - Windows only
 
     # Label roots only now that the token is ready, so a failed launch does not leave ACL changes.
     labelled = mode == "workspace-write"
-    saved: dict[str, str | None] = {}
-    had: dict[str, bool] = {}
+    orig: dict[str, str | None] = {}
     if labelled:
-        had = {r: _had_label(r) for r in roots}
-        saved = _save_acls(roots)
+        orig = _snapshot_labels(roots)
         bad = _label(roots, "low")
         if bad:
-            _restore_acls(saved, had)
+            _restore_labels(orig)
             return _fatal(f"cannot label {bad} low-integrity")
 
     si = STARTUPINFOW()
@@ -230,9 +273,8 @@ def main() -> int:  # pragma: no cover - Windows only
                                     ctypes.byref(si), ctypes.byref(pi)):  # SUSPENDED | UNICODE_ENV
         err = ctypes.get_last_error()
         if labelled:
-            _restore_acls(saved, had)  # roll back to the exact pre-launch ACL
+            _restore_labels(orig)  # roll back to the exact pre-launch label
         return _fatal(f"CreateProcessAsUser {err}")
-    _discard(saved)
     if job_ok and not k32.AssignProcessToJobObject(job, pi.hProcess):
         print(f"mo-lowbox-note: AssignProcessToJobObject {ctypes.get_last_error()}", file=sys.stderr, flush=True)
     k32.ResumeThread(pi.hThread)

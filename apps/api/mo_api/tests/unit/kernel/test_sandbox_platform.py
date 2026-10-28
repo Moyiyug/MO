@@ -212,54 +212,53 @@ def _fake_icacls(calls, fail=()):
     return run
 
 
-def test_win_launch_acl_save_restore_roundtrip(tmp_path, monkeypatch):
-    import os
-
+def test_win_launch_validate_rejects_before_label():
     from mo_api.kernel.sandbox import win_launch as WL
 
-    root = str(tmp_path / "工作 区")
-    calls: list = []
-    monkeypatch.setattr(WL.subprocess, "run", _fake_icacls(calls))
-    saved = WL._save_acls([root])
-    tmp = saved[root]
-    assert tmp and os.path.exists(tmp)
-    assert calls[0][:3] == ["icacls", os.path.normpath(root), "/save"] and "/T" not in calls[0]
-    assert WL._restore_acls(saved, {root: False}) == []
-    assert calls[-1][:4] == ["icacls", os.path.dirname(os.path.normpath(root)), "/restore", tmp]
-    assert not os.path.exists(tmp)  # temp snapshot cleaned up
+    assert WL._validate("workspace-write", []) == "empty argv"
+    assert WL._validate("workspace-write", ["  "]) == "empty argv"
+    assert WL._validate("bogus", ["x"]).startswith("unknown mode")
+    assert WL._validate("workspace-write", ["cmd"]) is None
+    # ordering: main() validates before any label/token work
+    import inspect
+    src = inspect.getsource(WL.main)
+    assert src.index("_validate(") < src.index("_bind()") < src.index("_snapshot_labels(") < src.index("_label(roots")
 
 
-def test_win_launch_restore_fallbacks(tmp_path, monkeypatch):
-    import os
-
+def test_win_launch_restore_labels_paths(monkeypatch):
     from mo_api.kernel.sandbox import win_launch as WL
 
-    root = str(tmp_path / "ws")
-    calls: list = []
-    monkeypatch.setattr(WL.subprocess, "run", _fake_icacls(calls, fail=("/save",)))
-    saved = WL._save_acls([root])
-    assert saved == {root: None}
-    assert not [f for f in os.listdir(tmp_path) if f.startswith("mo-acl-")]
-    assert WL._restore_acls(saved, {root: False}) == [] and "/remove:g" in calls[-1]
-    calls.clear()
-    assert WL._restore_acls({root: None}, {root: True}) == [] and calls[-1][2] == "/setintegritylevel"
-    # restore itself fails -> falls back to removing the label; all failing -> reported
-    calls.clear()
-    monkeypatch.setattr(WL.subprocess, "run", _fake_icacls(calls, fail=("/restore", "/remove:g",
-                                                                        "/setintegritylevel")))
-    snap = tmp_path / "snap.txt"
-    snap.write_text("acl")
-    assert WL._restore_acls({root: str(snap)}, {root: False}) == [root] and not snap.exists()
+    sets: list = []
+    runs: list = []
+    monkeypatch.setattr(WL, "_set_label_sddl", lambda p, s: sets.append((p, s)) or True)
+    monkeypatch.setattr(WL.subprocess, "run", lambda a, **k: runs.append(a))
+    # originally unlabelled -> empty SACL (label removed), no icacls
+    assert WL._restore_labels({"C:/ws": ""}) == [] and sets[-1][1] == "" and not runs
+    # unknown original -> also remove
+    assert WL._restore_labels({"C:/ws": None}) == [] and sets[-1][1] == ""
+    # originally labelled -> exact SDDL restored
+    assert WL._restore_labels({"C:/ws": "S:(ML;OICI;NW;;;ME)"}) == [] and sets[-1][1] == "S:(ML;OICI;NW;;;ME)"
 
 
-def test_win_launch_had_label_detection(monkeypatch):
+def test_win_launch_restore_labels_fallback(monkeypatch):
     import types
 
     from mo_api.kernel.sandbox import win_launch as WL
 
-    def fake(out):
-        return lambda a, capture_output=True: types.SimpleNamespace(returncode=0, stdout=out, stderr=b"")
-    monkeypatch.setattr(WL.subprocess, "run", fake(b"C:\\ws Users:(F)\r\n  Mandatory Label\\Low Mandatory Level:(NW)"))
-    assert WL._had_label("C:\\ws")
-    monkeypatch.setattr(WL.subprocess, "run", fake(b"C:\\ws Users:(F)"))
-    assert not WL._had_label("C:\\ws")
+    runs: list = []
+    monkeypatch.setattr(WL, "_set_label_sddl", lambda p, s: False)
+    monkeypatch.setattr(WL.subprocess, "run",
+                        lambda a, **k: runs.append(a) or types.SimpleNamespace(returncode=0))
+    assert WL._restore_labels({"C:/ws": "S:(ML;OICI;NW;;;HI)"}) == []
+    assert runs[-1][2:] == ["/setintegritylevel", "(OI)(CI)high"]
+    runs.clear()
+    # unlabelled originally and API failed: never "fix" it with a medium label; report instead
+    assert WL._restore_labels({"C:/ws": ""}) == ["C:/ws"] and not runs
+
+
+def test_win_launch_sddl_to_icacls():
+    from mo_api.kernel.sandbox import win_launch as WL
+
+    assert WL._sddl_to_icacls("S:(ML;OICI;NW;;;LW)") == "(OI)(CI)low"
+    assert WL._sddl_to_icacls("S:(ML;;NW;;;ME)") == "medium"
+    assert WL._sddl_to_icacls("") == "medium"
