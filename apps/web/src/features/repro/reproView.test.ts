@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+
+import type { ReproQuestion, ReproTimelineItem } from '@/api/repro'
+
+import { argSummary, buildLog, initialAnswer, stageStates, stepsByStage } from './reproView'
+
+describe('repro view helpers', () => {
+  it('folds reasoning and tool calls, keeps final text open', () => {
+    const tl: ReproTimelineItem[] = [
+      { type: 'stage', stage: 'plan', stage_zh: '读懂仓库', note: '', ts: 1 },
+      { type: 'assistant', text: '', reasoning: '先看 README', tool_calls: [{ id: 'c1', name: 'repo_plan', args: '{}' }], ts: 2 },
+      { type: 'tool', call_id: 'c1', name: 'repo_plan', result: '{"readme":"x"}', ts: 3 },
+      { type: 'assistant', text: '计划好了', tool_calls: [], ts: 4 },
+    ]
+    const b = buildLog(tl)
+    expect(b.map((x) => x.kind)).toEqual(['stage', 'process', 'text'])
+    const proc = b[1] as Extract<(typeof b)[number], { kind: 'process' }>
+    expect(proc.calls[0].result).toContain('readme')
+    expect(proc.reasoning).toEqual(['先看 README'])
+  })
+
+  it('marks stages', () => {
+    const s = stageStates({ stage: 'setup', visited: ['intake', 'plan', 'setup'], status: 'running', mode: 'reproduce' })
+    expect(s.plan).toBe('done')
+    expect(s.probe).toBe('skipped')
+    expect(s.setup).toBe('active')
+    expect(s.report).toBe('todo')
+  })
+
+  it('groups steps and summarizes args', () => {
+    expect(Object.keys(stepsByStage([{ id: 'a', seq: 1, stage: 'smoke', kind: 'cmd', command: 'x', status: 'verified', started: 0 }]))).toEqual(['smoke'])
+    expect(argSummary('run_and_verify', '{"cmd":"python train.py"}')).toBe('python train.py')
+    expect(argSummary('ask_user', '{"cards":[{},{}]}')).toBe('2 个问题')
+    expect(argSummary('x', '{"cmd":')).toBe('')
+  })
+
+  it('defaults answers per card kind', () => {
+    const base = { id: 'q', topic: 'other', question: '?', options: [{ value: 'a', label: 'A' }], round: 1, answer: null } as const
+    expect(initialAnswer({ ...base, kind: 'choice' } as ReproQuestion)).toBe('a')
+    expect(initialAnswer({ ...base, kind: 'confirm' } as ReproQuestion)).toBe('yes')
+    expect(initialAnswer({ ...base, kind: 'secret' } as ReproQuestion)).toBe('')
+    expect(initialAnswer({ ...base, kind: 'scale', default: 'b' } as ReproQuestion)).toBe('b')
+  })
+})

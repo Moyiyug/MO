@@ -12,6 +12,7 @@ import './styles/ds.css'
 import './styles/app.css'
 import './styles/proposal.css'
 import './styles/callpath.css'
+import './styles/repro.css'
 import './assets/fonts/noto-sans-sc/noto-sans-sc.css'
 import './styles/m3.css'
 

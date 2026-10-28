@@ -15,6 +15,10 @@ export const routePaths = {
   settings: () => '/settings',
   proposals: () => '/proposals',
   proposalsHistory: () => '/proposals/history',
+  repro: {
+    list: () => '/repro',
+    run: (runId: string) => `/repro/${segment(runId)}`,
+  },
   settingsSection: (section: string) => `/settings/${segment(section)}`,
   agent: {
     list: () => '/agent',

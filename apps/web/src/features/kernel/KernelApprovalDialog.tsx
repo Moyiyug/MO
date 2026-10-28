@@ -9,6 +9,8 @@ import {
   useKernelEnabled,
 } from '@/api/kernel'
 
+import { useInlineApprovalSessions } from './inlineApprovals'
+
 const KIND_LABEL: Record<string, string> = {
   tool: '工具调用需要确认',
   network: '访问白名单以外的网络',
@@ -16,7 +18,7 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 const TOOL_LABEL: Record<string, string> = {
-  bash: '执行命令', write: '写入文件', edit: '修改文件', read: '读取文件', grep: '搜索内容', glob: '列出文件',
+  run_and_verify: '执行并验证', fetch_asset: '下载资源', bash: '执行命令', write: '写入文件', edit: '修改文件', read: '读取文件', grep: '搜索内容', glob: '列出文件',
 }
 
 const ARG_LABEL: Record<string, string> = {
@@ -114,7 +116,8 @@ export function KernelApprovalDialog() {
   const kernel = useKernelEnabled()
   const approvals = useKernelApprovals(kernel.data === true)
   const answer = useAnswerKernelApproval()
-  const queue = approvals.data ?? []
+  const inline = useInlineApprovalSessions()
+  const queue = (approvals.data ?? []).filter((a) => !inline.has(a.session_id))
   const current = queue[0]
   if (!current) return null
   const block = (event: Event) => event.preventDefault()

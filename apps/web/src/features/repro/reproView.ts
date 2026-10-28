@@ -1,0 +1,115 @@
+import type { ReproQuestion, ReproRun, ReproStep, ReproTimelineItem } from '@/api/repro'
+
+export const STAGES = ['intake', 'plan', 'probe', 'setup', 'smoke', 'experiment', 'compare', 'report'] as const
+export const STAGE_ZH: Record<string, string> = {
+  intake: '接收', plan: '读懂仓库', probe: '探测环境', setup: '安装依赖', smoke: '冒烟运行',
+  experiment: '复现实验', compare: '对照论文', report: '出报告',
+}
+export const STATUS_ZH: Record<string, string> = {
+  pending: '排队中', preparing: '准备中', running: '运行中', needs_user: '等你回答', blocked: '受阻',
+  done: '已完成', failed: '失败', cancelled: '已取消', stale: '历史记录',
+}
+export const VERDICT_ZH: Record<string, string> = {
+  reproduced: '已复现', partially_reproduced: '部分复现', not_reproduced: '未复现', blocked: '受阻', diagnosed: '已诊断',
+}
+export const CATEGORY_ZH: Record<string, string> = {
+  timeout: '超时', permission_denied: '权限不足', no_gpu: '没有 GPU', cuda_driver_mismatch: 'CUDA/驱动不匹配',
+  oom: '内存/显存不足', python_version: 'Python 版本不符', dep_conflict: '依赖冲突', missing_pkg: '缺少依赖包',
+  toolchain_missing: '缺编译工具链', auth_required: '需要登录凭据', missing_weights: '缺少权重', missing_data: '缺少数据',
+  network: '网络问题', path_encoding: '路径/编码问题', readme_outdated: 'README 过时', unknown: '未知错误',
+}
+export const TOOL_ZH: Record<string, string> = {
+  repro_stage: '进入阶段', load_skill: '加载技能', env_probe: '探测环境', repo_plan: '分析仓库', dep_resolve: '解析依赖',
+  classify_error: '诊断错误', run_and_verify: '执行并验证', fetch_asset: '下载资源', paper_numbers: '提取论文数值',
+  compare_results: '对照结果', repro_report: '生成报告', ask_user: '向你提问', fix_log: '记录修复',
+  bash: '执行命令', read: '读取文件', write: '写入文件', edit: '修改文件', grep: '搜索内容', glob: '列出文件',
+}
+
+export type StageState = 'done' | 'active' | 'todo' | 'skipped'
+
+export function stageStates(run: Pick<ReproRun, 'stage' | 'visited' | 'status' | 'mode'>): Record<string, StageState> {
+  const visited = new Set(run.visited ?? [])
+  const cur = STAGES.indexOf(run.stage as (typeof STAGES)[number])
+  const finished = ['done', 'failed', 'cancelled', 'stale'].includes(run.status)
+  const out: Record<string, StageState> = {}
+  STAGES.forEach((s, i) => {
+    if (s === run.stage) out[s] = finished && s === 'report' ? 'done' : 'active'
+    else if (visited.has(s) || i < cur) out[s] = visited.has(s) ? 'done' : 'skipped'
+    else out[s] = 'todo'
+  })
+  return out
+}
+
+export function stepsByStage(steps: ReproStep[] = []): Record<string, ReproStep[]> {
+  const out: Record<string, ReproStep[]> = {}
+  for (const s of steps) (out[s.stage] ??= []).push(s)
+  return out
+}
+
+/** Chat-like grouping: visible assistant text stays open; reasoning + tool calls + results fold into one process block. */
+export type LogBlock =
+  | { kind: 'stage'; item: Extract<ReproTimelineItem, { type: 'stage' }> }
+  | { kind: 'note'; item: Extract<ReproTimelineItem, { type: 'note' }> }
+  | { kind: 'text'; text: string; ts: number }
+  | { kind: 'process'; reasoning: string[]; calls: { id: string; name: string; args: string; result?: string }[]; approvals: string[]; ts: number }
+
+export function buildLog(timeline: ReproTimelineItem[] = []): LogBlock[] {
+  const blocks: LogBlock[] = []
+  let proc: Extract<LogBlock, { kind: 'process' }> | null = null
+  const byId = new Map<string, { id: string; name: string; args: string; result?: string }>()
+  const flush = () => {
+    if (proc && (proc.calls.length || proc.reasoning.length)) blocks.push(proc)
+    proc = null
+  }
+  const ensure = (ts: number) => (proc ??= { kind: 'process', reasoning: [], calls: [], approvals: [], ts })
+  for (const it of timeline) {
+    if (it.type === 'stage' || it.type === 'note') {
+      flush()
+      blocks.push(it.type === 'stage' ? { kind: 'stage', item: it } : { kind: 'note', item: it })
+    } else if (it.type === 'assistant') {
+      const p = ensure(it.ts)
+      if (it.reasoning) p.reasoning.push(it.reasoning)
+      if (it.text && !it.tool_calls.length) {
+        flush()
+        blocks.push({ kind: 'text', text: it.text, ts: it.ts })
+        continue
+      }
+      if (it.text) p.reasoning.push(it.text)
+      for (const c of it.tool_calls) {
+        const call = { id: c.id, name: c.name, args: c.args }
+        byId.set(c.id, call)
+        p.calls.push(call)
+      }
+    } else if (it.type === 'tool') {
+      const call = byId.get(it.call_id)
+      if (call) call.result = it.result
+    } else if (it.type === 'approval') {
+      ensure(it.ts).approvals.push(it.reason)
+    }
+  }
+  flush()
+  return blocks
+}
+
+export function fmtDuration(s?: number | null): string {
+  if (!s && s !== 0) return '—'
+  if (s < 60) return `${Math.round(s)} 秒`
+  return `${Math.floor(s / 60)} 分 ${Math.round(s % 60)} 秒`
+}
+
+export function argSummary(name: string, args: string): string {
+  try {
+    const a = JSON.parse(args) as Record<string, unknown>
+    const v = a.cmd ?? a.command ?? a.stage ?? a.name ?? a.path ?? a.url ?? a.pattern ?? a.change
+    if (typeof v === 'string') return v.length > 120 ? `${v.slice(0, 120)}…` : v
+    if (name === 'ask_user' && Array.isArray(a.cards)) return `${a.cards.length} 个问题`
+  } catch { /* partial json */ }
+  return ''
+}
+
+export function initialAnswer(q: ReproQuestion): string {
+  if (q.default != null) return String(q.default)
+  if ((q.kind === 'choice' || q.kind === 'scale') && q.options[0]) return q.options[0].value
+  if (q.kind === 'confirm') return 'yes'
+  return ''
+}
