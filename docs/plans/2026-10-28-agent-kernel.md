@@ -7,7 +7,10 @@
 ## 已确认决策（2026-10-28）
 - 评测主模型：`deepseek-flash`（v4-pro 不作主线）。
 - 沙箱网络：白名单默认自动放行 —— GitHub、HuggingFace、PyPI 及其国内镜像（清华/阿里/中科大 PyPI、hf-mirror.com）；其余域名走 ask。
-- 无 Docker：自动降级为只读模式（read/grep/glob/todo 可用，bash/write/edit 拒绝并说明原因）。
+- **沙箱改为 dsh 式原生 OS 后端（用户未装 Docker）**：沙箱是一个接缝（seam），后端为 Linux bwrap（+Landlock 探测）、macOS Seatbelt（sandbox-exec）、Windows 受限令牌/ACL（尽力而为，报告 partial）；Docker 仅作为"检测到才启用"的可选后端。文件效果模式 `read-only / workspace-write / danger-full-access`；每次调用携带策略；执行结果报告 enforcement `full|partial`；区分"沙箱拒绝（denial）"与"运行器失败（runner failure）"；没有可用后端时 **fail-closed**（`SANDBOX_UNAVAILABLE`），确认则降级为只读模式（read/grep/glob/todo 可用，bash/write/edit 需审批后才可在 danger-full-access 下运行，或直接拒绝）。
+- **审批照 dsh**：结果为封闭集合 `allowed-once / rejected / cancelled / unavailable`，除 allowed-once 外一律拒绝；每会话策略 `ask|never`；`approval/asked`、`approval/decided` 审计事件写 JSONL（不进模型上下文）；沙箱拒绝的命令 → 升级请求 → 批准后以更宽模式一次性重试。
+- 网络白名单保留为策略层（GitHub/HF/PyPI+镜像自动放行，其余 ask）。
+- **总原则：每个内核组件优先照 dsh 的设计与行为（读 dsh 文档与源码后用 Python 重写，不复制代码）**；偏离之处在第 8 节记录原因。
 - dsh 基线固定为 commit `f3803c9`（2026-10-28 拉取），评测开始前再确认。
 - 参考：DeepSeek Harness（dsh，https://github.com/deepseek-ai/deepseek-harness ，MIT，TypeScript）。只借鉴架构与思路，**不复制代码**，全部用 Python 在 `apps/api/mo_api` 内重写。
 
@@ -125,7 +128,8 @@ mo_api/kernel/
 - `ask` 时发 `approval_request` 事件 → 复用现有审批表与 `agent_approval_details.py` → 前端弹窗（允许一次 / 本会话允许 / 拒绝）→ 恢复循环。
 - 与 `workflows/graph.py` 的 `approval_gate` 保持独立，但 UI 组件复用。
 
-### 2.8 Docker 沙箱（随项目打包，零配置）
+### 2.8 沙箱（原生 OS 后端，零配置；Docker 可选）
+> 以下 Docker 描述降为“可选后端”；主路径见文首已确认决策与 `kernel/sandbox/`（`seam.py` 接缝、`bwrap.py`、`seatbelt.py`、`windows.py`、`docker.py`、`policy.py`、`classify.py`）。
 - 仓库内提供 `infra/sandbox/Dockerfile`（Python 3.11/3.12 + 常用构建工具 + git + ripgrep，国内镜像源可选）与 `docker-compose.yml` 中的 `sandbox-builder` 服务。
 - API 首次需要沙箱时自动检测 Docker：没有镜像则自动 `build`（显示进度事件）；Docker 不可用时降级为"无执行模式"（只允许 read/grep），并在 UI 给出一行说明，不报错。
 - 每会话一个容器：工作区目录挂载为 `/work`（读写）、其他只读；默认网络白名单自动放行（GitHub、HuggingFace/hf-mirror、PyPI 及国内镜像），其他域名 ask；CPU/内存/时长限制；会话结束自动销毁。
@@ -291,3 +295,12 @@ DeepSeek 官方定价页（https://api-docs.deepseek.com/quick_start/pricing/ �
 1–4 已确认（见文首）。
 5. 旧路径保留多久后删除（建议全部开关 on 后两周）？
 6. 子智能体首批场景确认：仓库研究 + PaperQA 指标抽取。
+
+## 8. 与 dsh 的偏离记录
+| 组件 | 偏离 | 原因 |
+|---|---|---|
+| 运行时宿主 | 不用 cordis 插件框架，用普通 Python 类 + 钩子总线 | MO 是 FastAPI 单进程，插件热插拔不需要 |
+| 业务回合 | 开题/学习/报告/QA 的回合仍由 `AgentTurnRuntime` 的业务逻辑驱动，内核以“基础设施层”接入（冻结工具集、会话 JSONL、钩子事件、追加式压缩、Profile 解析） | runtime 与 DB 状态机深度耦合，一次性改写成纯钩子风险过大；先保证行为等价，阶段 5 后再把特判逐个下沉为钩子 |
+| 会话存储 | JSONL 与现有 DB 双写，DB 仍为前端权威 | 现有前端与恢复逻辑依赖 DB |
+| Windows 后端 | 仅做受限令牌的尽力而为实现并报告 partial | 开发/CI 均为 Linux，无法实测 |
+| Landlock | 只做探测并报告，实际约束由 bwrap 只读绑定完成 | Python 无现成 Landlock 绑定，bwrap 已覆盖文件效果 |
