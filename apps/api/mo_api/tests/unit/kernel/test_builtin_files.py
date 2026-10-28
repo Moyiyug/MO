@@ -35,7 +35,10 @@ async def test_outside_workspace_and_symlink_escape(tmp_path):
     ws = tmp_path / "ws"
     ws.mkdir()
     (tmp_path / "secret").write_text("s")
-    (ws / "link").symlink_to(tmp_path / "secret")
+    try:
+        (ws / "link").symlink_to(tmp_path / "secret")
+    except OSError as exc:  # WinError 1314: no SeCreateSymbolicLinkPrivilege (non-admin Windows)
+        pytest.skip(f"cannot create symlinks here: {exc}")
     ctx = _ctx(ws)
     assert await _err(F._read(ctx, F.ReadArgs(path="../secret"))) == "OUTSIDE_WORKSPACE"
     assert await _err(F._read(ctx, F.ReadArgs(path="link"))) == "OUTSIDE_WORKSPACE"

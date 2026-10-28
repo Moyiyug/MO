@@ -1,20 +1,67 @@
-"""Windows restricted launcher (best effort, UNVERIFIED on real Windows; reported partial).
+"""Windows restricted launcher (best effort; reported partial).
 
-dsh sandbox-windows-acl shape, reimplemented with ctypes:
-1. workspace-write: grant the restricting SID write on each root via ``icacls`` (low
-   integrity label ``(OI)(CI)M``); read-only grants nothing.
-2. ``CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)`` from our token, lowered to Low
+Run as a script (``python -I win_launch.py <mode> <roots...> -- argv``); stdlib only, so it
+works without ``mo_api`` on ``sys.path``. dsh sandbox-windows-acl shape, via ctypes:
+1. ``CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)`` from our token, lowered to Low
    integrity, so mandatory integrity control denies writes outside labelled roots.
-3. ``CreateProcessAsUserW`` with inherited stdio handles (output stays captured), placed
-   in a job object with KILL_ON_JOB_CLOSE so the whole tree dies with us.
-Fatal lines start ``mo-lowbox:`` and exit 125 without running the child. Reads are
-unconfined and hard links ungoverned → always ``partial``.
+2. workspace-write only, and only after the token exists: label each root Low integrity
+   via ``icacls`` so the child may write there; read-only grants nothing.
+3. ``CreateProcessAsUserW`` (suspended) with inherited stdio, assigned to a job object with
+   KILL_ON_JOB_CLOSE so the tree dies with us (``taskkill /T /F`` in the runner is the backstop).
+Fatal lines start ``mo-lowbox:`` and exit 125 without running the child.
 """
 
 from __future__ import annotations
 
+import ctypes
 import subprocess
 import sys
+from ctypes import wintypes as W
+
+LOW_SID = "S-1-16-4096"
+
+
+class IO_COUNTERS(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_ulonglong) for n in ("ReadOperationCount", "WriteOperationCount",
+                                                  "OtherOperationCount", "ReadTransferCount",
+                                                  "WriteTransferCount", "OtherTransferCount")]
+
+
+class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32),
+                ("SchedulingClass", ctypes.c_uint32)]
+
+
+class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):  # sizeof == 144 on x64
+    _fields_ = [("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION), ("IoInfo", IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+
+class SID_AND_ATTRIBUTES(ctypes.Structure):
+    _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", ctypes.c_uint32)]
+
+
+class STARTUPINFOW(ctypes.Structure):
+    _fields_ = [("cb", ctypes.c_uint32), ("lpReserved", ctypes.c_wchar_p), ("lpDesktop", ctypes.c_wchar_p),
+                ("lpTitle", ctypes.c_wchar_p), ("dwX", ctypes.c_uint32), ("dwY", ctypes.c_uint32),
+                ("dwXSize", ctypes.c_uint32), ("dwYSize", ctypes.c_uint32), ("dwXCountChars", ctypes.c_uint32),
+                ("dwYCountChars", ctypes.c_uint32), ("dwFillAttribute", ctypes.c_uint32),
+                ("dwFlags", ctypes.c_uint32), ("wShowWindow", ctypes.c_uint16), ("cbReserved2", ctypes.c_uint16),
+                ("lpReserved2", ctypes.c_void_p), ("hStdInput", ctypes.c_void_p),
+                ("hStdOutput", ctypes.c_void_p), ("hStdError", ctypes.c_void_p)]
+
+
+class PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [("hProcess", ctypes.c_void_p), ("hThread", ctypes.c_void_p),
+                ("dwProcessId", ctypes.c_uint32), ("dwThreadId", ctypes.c_uint32)]
+
+
+JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 
 
 def _fatal(msg: str) -> int:
@@ -22,70 +69,106 @@ def _fatal(msg: str) -> int:
     return 125
 
 
+def _bind():  # pragma: no cover - Windows only
+    """Declare restype/argtypes for every call: ctypes defaults to c_int, which truncates
+    64-bit handles (GetCurrentProcess's pseudo handle -1 → OpenProcessToken error 6)."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    H, P, B, D = W.HANDLE, ctypes.c_void_p, W.BOOL, W.DWORD
+    sigs = {
+        (k32, "GetCurrentProcess"): (H, []),
+        (k32, "CloseHandle"): (B, [H]),
+        (k32, "LocalFree"): (P, [P]),
+        (k32, "CreateJobObjectW"): (H, [P, W.LPCWSTR]),
+        (k32, "SetInformationJobObject"): (B, [H, ctypes.c_int, P, D]),
+        (k32, "AssignProcessToJobObject"): (B, [H, H]),
+        (k32, "ResumeThread"): (D, [H]),
+        (k32, "WaitForSingleObject"): (D, [H, D]),
+        (k32, "GetExitCodeProcess"): (B, [H, ctypes.POINTER(D)]),
+        (k32, "TerminateProcess"): (B, [H, ctypes.c_uint]),
+        (adv, "OpenProcessToken"): (B, [H, D, ctypes.POINTER(H)]),
+        (adv, "CreateRestrictedToken"): (B, [H, D, D, P, D, P, D, P, ctypes.POINTER(H)]),
+        (adv, "ConvertStringSidToSidW"): (B, [W.LPCWSTR, ctypes.POINTER(P)]),
+        (adv, "GetLengthSid"): (D, [P]),
+        (adv, "SetTokenInformation"): (B, [H, ctypes.c_int, P, D]),
+        (adv, "CreateProcessAsUserW"): (B, [H, W.LPCWSTR, W.LPWSTR, P, P, B, D, P, W.LPCWSTR,
+                                            ctypes.POINTER(STARTUPINFOW), ctypes.POINTER(PROCESS_INFORMATION)]),
+    }
+    for (dll, name), (res, args) in sigs.items():
+        fn = getattr(dll, name)
+        fn.restype, fn.argtypes = res, args
+    return k32, adv
+
+
+def _label(roots: list[str], level: str) -> str | None:
+    for root in roots:
+        r = subprocess.run(["icacls", root, "/setintegritylevel", f"(OI)(CI){level}"], capture_output=True)
+        if r.returncode != 0:
+            return root
+    return None
+
+
 def main() -> int:  # pragma: no cover - Windows only
-    import ctypes
-    from ctypes import wintypes as W
+    import msvcrt
 
     mode, roots = sys.argv[1], sys.argv[2:sys.argv.index("--")]
     argv = sys.argv[sys.argv.index("--") + 1:]
-    if mode == "workspace-write":
-        for root in roots:
-            r = subprocess.run(["icacls", root, "/setintegritylevel", "(OI)(CI)low"], capture_output=True)
-            if r.returncode != 0:
-                return _fatal(f"cannot label {root} low-integrity")
-    k32, adv = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
+    k32, adv = _bind()
     tok, rtok = W.HANDLE(), W.HANDLE()
-    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0002 | 0x0008 | 0x0001 | 0x0080 | 0x0100, ctypes.byref(tok)):
+    # QUERY | DUPLICATE | ASSIGN_PRIMARY | ADJUST_DEFAULT | ADJUST_SESSIONID
+    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008 | 0x0002 | 0x0001 | 0x0080 | 0x0100,
+                                ctypes.byref(tok)):
         return _fatal(f"OpenProcessToken {ctypes.get_last_error()}")
-    if not adv.CreateRestrictedToken(tok, 0x1, 0, None, 0, None, 0, None, ctypes.byref(rtok)):  # DISABLE_MAX_PRIVILEGE
+    if not adv.CreateRestrictedToken(tok, 0x1, 0, None, 0, None, 0, None, ctypes.byref(rtok)):
         return _fatal(f"CreateRestrictedToken {ctypes.get_last_error()}")
     sid = ctypes.c_void_p()
-    if not adv.ConvertStringSidToSidW("S-1-16-4096", ctypes.byref(sid)):  # Low mandatory level
-        return _fatal("low integrity SID")
-
-    class SIDAA(ctypes.Structure):
-        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", W.DWORD)]
-
-    label = SIDAA(sid, 0x20)  # SE_GROUP_INTEGRITY
-    if not adv.SetTokenInformation(rtok, 25, ctypes.byref(label), ctypes.sizeof(label) + adv.GetLengthSid(sid)):
+    if not adv.ConvertStringSidToSidW(LOW_SID, ctypes.byref(sid)):
+        return _fatal(f"low integrity SID {ctypes.get_last_error()}")
+    label = SID_AND_ATTRIBUTES(sid, 0x20)  # SE_GROUP_INTEGRITY
+    if not adv.SetTokenInformation(rtok, 25, ctypes.byref(label),  # TokenIntegrityLevel
+                                   ctypes.sizeof(label) + adv.GetLengthSid(sid)):
         return _fatal(f"SetTokenInformation {ctypes.get_last_error()}")
 
-    class STARTUPINFO(ctypes.Structure):
-        _fields_ = [("cb", W.DWORD), ("lpReserved", W.LPWSTR), ("lpDesktop", W.LPWSTR), ("lpTitle", W.LPWSTR),
-                    ("dwX", W.DWORD), ("dwY", W.DWORD), ("dwXSize", W.DWORD), ("dwYSize", W.DWORD),
-                    ("dwXCountChars", W.DWORD), ("dwYCountChars", W.DWORD), ("dwFillAttribute", W.DWORD),
-                    ("dwFlags", W.DWORD), ("wShowWindow", W.WORD), ("cbReserved2", W.WORD),
-                    ("lpReserved2", ctypes.c_void_p), ("hStdInput", W.HANDLE), ("hStdOutput", W.HANDLE),
-                    ("hStdError", W.HANDLE)]
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        return _fatal(f"CreateJobObject {ctypes.get_last_error()}")
+    lim = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    job_ok = bool(k32.SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                                              ctypes.byref(lim), ctypes.sizeof(lim)))
+    if not job_ok:  # not fatal: the runner's taskkill /T /F still reaps the tree
+        print(f"mo-lowbox-note: job limits unavailable ({ctypes.get_last_error()})", file=sys.stderr, flush=True)
 
-    class PROCINFO(ctypes.Structure):
-        _fields_ = [("hProcess", W.HANDLE), ("hThread", W.HANDLE), ("dwProcessId", W.DWORD), ("dwThreadId", W.DWORD)]
+    # Label roots only now that the token is ready, so a failed launch does not leave ACL changes.
+    labelled = mode == "workspace-write"
+    if labelled:
+        bad = _label(roots, "low")
+        if bad:
+            _label(roots, "medium")
+            return _fatal(f"cannot label {bad} low-integrity")
 
-    import msvcrt
-
-    si = STARTUPINFO()
+    si = STARTUPINFOW()
     si.cb = ctypes.sizeof(si)
     si.dwFlags = 0x100  # STARTF_USESTDHANDLES
     si.hStdInput, si.hStdOutput, si.hStdError = (msvcrt.get_osfhandle(f.fileno()) for f in
                                                   (sys.stdin, sys.stdout, sys.stderr))
-    pi = PROCINFO()
-    job = k32.CreateJobObjectW(None, None)
-
-    class LIMIT(ctypes.Structure):
-        _fields_ = [("a", ctypes.c_int64 * 2), ("LimitFlags", W.DWORD), ("rest", ctypes.c_byte * 128)]
-
-    lim = LIMIT()
-    lim.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    k32.SetInformationJobObject(job, 9, ctypes.byref(lim), ctypes.sizeof(lim))
+    pi = PROCESS_INFORMATION()
     cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
     if not adv.CreateProcessAsUserW(rtok, None, cmd, None, None, True, 0x00000004 | 0x00000400, None, None,
                                     ctypes.byref(si), ctypes.byref(pi)):  # SUSPENDED | UNICODE_ENV
-        return _fatal(f"CreateProcessAsUser {ctypes.get_last_error()}")
-    k32.AssignProcessToJobObject(job, pi.hProcess)
+        err = ctypes.get_last_error()
+        if labelled:
+            _label(roots, "medium")  # roll back (medium == the default, unlabeled behaviour)
+        return _fatal(f"CreateProcessAsUser {err}")
+    if job_ok and not k32.AssignProcessToJobObject(job, pi.hProcess):
+        print(f"mo-lowbox-note: AssignProcessToJobObject {ctypes.get_last_error()}", file=sys.stderr, flush=True)
     k32.ResumeThread(pi.hThread)
     k32.WaitForSingleObject(pi.hProcess, 0xFFFFFFFF)
     code = W.DWORD()
     k32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))
+    for h in (pi.hThread, pi.hProcess, rtok, tok):
+        k32.CloseHandle(h)
+    k32.LocalFree(sid)
     return int(code.value)
 
 

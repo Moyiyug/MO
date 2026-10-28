@@ -135,9 +135,13 @@ async def test_seatbelt_real(tmp_path):  # pragma: no cover - macOS
 @pytest.mark.skipif(not sys.platform.startswith("win"), reason="Windows only")
 async def test_windows_restricted_real(tmp_path):  # pragma: no cover - Windows
     from mo_api.kernel.sandbox.windows import WindowsRestrictedBackend
-    res = await run_confined(["cmd", "/c", "echo x > C:\\Windows\\mo-probe.txt"],
-                             SandboxPolicy("workspace-write", str(tmp_path)), SandboxProvider([WindowsRestrictedBackend()]))
-    assert res.outcome == "denied" and res.enforcement == "partial"
+    ws, outside = tmp_path / "ws", tmp_path / "outside"
+    ws.mkdir()
+    outside.mkdir()  # a place this user can normally write, but outside the workspace
+    target = outside / "mo-probe.txt"
+    res = await run_confined(["cmd", "/c", f"echo x > \"{target}\""],
+                             SandboxPolicy("workspace-write", str(ws)), SandboxProvider([WindowsRestrictedBackend()]))
+    assert res.outcome == "denied" and res.enforcement == "partial" and not target.exists()
 
 
 def test_capability_endpoint_only_when_kernel_on(monkeypatch):
@@ -150,3 +154,46 @@ def test_capability_endpoint_only_when_kernel_on(monkeypatch):
     monkeypatch.setenv("MO_AGENT_KERNEL", "on")
     body = TestClient(create_app()).get("/kernel/sandbox").json()
     assert body["os"] == P.current_os() and "enforcement" in body
+
+
+def test_win_launch_job_struct_layout():
+    import ctypes
+
+    from mo_api.kernel.sandbox import win_launch as WL
+
+    if ctypes.sizeof(ctypes.c_void_p) == 8:  # x64 layout (same on every 64-bit host)
+        assert ctypes.sizeof(WL.JOBOBJECT_BASIC_LIMIT_INFORMATION) == 64
+        assert ctypes.sizeof(WL.IO_COUNTERS) == 48
+        assert ctypes.sizeof(WL.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) == 144
+        assert ctypes.sizeof(WL.STARTUPINFOW) == 104
+
+
+def test_windows_backend_launches_by_script_path_and_classifies(tmp_path):
+    from mo_api.kernel.sandbox.windows import LAUNCHER, WindowsRestrictedBackend
+
+    c = WindowsRestrictedBackend().confine(["cmd", "/c", "echo"], SandboxPolicy("read-only", str(tmp_path)))
+    assert c.argv[1:3] == ["-I", LAUNCHER] and LAUNCHER.endswith("win_launch.py") and c.denial_in_stdout
+    assert "-m" not in c.argv[:3]
+    # Python's blocked write lands on stdout with an empty stderr.
+    assert classify(1, "", c, "BLOCKED 13 Permission denied")[0] == "denied"
+    assert classify(1, "", c, "PermissionError: [Errno 13] Permission denied: 'x'")[0] == "denied"
+    assert classify(1, "[WinError 5] 拒绝访问。", c)[0] == "denied"
+    assert classify(1, "", c, "nothing here") == ("failed", None)
+    # Launcher could not even start/import → runner failure, not the command's failure.
+    assert classify(1, "ModuleNotFoundError: No module named 'mo_api'", c)[0] == "runner_failure"
+    assert classify(2, f"python: can't open file '{LAUNCHER}': [Errno 2]", c)[0] == "runner_failure"
+    assert classify(125, "mo-lowbox: OpenProcessToken 6", c)[0] == "runner_failure"
+    # Backends that did not opt in never read stdout for denials.
+    plain = ConfinedArgv(["x"], "full", ("permission denied",))
+    assert classify(1, "", plain, "Permission denied") == ("failed", None)
+
+
+def test_windows_backend_unavailable_when_self_probe_fails(monkeypatch):
+    from mo_api.kernel.sandbox import windows as WB
+
+    monkeypatch.setattr(WB.sys, "platform", "win32")
+    monkeypatch.setattr(WB.shutil, "which", lambda exe: "C:\\Windows\\System32\\icacls.exe")
+    monkeypatch.setattr(WB, "_probe", (False, "mo-lowbox: OpenProcessToken 6"))
+    assert WB.WindowsRestrictedBackend().available() is False
+    monkeypatch.setattr(WB, "_probe", (True, "exit 0"))
+    assert WB.WindowsRestrictedBackend().available() is True

@@ -1,4 +1,5 @@
 import asyncio
+import os
 import shutil
 
 import pytest
@@ -8,7 +9,7 @@ from mo_api.kernel.sandbox.classify import classify
 from mo_api.kernel.sandbox.policy import SandboxPolicy, SessionSandboxState, wider
 from mo_api.kernel.sandbox.runner import run_confined
 from mo_api.kernel.sandbox.seam import ConfinedArgv, RunnerFailureRule, SandboxProvider, SandboxUnavailable
-from mo_api.kernel.sandbox.seatbelt import profile_for
+from mo_api.kernel.sandbox.seatbelt import _quote, profile_for
 
 
 class _Off:
@@ -69,7 +70,7 @@ def test_mode_order_and_session_override(tmp_path):
 
 def test_seatbelt_profile_grants_only_roots(tmp_path):
     prof = profile_for(SandboxPolicy("workspace-write", str(tmp_path)))
-    assert "(deny file-write*)" in prof and str(tmp_path.resolve()) in prof
+    assert "(deny file-write*)" in prof and _quote(os.path.realpath(tmp_path)) in prof
     assert "subpath" not in profile_for(SandboxPolicy("read-only", str(tmp_path)))
 
 

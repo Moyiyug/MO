@@ -26,7 +26,8 @@ def _runner_failed(rule: RunnerFailureRule, exit_code: int, lines: list[str]) ->
     return None
 
 
-def classify(exit_code: int, stderr: str, confined: ConfinedArgv | None) -> tuple[Outcome, str | None]:
+def classify(exit_code: int, stderr: str, confined: ConfinedArgv | None,
+             stdout: str = "") -> tuple[Outcome, str | None]:
     if exit_code == 0:
         return "ok", None
     if confined is None:
@@ -36,7 +37,8 @@ def classify(exit_code: int, stderr: str, confined: ConfinedArgv | None) -> tupl
         hit = _runner_failed(rule, exit_code, lines)
         if hit:
             return "runner_failure", hit
-    for line in lines:
+    denial_lines = lines + (stdout.splitlines() if confined.denial_in_stdout else [])
+    for line in denial_lines:
         low = line.lower()
         if any(sig.lower() in low for sig in confined.denial_signatures):
             return "denied", line.strip()

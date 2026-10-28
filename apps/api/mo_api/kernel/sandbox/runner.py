@@ -64,7 +64,7 @@ async def run_confined(argv: list[str], policy: SandboxPolicy, provider: Sandbox
     stdout = decode_output(out, os_name)[:max_output]
     stderr = decode_output(err, os_name)[:max_output]
     code = proc.returncode or 0
-    outcome, detail = classify(code, stderr, confined)
+    outcome, detail = classify(code, stderr, confined, stdout)
     return ExecResult(code, stdout, stderr, outcome, detail,
                       confined.enforcement if confined else None,
                       confined.backend if confined else None, policy.mode)

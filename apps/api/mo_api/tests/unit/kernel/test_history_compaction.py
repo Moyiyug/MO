@@ -85,7 +85,7 @@ async def test_rolling_summary_folds_previous(tmp_path):
     assert hc.projection("s1", more, cur)[1].endswith("摘要2")
 
 
-@pytest.mark.parametrize("reply", ["", "长" * 100_000])
+@pytest.mark.parametrize("reply", ["", "长" * 100_000], ids=["empty", "huge"])
 async def test_bad_summary_fails_safe(tmp_path, reply):
     hc, store = _hc(tmp_path)
     msgs = _conv(6)

@@ -83,7 +83,7 @@ async def _write(ctx: ToolContext, a: WriteArgs) -> dict:
     p.parent.mkdir(parents=True, exist_ok=True)
     data = a.content.encode("utf-8")
     p.write_bytes(data)
-    return {"path": str(p.relative_to(_root(ctx))), "bytes": len(data)}
+    return {"path": p.relative_to(_root(ctx)).as_posix(), "bytes": len(data)}
 
 
 class EditArgs(BaseModel):
@@ -106,7 +106,7 @@ async def _edit(ctx: ToolContext, a: EditArgs) -> dict:
                         resolution="Add surrounding context or set replace_all")
     _check_write(ctx)
     p.write_text(text.replace(a.old_string, a.new_string, -1 if a.replace_all else 1), encoding="utf-8")
-    return {"path": str(p.relative_to(_root(ctx))), "replacements": count if a.replace_all else 1}
+    return {"path": p.relative_to(_root(ctx)).as_posix(), "replacements": count if a.replace_all else 1}
 
 
 class GrepArgs(BaseModel):
@@ -131,7 +131,7 @@ async def _grep(ctx: ToolContext, a: GrepArgs) -> list[str]:
                 continue
             for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                 if rx.search(line):
-                    out.append(f"{f.relative_to(root)}:{n}:{line[:400]}")
+                    out.append(f"{f.relative_to(root).as_posix()}:{n}:{line[:400]}")
                     if len(out) >= a.max_results:
                         return out
         except OSError:
@@ -151,7 +151,7 @@ async def _glob(ctx: ToolContext, a: GlobArgs) -> list[str]:
         rel = p.relative_to(root)
         if any(part in SKIP_DIRS for part in rel.parts) or not p.resolve().is_relative_to(root):
             continue
-        hits.append(str(rel))
+        hits.append(rel.as_posix())
     return sorted(hits)[:500]
 
 

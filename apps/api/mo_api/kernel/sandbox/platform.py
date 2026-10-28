@@ -219,8 +219,16 @@ def capability_report() -> Capability:
         if backend is None:
             notes.append("bwrap missing or user namespaces disabled; commands fail closed")
     elif os_name == "windows":
-        notes.append("Windows restricted-token backend is best effort and UNVERIFIED on real Windows; "
-                     "reads unconfined, hard links ungoverned")
+        from .windows import self_probe
+
+        ok, why = self_probe()
+        if ok:
+            notes.append("Windows restricted-token backend is best effort; reads unconfined, "
+                         "hard links ungoverned")
+        else:
+            notes.append(f"Windows restricted-token self-probe failed ({why}); "
+                         + ("using fallback backend" if backend is not None
+                            else "no sandbox: commands fail closed, default read-only with approval"))
     elif os_name == "darwin":
         notes.append("Seatbelt (sandbox-exec) is deprecated by Apple but still shipped")
     return Capability(os_name, backend.name if backend else None, backend is not None, enforcement,

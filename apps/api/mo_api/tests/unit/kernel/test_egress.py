@@ -1,5 +1,6 @@
 import asyncio
 import shutil
+import sys
 
 import pytest
 
@@ -47,7 +48,10 @@ async def test_proxy_allows_whitelist_and_grant_and_records_denials():
         srv.close()
 
 
-@pytest.mark.skipif(not shutil.which("curl"), reason="needs curl")
+CURL = "curl.exe" if sys.platform.startswith("win") else "curl"  # PowerShell 5.1 aliases curl
+
+
+@pytest.mark.skipif(not shutil.which(CURL), reason="needs curl")
 async def test_bash_egress_denial_escalates_once(tmp_path):
     from mo_api.kernel.permissions.approvals import ApprovalService
     from mo_api.kernel.hooks import HookBus
@@ -70,7 +74,7 @@ async def test_bash_egress_denial_escalates_once(tmp_path):
         "sandbox_state": SessionSandboxState("danger-full-access", str(tmp_path)),
         "sandbox_provider": SandboxProvider([]), "egress": proxy, "approvals": Approvals()})
     try:
-        out = await bash_handler(ctx, BashArgs(command=f"curl -s http://127.0.0.1:{port}/"))
+        out = await bash_handler(ctx, BashArgs(command=f"{CURL} -s http://127.0.0.1:{port}/"))
     finally:
         await proxy.close()
         srv.close()

@@ -33,6 +33,9 @@ class ConfinedArgv:
     runner_failure_rules: tuple[RunnerFailureRule, ...] = ()
     backend: str = ""
     env: dict[str, str] = field(default_factory=dict)
+    # Some runtimes report a blocked write on stdout (Python prints PermissionError there on
+    # Windows), so a backend may opt in to scanning stdout for its denial dialect too.
+    denial_in_stdout: bool = False
 
 
 class Backend(Protocol):
