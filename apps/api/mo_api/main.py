@@ -196,6 +196,17 @@ def create_app() -> FastAPI:
                 "mode": "whitelist", "enforcement": NET_ENFORCEMENT,
                 "whitelist": list(DEFAULT_WHITELIST)}}
 
+        @app.get("/kernel/sessions/{session_id}/subagents", tags=["meta"])
+        def kernel_session_subagents(session_id: str):
+            """Subagent start/progress/end events from the parent's JSONL (UI timeline)."""
+            from .kernel.session.store import SessionStore
+            from .kernel.subagents import ui_events
+
+            try:
+                return {"items": ui_events(SessionStore(fsync=False).read(session_id))}
+            except ValueError:
+                return JSONResponse(status_code=400, content={"error": "BAD_SESSION_ID"})
+
         @app.get("/kernel/approvals", tags=["meta"])
         def kernel_approvals(session_id: str | None = None) -> dict:
             from .kernel.permissions.broker import get_broker

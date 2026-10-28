@@ -321,6 +321,7 @@ DeepSeek 官方定价页（https://api-docs.deepseek.com/quick_start/pricing/ �
 ## 8. 与 dsh 的偏离记录
 | 组件 | 偏离 | 原因 |
 |---|---|---|
+| 子智能体 | 只有进程内 spawn/fork、一次性、深度 1，没有 cold resume、子收件箱或外部后端（见 §9.5） | MO 子任务是一次性的检索和抽取，结果回到父后即结束 |
 | 运行时宿主 | 不用 cordis 插件框架，用普通 Python 类 + 钩子总线 | MO 是 FastAPI 单进程，插件热插拔不需要 |
 | 业务回合 | 开题/学习/报告/QA 的回合仍由 `AgentTurnRuntime` 的业务逻辑驱动，内核以“基础设施层”接入（冻结工具集、会话 JSONL、钩子事件、追加式压缩、Profile 解析） | runtime 与 DB 状态机深度耦合，一次性改写成纯钩子风险过大；先保证行为等价，阶段 5 后再把特判逐个下沉为钩子 |
 | 会话存储 | JSONL 与现有 DB 双写，DB 仍为前端权威 | 现有前端与恢复逻辑依赖 DB |
@@ -335,3 +336,38 @@ DeepSeek 官方定价页（https://api-docs.deepseek.com/quick_start/pricing/ �
 | 业务工具审计 | 内核路径下用代理包装业务 registry，只发 tool/before、tool/after 日志事件，不在内核层二次拦截 | 业务审批（high risk 暂停）已在 runtime 内，避免双重审批 |
 | R4 基线 | `ProposalPanel.test.tsx` 的 TS2741 在 master 上已存在，gate 只对新增 TS 错误判失败（`scripts/kernel/baseline_tsc.txt`） | 非本分支引入，不在本任务范围内修复 |
 - **分平台沙箱**：dsh 在 Linux 只用 bwrap；本项目增加 Landlock 作为无 bwrap 时的次选（ABI<3 报告 partial）。Landlock 启动器通过 `python -c` + runpy 引导（子进程环境已清洗、无 PYTHONPATH）。Windows 后端为自研受限令牌 + Low IL 实现，按 dsh 的 ACL runner 惯例报告 partial。能力探测端点仅在内核开启时注册。
+
+## 9. 阶段 5 详细设计：子智能体（参照 dsh subagent / fork-in-process，Python 重写）
+
+### 9.1 dsh 的做法（读 `.dsh-ref/docs/subsystems/subagent.md`）
+- 统一激活入口 `startActivation`：后端（spawn / fork / 外部执行）声明能力位，管理器先校验请求再准备子会话。
+- 子会话有自己的持久 Session、至多一个活动 activation；结果在资源释放后才 settle；`dispose()` 子先于父释放。
+- `spawn` 可选独立 preset（不继承父上下文）；`fork` 继承父当前上下文。
+- 取消只有一条规范通道：父工具执行的 signal；启动前触发则清理并拒绝，启动后触发则取消子剩余工作。
+- 深度限制（maxDepth）、父会话的 subagentCatalog 记录直系子、`subagent/start`、`subagent/end` 事件。
+- 父模型只收到结果（delivery=parent），子过程不进父上下文。
+
+### 9.2 MO 的实现（`kernel/subagents/`）
+| 组件 | 设计 |
+|---|---|
+| `SubagentManager(parent, provider, catalog, hooks)` | 每个父会话一个；`asyncio.Semaphore(3)` 限并发；`max_depth=1`（子不能再派生，`agent.task` 不进子工具集） |
+| `spawn(SubagentSpec)` | `mode="spawn"`：全新上下文（只有子 system + 任务 prompt）；`mode="fork"`：复制父消息快照（进程内 fork，之后两边独立追加） |
+| 预算 | 每个子有独立 `Limits`（默认 12 步 / $0.02），耗尽只让子以 `limit:*` 结束，父继续 |
+| 只读 | 默认只允许 `effect=="read"` 的工具；请求写/执行工具时 `writable=True` 才放行，且父工具 `agent.task` 的 effect 随之变为 `write`，走权限门禁审批 |
+| 取消 | 子 `TurnControl` 监听父 `CancelToken`；父取消 → 所有子取消 → 子关闭未完成调用；`SubagentHandle.cancel()` 只取消一个子 |
+| JSONL 嵌套 | 子事件写子自己的 JSONL（同一 hook bus，按 session_id 分文件），子 `session/start` 头带 `parent_id`/`depth`/`label`；父 JSONL 记录 `subagent/start`、`subagent/end`（child_id、stop、steps、usage、cost）作为目录 |
+| UI 事件 | 父会话上发 `subagent/start`、`subagent/progress`（每步）、`subagent/end`；`ui_events()` 转成前端可用的扁平 dict |
+| 结果 | `SubagentResult(child_id, text, stop, steps, usage, cost_usd, structured)`；可选 `output_keys` 要求子最后返回 JSON，解析失败 `structured=None` 不抛 |
+| 模型工具 | `agent.task(label, prompt, tools?, mode?)` → 父模型拿到 `{child_id, stop, text}`；`parallel_safe`，所以同一批次多个 task 并发（受信号量限制到 3） |
+
+### 9.3 首批使用者（`kernel/subagents/users.py`）
+- `repo_research(manager, questions)`：每个问题一个只读子（read/grep/glob），汇总为 `{question: answer}`。
+- `extract_paper_metrics(manager, papers, metrics)`：每篇论文一个子，用内存工具 `paper.read` 读该论文文本，要求输出 `{metric: value|null}` JSON；最多 3 篇并发。
+
+### 9.4 测试（离线，ScriptedProvider）
+独立上下文、spawn 和 fork 的区别、并发上限 3、预算耗尽不影响父、只读强制（写工具不在子工具集、`writable` 才有）、父取消传播、JSONL 嵌套（子文件头 parent_id，父目录事件）、UI 事件顺序、两个首批使用者。
+
+### 9.5 偏离
+- 没有 cold resume 和子收件箱（dsh 的 continuable child）：MO 的子任务都是一次性的，结果回到父后即结束。
+- 没有外部后端（ACP 等）：只做进程内 spawn/fork。
+- 深度固定为 1：业务上没有多层委派需求，更深的委派会让预算难以预测。
