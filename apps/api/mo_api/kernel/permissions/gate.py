@@ -39,7 +39,9 @@ class PermissionGate:
             decision, reason = "ask", "当前会话为只读，写入文件需要你确认"
         hosts: list[str] = []
         if decision == "allow" and spec.effect == "exec":
-            hosts = unlisted_hosts(str(arguments.get("command") or arguments.get("cmd") or ""))
+            granted = session.services.get("net_granted_hosts") or set()
+            hosts = [h for h in unlisted_hosts(str(arguments.get("command") or arguments.get("cmd") or ""))
+                     if h not in granted]
             if hosts:
                 decision, reason = "ask", f"要访问白名单以外的主机：{'、'.join(hosts)}"
         if decision == "allow":
@@ -53,8 +55,9 @@ class PermissionGate:
         if outcome == "allowed-once":
             if sandbox is not None and sandbox.mode == "read-only" and spec.effect == "write":
                 session.services["write_grant_once"] = call.id
-            if hosts:  # one-shot egress grant for exactly this call (consumed by bash)
+            if hosts:  # egress grant for this call; the same host is not asked again in this session/run
                 session.services["net_grant_once"] = (call.id, tuple(hosts))
+                session.services.setdefault("net_granted_hosts", set()).update(hosts)
             return None
         return ToolError("APPROVAL_" + outcome.upper().replace("-", "_"),
                          f"Not run: approval {outcome}",

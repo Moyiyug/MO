@@ -55,6 +55,8 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
     egress = ctx.services.get("egress")
     grant = ctx.services.pop("net_grant_once", None)
     extra = tuple(grant[1]) if grant and grant[0] == ctx.call_id else ()
+    granted: set = ctx.services.setdefault("net_granted_hosts", set())
+    extra = tuple(sorted({*extra, *granted}))
 
     # Session env (e.g. repro caches inside the workspace) + one-call env (resolved credentials,
     # never logged: values are redacted from the output below).
@@ -88,6 +90,8 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
             ctx.session_id, "bash", ctx.call_id,
             f"网络白名单拦截了：{'、'.join(blocked)}。是否仅本次放行这些主机并重试？",
             "escalation", {"network": blocked, "command": args.command}))
+        if outcome == "allowed-once":
+            granted.update(blocked)
         if outcome != "allowed-once":
             payload = _payload(res)
             payload["network_blocked"] = blocked

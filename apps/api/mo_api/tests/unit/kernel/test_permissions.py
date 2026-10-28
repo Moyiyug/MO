@@ -155,3 +155,24 @@ async def test_bash_without_backend_is_unavailable(tmp_path):
     with pytest.raises(ToolError) as exc:
         await BASH_TOOL.handler(ctx, BashArgs(command="echo hi > f"))
     assert exc.value.code == "SANDBOX_UNAVAILABLE" and not (tmp_path / "f").exists()
+
+
+async def test_gate_reuses_host_grant_within_session():
+    bus, events = _bus()
+    svc = ApprovalService(bus)
+    asked = []
+
+    async def answerer(req):
+        asked.append(req.reason)
+        return "allowed-once"
+
+    svc.add_answerer(answerer)
+    gate = PermissionGate(svc)
+    session = AgentSession(system_prompt="sys", toolset=ToolSet.of([BASH_TOOL]))
+    cmd = "curl https://example.org/a"
+    assert await gate(session, BASH_TOOL, None, ToolCall("c1", "bash", {"command": cmd})) is None
+    assert session.services["net_grant_once"] == ("c1", ("example.org",))
+    assert await gate(session, BASH_TOOL, None, ToolCall("c2", "bash", {"command": cmd + "?b"})) is None
+    assert len(asked) == 1  # same host, same run: no second prompt
+    await gate(session, BASH_TOOL, None, ToolCall("c3", "bash", {"command": "curl https://other.example.net"}))
+    assert len(asked) == 2  # a new host still asks
