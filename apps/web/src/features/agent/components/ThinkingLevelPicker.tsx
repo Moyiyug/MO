@@ -1,4 +1,4 @@
-import { Brain, Check } from 'lucide-react'
+import { Check, Lightbulb } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { useNotebookSettings, usePatchNotebookSettings, useSettingsWrite } from '@/api/notebooks'
@@ -87,7 +87,7 @@ export function ThinkingLevelPicker({ conversationId, hasHistory, disabled = fal
         disabled={locked}
         onClick={() => setOpen((value) => !value)}
       >
-        <Brain aria-hidden="true" />
+        <Lightbulb aria-hidden="true" />
         <span>思考 · {thinkingLabel(current)}</span>
       </button>
       {open ? (
