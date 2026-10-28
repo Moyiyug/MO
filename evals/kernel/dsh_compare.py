@@ -88,23 +88,82 @@ def v_script(ws, ans):  # write a script that produces JSON
     want = {lv: sum(1 for l in lines if f" {lv} " in l) for lv in ("INFO", "WARN", "ERROR")}
     return all(d.get(k) == v for k, v in want.items())
 
+KERNEL_SRC = ROOT / "apps" / "api" / "mo_api" / "kernel"
+BUGGY = {
+    "inv/__init__.py": "",
+    "inv/stock.py": textwrap.dedent('''\
+        class Stock:
+            def __init__(self):
+                self.items = {}
+
+            def add(self, sku, qty):
+                if qty <= 0:
+                    raise ValueError("qty must be positive")
+                self.items[sku] = qty  # BUG 1: should accumulate
+
+            def remove(self, sku, qty):
+                have = self.items.get(sku, 0)
+                if qty > have + 1:  # BUG 2: off by one
+                    raise ValueError("not enough stock")
+                self.items[sku] = have - qty
+
+            def total(self):
+                return sum(self.items.keys())  # BUG 3: keys instead of values
+        '''),
+    "tests/test_stock.py": textwrap.dedent('''\
+        import pytest
+        from inv.stock import Stock
+
+        def test_accumulate():
+            s = Stock(); s.add("a", 2); s.add("a", 3)
+            assert s.items["a"] == 5
+
+        def test_remove_too_much():
+            s = Stock(); s.add("a", 2)
+            with pytest.raises(ValueError):
+                s.remove("a", 3)
+
+        def test_total():
+            s = Stock(); s.add("a", 2); s.add("b", 5)
+            assert s.total() == 7
+        '''),
+}
+
+
+def v_gold(*gold):
+    return lambda ws, ans: all(g.lower() in ans.lower() for g in gold)
+def v_multibug(ws, ans):
+    src = (ws / "inv/stock.py").read_text()
+    tests_untouched = (ws / "tests/test_stock.py").read_text() == BUGGY["tests/test_stock.py"]
+    return tests_untouched and sh(f"{sys.executable} -m pytest -q", ws).returncode == 0 and "keys()" not in src
+
 TASKS = [
-    ("repo_qa", "In this repo, what is the value of DEFAULT_PRECISION and which module other than ops.py uses it? Answer briefly.", v_qa),
-    ("file_edit", "The test suite is failing. Find the bug and fix it in the source (not the tests). Verify by running the tests.", v_fix),
-    ("bash", "How many lines in data/log.txt contain the level ERROR? Use the shell and give the number.", v_bash),
+    ("kernel_qa_concurrency", "In this repository, how many sub-agents may SubagentManager run concurrently by default? Cite file:line.", v_gold("3"), KERNEL_SRC),
+    ("kernel_qa_approval", "In this repository, what is the default timeout in seconds the approval broker waits for a user answer, and which outcome is returned on timeout?", v_gold("300", "unavailable"), KERNEL_SRC),
+    ("kernel_qa_bash_timeout", "In this repository, what is timeout_s of the bash tool spec?", v_gold("1900"), KERNEL_SRC),
+    ("kernel_qa_price", "In this repository, what is the peak cache-hit price per 1M tokens in FLASH_PRICES?", v_gold("0.006"), KERNEL_SRC),
+    ("multi_bug", "tests/test_stock.py fails. Fix every bug in inv/stock.py without editing the tests, and run the tests to confirm.", v_multibug, BUGGY),
+
+    ("repo_qa", "In this repo, what is the value of DEFAULT_PRECISION and which module other than ops.py uses it? Answer briefly.", v_qa, None),
+    ("file_edit", "The test suite is failing. Find the bug and fix it in the source (not the tests). Verify by running the tests.", v_fix, None),
+    ("bash", "How many lines in data/log.txt contain the level ERROR? Use the shell and give the number.", v_bash, None),
     ("multi_step", "Do all of this: 1) rename function add to plus in calc/ops.py and update every caller and test; "
                    "2) add a function median(xs) to calc/ops.py; 3) add a test for median in tests/test_ops.py; "
                    "4) make sure the full test suite passes after also fixing any existing failures; "
-                   "5) git commit all changes with a message starting with 'rename'.", v_multi),
+                   "5) git commit all changes with a message starting with 'rename'.", v_multi, None),
     ("script", "Write summarize.py that takes a log file path argument and prints JSON {\"INFO\": n, \"WARN\": n, \"ERROR\": n} "
-               "counting lines by level for files like data/log.txt. Run it on data/log.txt to check.", v_script),
+               "counting lines by level for files like data/log.txt. Run it on data/log.txt to check.", v_script, None),
 ]
 
 
-def make_ws(name):
+def make_ws(name, src=None):
     ws = BENCH / "ws" / name
-    shutil.rmtree(ws, ignore_errors=True); ws.mkdir(parents=True)
-    for rel, body in FIXTURE.items():
+    shutil.rmtree(ws, ignore_errors=True)
+    if isinstance(src, Path):
+        shutil.copytree(src, ws, ignore=shutil.ignore_patterns("__pycache__"))
+    else:
+        ws.mkdir(parents=True)
+    for rel, body in (FIXTURE if src is None else src if isinstance(src, dict) else {}).items():
         (ws / rel).parent.mkdir(parents=True, exist_ok=True); (ws / rel).write_text(body)
     sh("git init -q && git -c user.email=e@x -c user.name=e add -A && git -c user.email=e@x -c user.name=e commit -qm init "
        "&& git config user.email e@x && git config user.name e", ws)
@@ -171,13 +230,16 @@ def run_dsh(prompt, ws, sid):
 
 async def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--reps", type=int, default=2)
-    ap.add_argument("--agents", default="mo,mo_thinking,dsh"); a = ap.parse_args()
+    ap.add_argument("--agents", default="mo,mo_thinking,dsh"); ap.add_argument("--tasks", default="")
+    a = ap.parse_args()
     rows = []
     stamp = time.strftime("%Y%m%d-%H%M%S")
     for rep in range(a.reps):
-        for name, prompt, verify in TASKS:
+        for name, prompt, verify, src in TASKS:
+            if a.tasks and name not in a.tasks.split(","):
+                continue
             for agent in a.agents.split(","):
-                ws = make_ws(f"{agent}-{name}-{rep}")
+                ws = make_ws(f"{agent}-{name}-{rep}", src)
                 try:
                     if agent == "dsh":
                         r = await asyncio.to_thread(run_dsh, prompt, ws, f"{stamp}-{name}-{rep}")

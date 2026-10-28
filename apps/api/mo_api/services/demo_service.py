@@ -96,6 +96,25 @@ class DemoService:
         ).generate_for_workflow(DEMO_TASK_ID)
 
         self._complete_demo_reader_report()
+        # The workflow / plan pages read the latest plan; the demo task had none ("plan not found").
+        # Written after report generation: with a plan present the orchestrator would take the paid LLM path.
+        from ..models.plan import Plan
+        from ..storage.repositories import PlanRepository
+
+        plans = PlanRepository(self.session)
+        if plans.get_latest_by_task(DEMO_TASK_ID) is None:
+            plans.create(
+                plan=Plan(
+                    id=f"{DEMO_TASK_ID}_plan",
+                    task_id=DEMO_TASK_ID,
+                    task_summary=str(task_data.get("goal") or task_data.get("title") or "Demo"),
+                    approval_required=False,
+                ),
+                version=1,
+                thread_id=f"{DEMO_TASK_ID}_plan",
+                approved=True,
+            )
+
         if not confirm:
             return TaskCreateResponse(
                 task_id=DEMO_TASK_ID, status=TaskStatus.REVIEW_REQUIRED

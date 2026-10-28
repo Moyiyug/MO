@@ -6,6 +6,7 @@ import {
   type KernelApprovalOutcome,
   useAnswerKernelApproval,
   useKernelApprovals,
+  useKernelEnabled,
 } from '@/api/kernel'
 
 const KIND_LABEL: Record<string, string> = {
@@ -109,7 +110,9 @@ export function KernelApprovalCard({
 
 /** Blocking dialog for kernel permission asks (tool / network / sandbox escalation). */
 export function KernelApprovalDialog() {
-  const approvals = useKernelApprovals()
+  // Probe once: with MO_AGENT_KERNEL off /kernel/* is not mounted, so don't poll or open the SSE stream.
+  const kernel = useKernelEnabled()
+  const approvals = useKernelApprovals(kernel.data === true)
   const answer = useAnswerKernelApproval()
   const queue = approvals.data ?? []
   const current = queue[0]

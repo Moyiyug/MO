@@ -177,11 +177,12 @@ def create_app() -> FastAPI:
             content={"error": "internal_error", "detail": "internal server error"},
         )
 
+    from .kernel.flags import kernel_enabled
+
     @app.get("/health", tags=["meta"])
     def health() -> dict[str, str]:
-        return {"status": "ok"}
-
-    from .kernel.flags import kernel_enabled
+        # "kernel" lets the web app skip /kernel/* probes when MO_AGENT_KERNEL is off.
+        return {"status": "ok", "kernel": "on" if kernel_enabled() else "off"}
 
     if kernel_enabled():  # MO_AGENT_KERNEL off => no new routes (legacy surface unchanged)
 

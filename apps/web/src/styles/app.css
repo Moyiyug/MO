@@ -1018,3 +1018,9 @@
 .mo-subagent-summary { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--mo-ink, #202124); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .mo-subagent-h { font-size: 12px; font-weight: 500; color: var(--mo-ink-muted, #5f6368); margin: 0 0 4px; }
 .mo-subagent-steps { min-width: 0; } .mo-subagent-step { overflow: hidden; }
+
+/* Guided header: lens chip + save status stay on one line inside the fixed-height header (was wrapping out of it). */
+.mo-guided-head .m3-lens-quick { flex-wrap: nowrap; flex: 0 1 auto; }
+.mo-guided-head .m3-lens-quick-trigger { height: 32px; white-space: nowrap; }
+.mo-guided-head .m3-lens-quick > p { margin: 0; font-size: 12px; white-space: nowrap; color: var(--m3-on-surface-variant); }
+.mo-guided > .mo-guided-lens { padding: 0 20px; margin-top: 8px; }

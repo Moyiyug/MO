@@ -65,8 +65,25 @@ export function answerKernelApproval(id: string, outcome: KernelApprovalOutcome)
   })
 }
 
+/** True when the API mounts /kernel/* (MO_AGENT_KERNEL on); read once from /health. */
+export function useKernelEnabled() {
+  return useQuery({
+    queryKey: [...kernelKeys.sandbox(), 'enabled'],
+    queryFn: async () => (await api<{ kernel?: string }>('/health')).kernel === 'on',
+    staleTime: Infinity,
+    retry: false,
+  })
+}
+
 export function useKernelSandbox() {
-  return useQuery({ queryKey: kernelKeys.sandbox(), queryFn: fetchKernelSandbox, staleTime: 60_000 })
+  const enabled = useKernelEnabled()
+  return useQuery({
+    queryKey: kernelKeys.sandbox(),
+    // Kernel off: skip the request (it would 404) and report "not mounted" as null.
+    queryFn: () => (enabled.data === false ? Promise.resolve(null) : fetchKernelSandbox()),
+    enabled: enabled.isFetched,
+    staleTime: 60_000,
+  })
 }
 
 /** Pending approvals pushed over SSE; falls back to 2 s polling when the stream is unavailable. */

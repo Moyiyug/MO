@@ -2151,6 +2151,29 @@ class AgentTurnRuntime:
         if pending:
             cached = {**cached, "notes": [*(cached.get("notes") or []), *[[len(db_messages), text] for text in pending]]}
             changed = True
+        if self.notebook is not None:
+            # Pin the source block at the conversation head to what the first turn saw; later source
+            # changes (user adds a source, 开题 discovery imports papers) become an anchored note at the
+            # tail instead of rewriting the head, so the whole history prefix stays cacheable.
+            head = seen = None
+            for item in turns:
+                st = cached if item.id == turn.id else ((item.continuation or {}).get("model_context") or {})
+                if head is None and "stable_head" in st:
+                    head = seen = st["stable_head"]
+                if "stable_seen" in st:
+                    seen = st["stable_seen"]
+            now = stable or ""
+            if head is None:
+                cached = {**cached, "stable_head": now, "stable_seen": now}
+                head = now
+                changed = True
+            elif now != seen:
+                text = ("笔记本来源已更新（以下为当前完整来源说明，取代此前的来源列表）：\n" + now) if now \
+                    else "笔记本当前没有启用的来源（此前列出的来源已移除或停用，不要再引用）。"
+                cached = {**cached, "stable_seen": now,
+                          "notes": [*(cached.get("notes") or []), [len(db_messages), text]]}
+                changed = True
+            stable = head or None
         self._frozen[turn.id] = cached
         if changed:
             updater = getattr(self.repository, "update_turn_continuation", None)
