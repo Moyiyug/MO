@@ -94,7 +94,32 @@ async def lifespan(app: FastAPI):
         cap = capability_report()
         app.state.sandbox_capability = cap
         logger.info("agent kernel sandbox capability: %s", cap.to_dict())
-    yield
+    backup_task = asyncio.create_task(_daily_db_backup())
+    try:
+        yield
+    finally:
+        backup_task.cancel()
+
+
+async def _daily_db_backup() -> None:
+    """Checks every 6 h; ``backup_sqlite`` writes at most one snapshot per UTC day."""
+    import os
+
+    from .storage.db import backup_sqlite, get_engine, sqlite_db_path
+
+    settings = get_settings()
+    if settings.db_backup_keep <= 0:
+        return
+    while True:
+        try:
+            engine = get_engine()
+            path = sqlite_db_path(engine)
+            if path:
+                target_dir = settings.db_backup_dir or os.path.join(os.path.dirname(os.path.abspath(path)), "backups")
+                await asyncio.to_thread(backup_sqlite, engine, target_dir, keep=settings.db_backup_keep)
+        except Exception:  # noqa: BLE001 - a failed backup must never take the API down
+            logger.warning("daily database backup failed", exc_info=True)
+        await asyncio.sleep(6 * 3600)
 
 
 def create_app() -> FastAPI:

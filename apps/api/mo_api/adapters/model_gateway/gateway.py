@@ -566,6 +566,9 @@ class ModelGateway:
         call_timeout: float,
     ) -> Any:
         """Prefer LiteLLM async calls; keep a bounded fallback for test doubles."""
+        from ...storage.db import release_sessions_for_await
+
+        release_sessions_for_await()  # no DB transaction is held while the model runs (#10)
         async_completion = getattr(litellm, "acompletion", None)
         started = time.perf_counter()
         async with asyncio.timeout(call_timeout):

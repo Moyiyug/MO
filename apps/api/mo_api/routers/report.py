@@ -43,7 +43,7 @@ from ..services.report_v3_regeneration import (
     ReportV3Error,
     ResearchReportRegenerationService,
 )
-from ..storage.db import get_session
+from ..storage.db import get_session, release_during_model_calls
 from ..storage.repositories import TaskRepository
 from ..storage.report_v3_repository import (
     ReportQualityEvaluationRepository,
@@ -192,7 +192,8 @@ async def generate_report(
     """显式获取工作流报告并推进审阅。（F-011 / F-019）"""
     _get_task_or_404(session, task_id)
     try:
-        return await service.generate_async(task_id)
+        with release_during_model_calls(session):
+            return await service.generate_async(task_id)
     except ReportNotReadyError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -277,7 +278,8 @@ async def regenerate_report(
     """Full regeneration; pass the approved regeneration plan (budget) in the body."""
     _get_task_or_404(session, task_id)
     try:
-        return await service.regenerate_async(task_id, payload)
+        with release_during_model_calls(session):
+            return await service.regenerate_async(task_id, payload)
     except ReportNotReadyError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -350,9 +352,10 @@ async def regenerate_report_section(
     session: Session = Depends(get_session),
 ) -> RegenerationResult:
     _get_task_or_404(session, task_id)
-    return await ResearchReportRegenerationService(session).regenerate_section(
-        task_id, section_key, payload
-    )
+    with release_during_model_calls(session):
+        return await ResearchReportRegenerationService(session).regenerate_section(
+            task_id, section_key, payload
+        )
 
 
 @router.post(
