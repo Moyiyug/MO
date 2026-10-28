@@ -9,7 +9,6 @@ import {
 
 import { SubagentTimeline } from './SubagentTimeline'
 
-export { foldSubagents } from './SubagentTimeline'
 
 const RUN_LABEL: Record<string, string> = { running: '运行中', done: '已完成', cancelled: '已取消', error: '出错' }
 

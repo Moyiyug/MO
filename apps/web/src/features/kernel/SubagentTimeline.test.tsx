@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { foldSubagents, plainSummary, SubagentList } from './SubagentTimeline'
+import { foldSubagents, plainSummary } from './subagentFold'
+import { SubagentList } from './SubagentTimeline'
 
 const EVENTS = [
   { kind: 'start', child_id: 'a', label: 'q1', mode: 'spawn', prompt: 'find the timeout' },

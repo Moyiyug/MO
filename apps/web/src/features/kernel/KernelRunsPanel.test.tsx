@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { foldSubagents } from './KernelRunsPanel'
+import { foldSubagents } from './subagentFold'
 
 describe('foldSubagents', () => {
   it('folds start/progress/end into one row per child', () => {
