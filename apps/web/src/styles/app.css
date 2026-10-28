@@ -993,3 +993,28 @@
   .mo-discover-item, .mo-discover-skeleton { animation: none; }
   .mo-discover-item label { transition: none; }
 }
+
+/* Kernel subagents: Codex-style inline collapsible rows (Google style) */
+.mo-subagents { margin-top: 12px; }
+.mo-subagents-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--mo-ink-muted, #5f6368); margin-bottom: 6px; }
+.mo-subagent-list { display: grid; gap: 0; border: 1px solid var(--mo-line, #dadce0); border-radius: 12px; overflow: hidden; background: var(--mo-surface, #fff); }
+.mo-subagent + .mo-subagent { border-top: 1px solid var(--mo-line, #dadce0); }
+.mo-subagent-head { display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 0; }
+.mo-subagent-toggle { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 8px 10px; text-align: left; background: none; border: 0; cursor: pointer; border-radius: 10px; color: var(--mo-ink, #202124); }
+.mo-subagent-toggle:hover { background: var(--mo-hover, rgba(60, 64, 67, .06)); }
+.mo-subagent-toggle:focus-visible { outline: 2px solid #1a73e8; outline-offset: -2px; }
+.mo-subagent-chevron { color: var(--mo-ink-muted, #5f6368); transition: transform .15s ease; }
+.mo-subagent[data-state='open'] .mo-subagent-chevron { transform: rotate(90deg); }
+.mo-subagent-label { font-weight: 500; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.mo-subagent-meta { flex: 1; min-width: 0; font-size: 12px; color: var(--mo-ink-muted, #5f6368); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mo-subagent-status { font-size: 12px; color: var(--mo-ink-muted, #5f6368); white-space: nowrap; }
+.mo-subagent-open { padding: 6px; min-width: 0; }
+.mo-subagent-body { padding: 0 14px 10px 40px; }
+.mo-subagent-steps { display: grid; gap: 2px; margin: 0; padding: 0 0 0 10px; list-style: none; border-left: 2px solid var(--mo-line, #dadce0); }
+.mo-subagent-step { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mo-ink, #3c4043); min-width: 0; }
+.mo-subagent-step--more, .mo-subagent-step--live { color: var(--mo-ink-muted, #5f6368); }
+.mo-subagent-step-tool { font-weight: 500; color: #1a73e8; }
+.mo-subagent-step-brief { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 11.5px; background: none; }
+.mo-subagent-summary { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--mo-ink, #202124); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.mo-subagent-h { font-size: 12px; font-weight: 500; color: var(--mo-ink-muted, #5f6368); margin: 0 0 4px; }
+.mo-subagent-steps { min-width: 0; } .mo-subagent-step { overflow: hidden; }

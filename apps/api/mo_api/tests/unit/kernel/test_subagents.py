@@ -259,3 +259,20 @@ async def test_paper_metrics_use_paperqa_search_and_flag_unverified(tmp_path):
     assert asked == [([pdf.path], "top-1?", "x")]
     assert out["x"]["metrics"] == {"top1": "81.3%", "params": "25M"}
     assert out["x"]["unverified"] == ["params"]
+
+
+async def test_ui_events_carry_task_step_stream_and_summary():
+    from mo_api.kernel.subagents.manager import ui_events
+
+    provider = ScriptedProvider([ProviderReply(None, (ToolCall("c1", "look", {"x": "needle"}),), usage=Usage(10, 1)),
+                                 ProviderReply("found it", usage=Usage(12, 2))])
+    mgr, events = _mgr(provider)
+    res = await mgr.spawn(SubagentSpec("scan", "find the needle", tools=(READ,)))
+    assert res.stop == "final"
+    ui = ui_events(events)
+    start = next(e for e in ui if e["kind"] == "start")
+    tool = next(e for e in ui if e["kind"] == "tool")
+    end = next(e for e in ui if e["kind"] == "end")
+    assert start["prompt"] == "find the needle"
+    assert tool["tool"] == "look" and "needle" in tool["brief"]
+    assert end["summary"] == "found it"

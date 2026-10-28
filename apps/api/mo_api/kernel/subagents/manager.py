@@ -167,13 +167,23 @@ class SubagentManager:
                         **child.header(), "depth": self.depth + 1, "label": spec.label, "mode": spec.mode},
                         child.id))
                     await self._emit("subagent/start", child_id=child.id, label=spec.label, mode=spec.mode,
-                                     writable=spec.writable, tools=child.toolset.names())
+                                     writable=spec.writable, tools=child.toolset.names(),
+                                     prompt=spec.prompt[:2000])
 
                     async def progress(event: Event) -> None:
                         if event.session_id == child.id:
                             await self._emit("subagent/progress", child_id=child.id,
                                              step=int(event.payload.get("step", 0)) + 1)
                     dispose = self.hooks.on("request/usage", progress)
+
+                    async def tool_seen(event: Event) -> None:  # must return None: tool/before is a veto
+                        if event.session_id == child.id:
+                            await self._emit("subagent/tool", child_id=child.id, tool=event.payload.get("tool"),
+                                             brief=_brief_args(event.payload.get("arguments")))
+                    dispose_tool = self.hooks.on("tool/before", tool_seen)
+                    _prev = dispose
+                    def dispose() -> None:  # noqa: E306
+                        _prev(); dispose_tool()
                     if control.token.cancelled:
                         from ..loop import RunResult
                         run = RunResult(None, "cancelled", 0, Usage())
@@ -193,7 +203,8 @@ class SubagentManager:
             await self.hooks.emit(Event("session/end", {"stop": result.stop}, child.id))
             await self._emit("subagent/end", child_id=child.id, label=spec.label, stop=result.stop,
                              steps=result.steps, cost_usd=round(result.cost_usd, 6),
-                             prompt=run.usage.prompt_tokens, completion=run.usage.completion_tokens)
+                             prompt=run.usage.prompt_tokens, completion=run.usage.completion_tokens,
+                             summary=(run.text or "")[:4000])
             return result
         finally:
             if dispose is not None:
@@ -245,7 +256,20 @@ def task_tool(manager_key: str = "subagents", *, tools: tuple[ToolSpec, ...] = (
                     effect="read", timeout_s=600.0, concurrent=True)
 
 
-UI_EVENTS = ("subagent/start", "subagent/progress", "subagent/end")
+UI_EVENTS = ("subagent/start", "subagent/progress", "subagent/tool", "subagent/end")
+
+
+def _brief_args(args: Any) -> str:
+    """One-line view of a child tool call for the UI step stream."""
+    if not isinstance(args, dict):
+        return ""
+    if args.get("pattern"):
+        where = args.get("glob") or (args.get("path") if args.get("path") not in (None, ".") else "")
+        return (str(args["pattern"]) + (f"  ·  {where}" if where else ""))[:160]
+    for key in ("command", "path", "question", "query"):
+        if args.get(key):
+            return str(args[key]).replace("\n", " ")[:160]
+    return ", ".join(f"{k}={str(v)[:40]}" for k, v in list(args.items())[:3])[:160]
 
 
 def ui_events(events: Iterable[dict[str, Any] | Event]) -> list[dict[str, Any]]:

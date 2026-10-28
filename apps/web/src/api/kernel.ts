@@ -131,9 +131,12 @@ export interface KernelSubagentEvent {
   stop?: string
   steps?: number
   cost_usd?: number
-  prompt?: number
+  prompt?: number | string
   completion?: number
   tools?: string[]
+  tool?: string
+  brief?: string
+  summary?: string
 }
 
 export function useKernelRuns() {
