@@ -15,7 +15,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..hooks import Event, HookBus
@@ -41,7 +42,8 @@ def estimate_tokens(obj: Any) -> int:
 
 @dataclass
 class CompactionPolicy:
-    context_window: int = 128_000
+    # MO_COMPACTION_WINDOW: test-only override to exercise compaction on short sessions
+    context_window: int = field(default_factory=lambda: int(os.environ.get("MO_COMPACTION_WINDOW") or 128_000))
     reserved_output: int = 8_192
     headroom_tokens: int = 16_384      # dsh default 65536 targets 1M windows; MO uses 128k
     threshold_ratio: float = 0.8

@@ -10,7 +10,7 @@ cp -r "$ROOT/apps/api/mo_api/kernel" "$D/ws/mo-kernel"
 export RUNTIME_DIR=$D/runtime DATABASE_URL=sqlite:///$D/runtime/mo.db CHECKPOINT_DB_PATH=$D/runtime/ckpt.db \
   EXECUTE_CHECKPOINT_DB_PATH=$D/runtime/exec.db CHROMA_INDEX_DIR=$D/runtime/chroma PAPER_INDEX_DIR=$D/runtime/papers \
   MO_KERNEL_SESSION_DIR=$D/sessions MO_KERNEL_WORKSPACE_ROOT=$D/ws MO_AGENT_KERNEL=$K
-if [ "$K" = on ]; then for f in PROPOSAL GUIDED REPORT QA REPO COMPACTION FROZEN_TOOLS; do export MO_KERNEL_$f=on; done; fi
+if [ "$K" = on ]; then for f in PROPOSAL GUIDED REPORT QA REPO COMPACTION FROZEN_TOOLS MEMORY; do export MO_KERNEL_$f=on; done; fi
 export MO_CACHE_LOG=$D/cache.jsonl MO_PROMPT_TRACE=$D/prompt-trace
 cd "$ROOT/apps/api" && setsid nohup .venv/bin/python -m uvicorn mo_api.main:app --host 127.0.0.1 --port "$API" < /dev/null > "$D/api.log" 2>&1 &
 echo $! > "$D/api.pid"
