@@ -44,7 +44,9 @@ def _runtime(session, model):
 
 
 @pytest.mark.asyncio
-async def test_tools_are_sorted_and_stable_across_turns(engine) -> None:
+async def test_tools_are_sorted_and_stable_across_turns(engine, monkeypatch) -> None:
+    # legacy skill-gated tool exposure; the kernel path freezes one union array instead (test_stable_prefix)
+    monkeypatch.setenv("MO_KERNEL_FROZEN_TOOLS", "off")
     model = _Model([
         AgentModelTurn(content="一", response_kind="navigation"),
         AgentModelTurn(content="二", response_kind="navigation"),

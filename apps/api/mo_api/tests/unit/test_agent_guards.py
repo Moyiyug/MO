@@ -136,7 +136,9 @@ async def test_identical_search_is_reminded_then_refused(engine) -> None:
 
 
 @pytest.mark.asyncio
-async def test_prompt_mentions_regeneration_only_when_the_skill_can_regenerate(engine) -> None:
+async def test_prompt_mentions_regeneration_only_when_the_skill_can_regenerate(engine, monkeypatch) -> None:
+    # legacy skill-gated tool exposure; the kernel path freezes one union array instead (test_stable_prefix)
+    monkeypatch.setenv("MO_KERNEL_FROZEN_TOOLS", "off")
     final = AgentModelTurn(content="任务处于规划中。", response_kind="navigation")
     workflow = _ToolsModel("task-workflow", [final])
     await _run(engine, workflow, content="任务状态如何")
