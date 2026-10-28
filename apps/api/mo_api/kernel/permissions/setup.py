@@ -19,7 +19,7 @@ async def configure_session(session: Any, hooks: HookBus, *, preset: str = "work
                             provider: SandboxProvider | None = None,
                             approvals: ApprovalService | None = None,
                             table: PermissionTable | None = None,
-                            network: str = "whitelist") -> PermissionGate:
+                            network: str = "whitelist", ui_approvals: bool = False) -> PermissionGate:
     """``network``: ``whitelist`` (egress proxy, partial enforcement) or ``open`` (advisory
     command-text check only)."""
     mode, policy = PRESETS[preset]
@@ -27,6 +27,10 @@ async def configure_session(session: Any, hooks: HookBus, *, preset: str = "work
     if mode != "danger-full-access" and not provider.available:
         mode = "read-only"
     approvals = approvals or ApprovalService(hooks)
+    if ui_approvals:  # answered from the web approval dialog via /kernel/approvals
+        from .broker import get_broker
+
+        approvals.add_answerer(get_broker().answer)
     await approvals.set_policy(session.id, policy)
     session.services.update(sandbox_state=SessionSandboxState(mode, session.workspace),
                             sandbox_provider=provider, approvals=approvals)

@@ -50,7 +50,7 @@ export function ProposalListView() {
 
   return (
     <div className="mo-pr-gemini">
-      <main className="mo-pr-gemini-main">
+      <section className="mo-pr-gemini-main">
         <header className="mo-pr-gemini-hero">
           <span className="mo-pr-gemini-mark">
             <MoMark title="MO" />
@@ -135,7 +135,7 @@ export function ProposalListView() {
             </>
           ) : null}
         </section>
-      </main>
+      </section>
     </div>
   )
 }

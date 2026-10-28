@@ -11,6 +11,7 @@ import { LearningPreferences } from './components/LearningPreferences'
 import { NetworkSettings } from './components/NetworkSettings'
 import { ModelCapabilityList } from './components/ModelCapabilityList'
 import { PermissionDefaults } from './components/PermissionDefaults'
+import { SandboxStatus } from './components/SandboxStatus'
 
 export function SettingsView({ section }: { section: string }) {
   const active = isSettingsSection(section) ? section : 'learning'
@@ -54,6 +55,7 @@ export function SettingsView({ section }: { section: string }) {
           </QueryState>
         ) : null}
         {active === 'permissions' ? <PermissionDefaults part="permissions" /> : null}
+        {active === 'sandbox' ? <SandboxStatus /> : null}
         {active === 'data' ? <PermissionDefaults part="data" /> : null}
         {active === 'about' ? <AboutSettings /> : null}
       </div>

@@ -189,7 +189,30 @@ def create_app() -> FastAPI:
         def kernel_sandbox() -> dict:
             from .kernel.sandbox.platform import capability_report
 
-            return capability_report().to_dict()
+            from .kernel.permissions.egress import ENFORCEMENT as NET_ENFORCEMENT
+            from .kernel.permissions.network import DEFAULT_WHITELIST
+
+            return {**capability_report().to_dict(), "network": {
+                "mode": "whitelist", "enforcement": NET_ENFORCEMENT,
+                "whitelist": list(DEFAULT_WHITELIST)}}
+
+        @app.get("/kernel/approvals", tags=["meta"])
+        def kernel_approvals(session_id: str | None = None) -> dict:
+            from .kernel.permissions.broker import get_broker
+
+            return {"items": get_broker().list(session_id)}
+
+        @app.post("/kernel/approvals/{approval_id}", tags=["meta"])
+        def kernel_answer_approval(approval_id: str, body: dict):
+            from .kernel.permissions.broker import get_broker
+
+            try:
+                ok = get_broker().resolve(approval_id, str(body.get("outcome", "")))
+            except ValueError:
+                return JSONResponse(status_code=400, content={"error": "BAD_OUTCOME"})
+            if not ok:
+                return JSONResponse(status_code=404, content={"error": "APPROVAL_NOT_PENDING"})
+            return {"ok": True}
 
         @app.get("/kernel/sessions/{session_id}/callgraph", tags=["meta"])
         def kernel_session_callgraph(session_id: str):

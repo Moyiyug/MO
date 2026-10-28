@@ -47,7 +47,7 @@ export function ProposalHistoryView() {
           />
         </label>
       </header>
-      <main className="mo-pr-history-grid" aria-label="开题列表">
+      <section className="mo-pr-history-grid" aria-label="开题列表">
         {list.isLoading ? <LoaderBlock /> : null}
         {!list.isLoading && items.length === 0 ? (
           <p className="mo-pr-gemini-muted">{q ? '没有匹配的开题。' : '还没有开题。'}</p>
@@ -59,7 +59,7 @@ export function ProposalHistoryView() {
             </li>
           ))}
         </ul>
-      </main>
+      </section>
     </div>
     </ProposalClothReveal>
   )

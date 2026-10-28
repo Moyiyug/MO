@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-router-dom'
 
 import { router } from '@/app/router'
 import { Toaster } from '@/components/ui/sonner'
+import { KernelApprovalDialog } from '@/features/kernel/KernelApprovalDialog'
 import './index.css'
 import './styles/reading.css'
 import './styles/ds.css'
@@ -27,6 +28,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
+      <KernelApprovalDialog />
       <Toaster richColors position="top-right" />
     </QueryClientProvider>
   </StrictMode>,
