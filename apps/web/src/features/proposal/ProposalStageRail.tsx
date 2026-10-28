@@ -30,7 +30,7 @@ export function ProposalStageRail({ view, viewing, onView, onUpgrade, busy }: Pr
             const Icon = s.state === 'done' ? Check : s.state === 'active' ? CircleDot : s.state === 'stale' ? History : Circle
             return (
               <li key={s.id}>
-                <button type="button" className={`mo-pr-step is-${s.state} ${viewing === s.id ? 'is-viewing' : ''}`}
+                <button type="button" className={`mo-pr-step is-stage-${s.id} is-${s.state} ${viewing === s.id ? 'is-viewing' : ''}`}
                   aria-current={s.state === 'active' ? 'step' : undefined} onClick={() => onView(s.id)}>
                   <span className="mo-pr-step-dot" aria-hidden="true"><Icon /></span>
                   <span className="mo-pr-step-text">
