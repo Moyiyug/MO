@@ -25,6 +25,8 @@ describe('repro view helpers', () => {
     expect(s.probe).toBe('skipped')
     expect(s.setup).toBe('active')
     expect(s.report).toBe('todo')
+    const f = stageStates({ stage: 'experiment', visited: ['experiment'], status: 'done', mode: 'reproduce' })
+    expect(f.experiment).toBe('done') // a finished run never keeps a spinner
   })
 
   it('groups steps and summarizes args', () => {

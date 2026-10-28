@@ -33,7 +33,7 @@ export function stageStates(run: Pick<ReproRun, 'stage' | 'visited' | 'status' |
   const finished = ['done', 'failed', 'cancelled', 'stale'].includes(run.status)
   const out: Record<string, StageState> = {}
   STAGES.forEach((s, i) => {
-    if (s === run.stage) out[s] = finished && s === 'report' ? 'done' : 'active'
+    if (s === run.stage) out[s] = finished ? 'done' : 'active'
     else if (visited.has(s) || i < cur) out[s] = visited.has(s) ? 'done' : 'skipped'
     else out[s] = 'todo'
   })

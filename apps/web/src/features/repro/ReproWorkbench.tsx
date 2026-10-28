@@ -123,7 +123,7 @@ function SidePane({ run }: { run: ReproRun }) {
   const approvals = useKernelApprovals(true)
   const decide = useAnswerKernelApproval()
   const mine = (approvals.data ?? []).filter((a) => a.session_id === run.session_id)
-  const diag = [...(run.diagnoses ?? [])].reverse().slice(0, 4)
+  const diag = [...(run.diagnoses ?? [])].filter((d) => !(d.category === 'unknown' && d.confidence < 0.3)).reverse().slice(0, 4)
   const env = run.env as { os?: { name?: string }; gpu_summary?: string; python?: { version: string }[]; disk_free_gb?: number; memory_gb?: number } | undefined
   return (
     <aside className="repro-side" aria-label="诊断与交互">
