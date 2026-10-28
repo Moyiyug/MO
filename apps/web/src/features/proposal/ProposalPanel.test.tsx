@@ -12,8 +12,8 @@ import {
   DRAFT_CONTRACT_ASK,
   PROPOSE_DIRECTIONS_ASK,
   PROPOSE_TASKS_ASK,
-  resetStageKickoffsForTests,
 } from './ProposalPanel'
+import { resetStageKickoffsForTests } from './stageKickoffs'
 
 vi.mock('@xyflow/react', () => ({
   ReactFlowProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,

@@ -204,6 +204,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       rubricWeights,
       selectedRepoUrls.length,
       task?.repo_urls.length,
+      task?.research_mode,
     ],
   )
 

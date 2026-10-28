@@ -63,7 +63,7 @@ describe('knowledge map layout', () => {
   })
 
   it('restores the last wrong attempt so the explain button survives a reload', async () => {
-    const { persistedResult } = await import('./KnowledgeMap')
+    const { persistedResult } = await import('./knowledgeResult')
     const n = { ...node('a'), status: 'gap' as const, attempts: 1, last_answer: 1, question: { stem: 'a?', options: ['甲', '乙'], answer_index: 0 } }
     expect(persistedResult(n)).toMatchObject({ correct: false, your_answer: '乙', correct_answer: '甲' })
     expect(persistedResult(node('b'))).toBeNull()

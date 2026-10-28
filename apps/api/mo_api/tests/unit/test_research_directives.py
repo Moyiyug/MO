@@ -76,3 +76,17 @@ def test_rubric_weights_normalize_and_literature_gap():
     r = ReportRubric(weights={"a": 2, "b": 2})
     assert r.weights == {"a": 0.5, "b": 0.5}
     assert gap_ratio_for("literature_review") == 0.40
+
+
+def test_approve_request_normalizes_relative_rubric_weights():
+    import pytest
+    from pydantic import ValidationError
+
+    from mo_api.models.plan import ApprovePlanRequest
+
+    req = ApprovePlanRequest(rubric_weights={"reproducibility": 2, "documentation": 2})
+    assert req.rubric_weights == {"reproducibility": 0.5, "documentation": 0.5}
+    assert ApprovePlanRequest(rubric_weights=None).rubric_weights is None
+    for bad in ({"reproducibility": -1, "documentation": 2}, {"reproducibility": 0}):
+        with pytest.raises(ValidationError):
+            ApprovePlanRequest(rubric_weights=bad)

@@ -113,7 +113,11 @@ export function NotebookLayout({
   const proposalAction = useProposalAction(conversationId)
   const [viewingStage, setViewingStage] = useState<ProposalStage | null>(null)
   const proposalStage = proposal.data?.stage
-  useEffect(() => { setViewingStage(null) }, [proposalStage])
+  const [seenStage, setSeenStage] = useState(proposalStage)
+  if (seenStage !== proposalStage) {
+    setSeenStage(proposalStage)
+    setViewingStage(null)
+  }
   const proposalSeq = messages[messages.length - 1]?.seq ?? 0
   const refetchProposal = proposal.refetch
   useEffect(() => {

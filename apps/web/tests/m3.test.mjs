@@ -27,7 +27,7 @@ test('repo URL validation mirrors the M3 frontend boundary', async () => {
   )
 })
 
-test('rubric validation rejects weights whose sum is not approximately one', async () => {
+test('rubric validation accepts relative weights and rejects negative or empty totals', async () => {
   const { isRubricValid } = await jiti.import('../src/types/plan.ts')
 
   assert.equal(
@@ -40,7 +40,12 @@ test('rubric validation rejects weights whose sum is not approximately one', asy
     }),
     true,
   )
-  assert.equal(isRubricValid({ reproducibility: 0.3 }), false)
+  // Relative importance: any positive total is valid; the server normalizes it.
+  assert.equal(isRubricValid({ reproducibility: 0.3 }), true)
+  assert.equal(isRubricValid({ reproducibility: 2, documentation: 1 }), true)
+  assert.equal(isRubricValid({ reproducibility: 0.5, documentation: -0.1 }), false)
+  assert.equal(isRubricValid({ reproducibility: 0, documentation: 0 }), false)
+  assert.equal(isRubricValid({}), false)
 })
 
 test('workflow graph respects backend skipped step status', async () => {

@@ -108,10 +108,8 @@ class ApprovePlanRequest(BaseModel):
     def _validate_weights(cls, v: dict[str, float] | None) -> dict[str, float] | None:
         if v is None:
             return v
-        total = sum(v.values())
-        if abs(total - 1.0) > 0.01:
-            raise ValueError(f"rubric weights must sum to ~1.0, got {total}")
-        return v
+        # Same contract as ReportRubric and the plan page: relative weights, normalized here.
+        return ReportRubric(weights=v).weights
 
 
 class ReplanRequest(BaseModel):

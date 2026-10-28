@@ -18,6 +18,8 @@ import { Check, CircleHelp, MessageCircleQuestion, TriangleAlert, X } from 'luci
 
 import type { CheckpointResult, MapEdge, MapNode } from '@/types/proposal'
 
+import { persistedResult } from './knowledgeResult'
+
 import {
   EDGE_KIND_LABEL,
   MASTERY_TEXT,
@@ -52,20 +54,6 @@ function KnowledgeNode({ data }: NodeProps<Node<KNodeData>>) {
 
 const nodeTypes = { knowledge: KnowledgeNode }
 
-export function persistedResult(node: MapNode): CheckpointResult | null {
-  const key = node.question.answer_index
-  if (!node.attempts || node.status === 'untested' || key === undefined) return null
-  const mine = node.last_answer
-  return {
-    node_id: node.id,
-    correct: mine === key,
-    status: node.status,
-    answer_index: key,
-    explain: node.question.explain ?? '',
-    your_answer: mine === null || mine === undefined ? null : node.question.options[mine] ?? null,
-    correct_answer: node.question.options[key] ?? '',
-  }
-}
 
 export interface KnowledgeMapProps {
   nodes: MapNode[]
@@ -101,17 +89,23 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
   const [minimapOpen, setMinimapOpen] = useState(false)
   const showMinimapToggle = nodes.length > 3
   const selected = nodes.find((n) => n.id === selectedId) ?? null
-  useEffect(() => {
+  // Restore the stored answer whenever the selection changes (render-time reset, no effect cascade).
+  const [seenSelectedId, setSeenSelectedId] = useState<string | null | undefined>(undefined)
+  if (seenSelectedId !== selectedId) {
+    setSeenSelectedId(selectedId)
     const prior = selected ? persistedResult(selected) : null
-    setChoice(prior ? selected!.last_answer : null)
+    setChoice(prior ? selected!.last_answer ?? null : null)
     setResult(prior)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId])
+  }
 
   const mapEdges = useMemo(() => collectMapEdges(nodes, edgesProp), [nodes, edgesProp])
   const [pos, setPos] = useState(() => layoutKnowledgeMap(nodes))
-  useEffect(() => {
+  const [laidOut, setLaidOut] = useState({ nodes, edgesProp })
+  if (laidOut.nodes !== nodes || laidOut.edgesProp !== edgesProp) {
+    setLaidOut({ nodes, edgesProp })
     setPos(layoutKnowledgeMap(nodes))
+  }
+  useEffect(() => {
     let cancelled = false
     void layoutKnowledgeMapAsync(nodes, edgesProp).then((next) => {
       if (!cancelled) setPos(next)

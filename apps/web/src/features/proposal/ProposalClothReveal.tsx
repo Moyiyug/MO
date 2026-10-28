@@ -9,12 +9,9 @@ function prefersReducedMotion(): boolean {
 
 /** 右下→左上掀布一次；prefers-reduced-motion 时仅淡入内容。 */
 export function ProposalClothReveal({ children }: { children: ReactNode }) {
-  const [phase, setPhase] = useState<Phase>('cover')
+  const [phase, setPhase] = useState<Phase>(() => (prefersReducedMotion() ? 'done' : 'cover'))
   useEffect(() => {
-    if (prefersReducedMotion()) {
-      setPhase('done')
-      return
-    }
+    if (prefersReducedMotion()) return
     const id = requestAnimationFrame(() => setPhase('open'))
     const t = window.setTimeout(() => setPhase('done'), 600)
     return () => {

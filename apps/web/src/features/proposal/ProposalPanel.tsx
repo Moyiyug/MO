@@ -23,11 +23,7 @@ export const PROPOSE_TASKS_ASK = '请把研究契约拆成 1–4 个研究任务
 
 type KickoffKind = 'landscape' | 'landscape-map' | 'converge' | 'vet' | 'contract-draft' | 'contract-tasks'
 
-/** Once per conversation+kind in this tab session — remount must not re-fire. */
-const stageKickoffStarted = new Set<string>()
-/** @internal vitest only */
-export function resetLandscapeAutoScanForTests() { stageKickoffStarted.clear() }
-export function resetStageKickoffsForTests() { stageKickoffStarted.clear() }
+import { stageKickoffStarted } from './stageKickoffs'
 
 function kickoffNeeded(view: ProposalView, stage: ProposalStage): KickoffKind | null {
   if (stage === 'landscape') {
@@ -217,7 +213,12 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
 function FrontierCards({ questions, busy, onSubmit }: { questions: ProposalQuestion[]; busy: boolean; onSubmit: (a: { id: string; answer: string }[]) => void }) {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [defaulted, setDefaulted] = useState<Record<string, boolean>>({})
-  useEffect(() => { setAnswers({}); setDefaulted({}) }, [questions])
+  const [seenQuestions, setSeenQuestions] = useState(questions)
+  if (seenQuestions !== questions) {
+    setSeenQuestions(questions)
+    setAnswers({})
+    setDefaulted({})
+  }
   const set = (id: string, v: string, d = false) => { setAnswers((s) => ({ ...s, [id]: v })); setDefaulted((s) => ({ ...s, [id]: d })) }
   return (
     <section className="mo-pr-section mo-pr-frontier" aria-label="待回答问题">
@@ -451,14 +452,20 @@ const LIST_FIELDS: { key: keyof ResearchContract; label: string }[] = [
   { key: 'unknowns', label: '未知 / 待验证' },
 ]
 
+function contractDraft(contract: ResearchContract): Record<string, string> {
+  return {
+    research_question: contract.research_question ?? '',
+    ...Object.fromEntries(LIST_FIELDS.map((f) => [f.key, ((contract[f.key] as string[]) ?? []).join('\n')])),
+  }
+}
+
 function ContractEditor({ contract, busy, compact, onSave }: { contract: ResearchContract; busy: boolean; compact?: boolean; onSave: (f: Partial<ResearchContract>) => void }) {
-  const [draft, setDraft] = useState<Record<string, string>>({})
-  useEffect(() => {
-    setDraft({
-      research_question: contract.research_question ?? '',
-      ...Object.fromEntries(LIST_FIELDS.map((f) => [f.key, ((contract[f.key] as string[]) ?? []).join('\n')])),
-    })
-  }, [contract])
+  const [draft, setDraft] = useState<Record<string, string>>(() => contractDraft(contract))
+  const [seenContract, setSeenContract] = useState(contract)
+  if (seenContract !== contract) {
+    setSeenContract(contract)
+    setDraft(contractDraft(contract))
+  }
   const fields = compact ? LIST_FIELDS.filter((f) => ['scope', 'success_criteria', 'assumptions'].includes(f.key)) : LIST_FIELDS
   const save = () => onSave({
     research_question: draft.research_question,
