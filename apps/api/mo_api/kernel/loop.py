@@ -1,0 +1,184 @@
+"""The agent loop: model -> tool calls -> results, until a final answer or a stop.
+
+Design follows dsh's turn lifecycle (reimplemented): one request per step with a stable
+prefix (system prompt + frozen tools + append-only history), read-only calls of one batch
+run concurrently and the rest serially, every effect is published on the hook bus,
+cancellation closes open tool calls so the transcript stays well-formed for resume, and
+interjections are appended only at step boundaries.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable
+
+from pydantic import ValidationError
+
+from .control import Cancelled, TurnControl
+from .hooks import Event, HookBus
+from .limits import Limits, LimitTracker
+from .messages import Message, ProviderReply, ToolCall, Usage
+from .provider import Provider
+from .session.model import AgentSession
+from .tools.results import render, spill
+from .tools.schema import ToolContext, ToolError, ToolSpec
+
+# A gate decides whether one call may run; it returns None (allow) or a ToolError.
+Gate = Callable[[AgentSession, ToolSpec, Any, ToolCall], Awaitable[ToolError | None]]
+
+FINISH_NOTE = ("[runtime] Step budget is almost used up. Do not call tools; answer the user "
+               "now with what you have and say what is left undone.")
+
+
+@dataclass
+class RunResult:
+    text: str | None
+    stop: str  # final | cancelled | limit:<kind> | error
+    steps: int
+    usage: Usage
+
+
+class AgentLoop:
+    def __init__(self, provider: Provider, session: AgentSession, *, hooks: HookBus | None = None,
+                 control: TurnControl | None = None, limits: Limits | None = None,
+                 gate: Gate | None = None, compactor: Any | None = None,
+                 thinking: bool = False) -> None:
+        self.provider = provider
+        self.session = session
+        self.hooks = hooks or HookBus()
+        self.control = control or TurnControl()
+        self.limits = limits or Limits()
+        self.gate = gate
+        self.compactor = compactor
+        self.thinking = thinking
+
+    async def _emit(self, type_: str, **payload: Any) -> None:
+        await self.hooks.emit(Event(type_, payload, self.session.id))
+
+    async def _append(self, message: Message, event: str) -> None:
+        self.session.messages.append(message)
+        await self._emit(event, message=message.to_json())
+
+    async def run(self, user_text: str | None) -> RunResult:
+        tracker = LimitTracker(self.limits)
+        self.control.mark_busy()
+        try:
+            if user_text is not None:
+                await self._append(Message("user", user_text), "user/message")
+            return await self._steps(tracker)
+        except Cancelled as exc:
+            await self._close_open_calls("cancelled")
+            await self._emit("loop/cancel", reason=str(exc))
+            return RunResult(None, "cancelled", tracker.steps, tracker.usage)
+        finally:
+            self.control.mark_idle()
+
+    async def _steps(self, tracker: LimitTracker) -> RunResult:
+        token = self.control.token
+        while True:
+            token.raise_if_cancelled()
+            for text in self.control.drain_interjections():
+                await self._append(Message("user", text), "user/message")
+                await self._emit("loop/interject", text=text)
+            if self.compactor is not None:
+                await self.compactor.maybe_compact(self.session, self.hooks)
+            stop = tracker.exceeded()
+            if stop is not None:
+                await self._emit("loop/limit", kind=stop)
+                return RunResult(None, f"limit:{stop}", tracker.steps, tracker.usage)
+            tools_off = tracker.near()
+            messages = self.session.request_messages(keep_reasoning=self.thinking)
+            if tools_off:
+                messages.append({"role": "user", "content": FINISH_NOTE})
+            await self._emit("request/start", step=tracker.steps, toolset_hash=self.session.toolset.hash)
+            reply: ProviderReply = await token.race(self.provider.complete(
+                messages, self.session.toolset.provider_tools(),
+                tool_choice="none" if tools_off else "auto",
+                model=self.session.model, thinking=self.thinking))
+            tracker.add(reply.usage)
+            await self._emit("request/usage", step=tracker.steps, prompt=reply.usage.prompt_tokens,
+                             completion=reply.usage.completion_tokens,
+                             cache_hit=reply.usage.cache_hit_tokens, cache_miss=reply.usage.cache_miss_tokens)
+            calls = () if tools_off else reply.tool_calls
+            calls = tuple(c if c.id else ToolCall(uuid.uuid4().hex, c.name, c.arguments) for c in calls)
+            await self._append(Message("assistant", reply.content, calls, reasoning=reply.reasoning),
+                               "assistant/message")
+            if not calls:
+                return RunResult(reply.content, "final", tracker.steps, tracker.usage)
+            await self._run_batch(list(calls))
+
+    async def _run_batch(self, calls: list[ToolCall]) -> None:
+        """Consecutive parallel-safe calls run together; others run alone, in order.
+        Results are appended in the model's call order regardless of completion order."""
+        index = 0
+        while index < len(calls):
+            spec = self.session.toolset.get(calls[index].name)
+            if spec is not None and spec.parallel_safe:
+                group = [calls[index]]
+                while index + len(group) < len(calls):
+                    nxt = self.session.toolset.get(calls[index + len(group)].name)
+                    if nxt is None or not nxt.parallel_safe:
+                        break
+                    group.append(calls[index + len(group)])
+                outputs = await asyncio.gather(*(self._execute(c) for c in group))
+                for call, text in zip(group, outputs):
+                    await self._append(Message("tool", text, tool_call_id=call.id), "tool/after")
+                index += len(group)
+            else:
+                text = await self._execute(calls[index])
+                await self._append(Message("tool", text, tool_call_id=calls[index].id), "tool/after")
+                index += 1
+            self.control.token.raise_if_cancelled()
+
+    async def _execute(self, call: ToolCall) -> str:
+        spec = self.session.toolset.get(call.name)
+        if spec is None:
+            return render(ToolError("TOOL_NOT_FOUND", f"No tool named {call.name!r} in this session",
+                                    resolution="Use one of the listed tools").to_payload())
+        try:
+            args = spec.args_model.model_validate(call.arguments)
+        except ValidationError as exc:
+            return render(ToolError("INVALID_TOOL_ARGUMENTS", _brief(exc),
+                                    resolution="Fix the arguments to match the schema",
+                                    retryable=True).to_payload())
+        refusal = await self.hooks.veto(Event("tool/before", {"tool": call.name, "call_id": call.id,
+                                                                "arguments": call.arguments}, self.session.id))
+        if refusal:
+            return render(ToolError("TOOL_REFUSED", refusal).to_payload())
+        if self.gate is not None:
+            denied = await self.gate(self.session, spec, args, call)
+            if denied is not None:
+                return render(denied.to_payload())
+        ctx = ToolContext(self.session.id, call.id, self.session.workspace, self.session.services)
+        try:
+            result = await self.control.token.race(asyncio.wait_for(spec.handler(ctx, args), spec.timeout_s))
+            text = render(result)
+        except Cancelled:
+            raise
+        except asyncio.TimeoutError:
+            text = render(ToolError("TOOL_TIMEOUT", f"{call.name} exceeded {int(spec.timeout_s)} s",
+                                    retryable=spec.effect == "read").to_payload())
+        except ToolError as exc:
+            text = render(exc.to_payload())
+        except Exception as exc:  # noqa: BLE001
+            text = render(ToolError("TOOL_EXECUTION_FAILED", f"{type(exc).__name__}: {exc}"[:500]).to_payload())
+        model_text, path = spill(text, limit=spec.spill_chars, artifact_dir=self.session.artifact_dir,
+                                 call_id=call.id)
+        if path:
+            await self._emit("tool/spill", call_id=call.id, path=path, chars=len(text))
+        return model_text
+
+    async def _close_open_calls(self, why: str) -> None:
+        for call_id in self.session.open_tool_calls():
+            await self._append(Message("tool", render(ToolError("TOOL_CANCELLED", f"Not run: {why}").to_payload()),
+                                       tool_call_id=call_id), "tool/after")
+
+
+def _brief(exc: ValidationError) -> str:
+    parts = []
+    for err in exc.errors()[:5]:
+        loc = ".".join(str(p) for p in err.get("loc", ()))
+        parts.append(f"{loc}: {err.get('msg')}")
+    return "; ".join(parts)

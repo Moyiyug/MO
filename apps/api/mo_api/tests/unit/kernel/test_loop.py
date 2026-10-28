@@ -1,0 +1,161 @@
+import asyncio
+
+import pytest
+from pydantic import BaseModel
+
+from mo_api.kernel.control import TurnControl
+from mo_api.kernel.hooks import HookBus
+from mo_api.kernel.limits import Limits
+from mo_api.kernel.loop import AgentLoop, FINISH_NOTE
+from mo_api.kernel.messages import ProviderReply, ToolCall, Usage
+from mo_api.kernel.provider import ScriptedProvider
+from mo_api.kernel.session.model import AgentSession
+from mo_api.kernel.tools.registry import ToolSet
+from mo_api.kernel.tools.schema import ToolSpec
+
+
+class EchoArgs(BaseModel):
+    text: str
+
+
+class SleepArgs(BaseModel):
+    seconds: float = 5
+
+
+def _echo(order: list | None = None, effect="read"):
+    async def handler(ctx, args):
+        if order is not None:
+            order.append(args.text)
+        return {"echo": args.text}
+    return ToolSpec("echo" if effect == "read" else "w_echo", "echo", EchoArgs, handler, effect=effect)
+
+
+async def _sleep(ctx, args):
+    await asyncio.sleep(args.seconds)
+    return "slept"
+
+
+def _session(*specs):
+    return AgentSession(system_prompt="sys", toolset=ToolSet.of(specs))
+
+
+def call(name, cid="c1", **arguments):
+    return ToolCall(cid, name, arguments)
+
+
+async def test_final_answer_without_tools():
+    provider = ScriptedProvider([ProviderReply("done", usage=Usage(10, 2, 8, 2))])
+    loop = AgentLoop(provider, _session(_echo()))
+    result = await loop.run("hi")
+    assert result.stop == "final" and result.text == "done" and result.steps == 1
+    assert result.usage.cache_hit_tokens == 8
+    assert provider.requests[0]["messages"][0] == {"role": "system", "content": "sys"}
+
+
+async def test_tool_round_trip_and_stable_prefix():
+    provider = ScriptedProvider([
+        ProviderReply(None, (call("echo", text="a"),)),
+        ProviderReply("ok"),
+    ])
+    session = _session(_echo())
+    result = await AgentLoop(provider, session).run("go")
+    assert result.text == "ok"
+    first, second = provider.requests
+    assert first["tools"] == second["tools"]
+    # append-only: the second request starts with the full first request
+    assert second["messages"][: len(first["messages"])] == first["messages"]
+    assert '"echo": "a"' in second["messages"][-1]["content"]
+
+
+async def test_unknown_tool_and_bad_args_are_errors_not_crashes():
+    provider = ScriptedProvider([
+        ProviderReply(None, (call("nope", "x1"), call("echo", "x2", wrong=1))),
+        ProviderReply("fine"),
+    ])
+    session = _session(_echo())
+    await AgentLoop(provider, session).run("go")
+    tool_msgs = [m.content for m in session.messages if m.role == "tool"]
+    assert "TOOL_NOT_FOUND" in tool_msgs[0] and "INVALID_TOOL_ARGUMENTS" in tool_msgs[1]
+
+
+async def test_results_keep_call_order_with_parallel_reads():
+    order: list[str] = []
+    provider = ScriptedProvider([
+        ProviderReply(None, (call("echo", "a", text="1"), call("echo", "b", text="2"))),
+        ProviderReply("ok"),
+    ])
+    session = _session(_echo(order))
+    await AgentLoop(provider, session).run("go")
+    ids = [m.tool_call_id for m in session.messages if m.role == "tool"]
+    assert ids == ["a", "b"]
+
+
+async def test_cancel_during_tool_closes_open_calls():
+    spec = ToolSpec("sleep", "sleep", SleepArgs, _sleep, effect="exec")
+    provider = ScriptedProvider([ProviderReply(None, (call("sleep", "s1", seconds=5),))])
+    session = _session(spec)
+    control = TurnControl()
+    loop = AgentLoop(provider, session, control=control)
+    task = asyncio.create_task(loop.run("go"))
+    await asyncio.sleep(0.05)
+    assert not control.idle
+    control.token.cancel("user")
+    result = await asyncio.wait_for(task, 2)
+    assert result.stop == "cancelled"
+    assert session.open_tool_calls() == []
+    assert "TOOL_CANCELLED" in session.messages[-1].content
+    assert await control.wait_idle(0.1)
+
+
+async def test_interjection_lands_at_step_boundary():
+    control = TurnControl()
+
+    def first(messages):
+        control.interject("also check B")
+        return ProviderReply(None, (call("echo", text="a"),))
+
+    provider = ScriptedProvider([first, ProviderReply("ok")])
+    session = _session(_echo())
+    await AgentLoop(provider, session, control=control).run("go")
+    roles = [(m.role, m.content) for m in session.messages]
+    assert roles[3] == ("user", "also check B")  # after assistant + tool result
+    assert provider.requests[1]["messages"][-1]["content"] == "also check B"
+
+
+async def test_step_limit_forces_answer_with_tools_off():
+    provider = ScriptedProvider([
+        ProviderReply(None, (call("echo", "1", text="a"),)),
+        ProviderReply("final words", (call("echo", "2", text="b"),)),
+    ])
+    session = _session(_echo())
+    result = await AgentLoop(provider, session, limits=Limits(max_steps=2)).run("go")
+    assert result.stop == "final" and result.text == "final words"
+    last = provider.requests[1]
+    assert last["tool_choice"] == "none"
+    assert last["messages"][-1]["content"] == FINISH_NOTE
+    assert last["tools"] == provider.requests[0]["tools"]
+
+
+async def test_hook_veto_and_listener_errors():
+    hooks = HookBus()
+    hooks.on("tool/before", lambda e: "blocked by policy")
+    hooks.on("tool/after", lambda e: 1 / 0)
+    provider = ScriptedProvider([ProviderReply(None, (call("echo", text="a"),)), ProviderReply("ok")])
+    session = _session(_echo())
+    result = await AgentLoop(provider, session, hooks=hooks).run("go")
+    assert result.text == "ok"
+    assert "TOOL_REFUSED" in session.messages[2].content
+    assert hooks.errors == 1
+
+
+async def test_spill_writes_file(tmp_path):
+    async def big(ctx, args):
+        return "\n".join(f"line {i}" for i in range(5000))
+    spec = ToolSpec("big", "big", EchoArgs, big, spill_chars=1000)
+    session = _session(spec)
+    session.artifact_dir = tmp_path
+    provider = ScriptedProvider([ProviderReply(None, (call("big", "b1", text="x"),)), ProviderReply("ok")])
+    await AgentLoop(provider, session).run("go")
+    content = session.messages[2].content
+    assert len(content) < 3000 and "b1.txt" in content
+    assert (tmp_path / "b1.txt").read_text().count("\n") == 4999
