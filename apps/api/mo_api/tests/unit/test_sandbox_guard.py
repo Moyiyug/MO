@@ -347,3 +347,11 @@ async def test_sandbox_node_all_guard_rejected_sets_false(engine, tmp_path, monk
             assert result.get("sandbox_completed") is False
         finally:
             clear_context(task_id)
+
+
+@pytest.fixture(autouse=True)
+def _legacy_runner_path(monkeypatch):
+    """These tests mock subprocess.Popen in the legacy runner. With the kernel on (default)
+    the runner confines commands via the kernel sandbox instead; that path is covered by
+    tests/unit/kernel/test_smoke_runner_kernel.py."""
+    monkeypatch.setenv("MO_AGENT_KERNEL", "off")

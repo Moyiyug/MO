@@ -68,6 +68,8 @@ def test_migration_0004_upgrade_downgrade(tmp_path, monkeypatch):
     assert {"paper_records", "paper_cards", "paper_scout_results"} <= names
     assert "learning_preferences" in names
     _assert_matches_metadata(engine)
+    command.downgrade(config, "0015_proposal_projects")
+    assert "memory_items" not in set(inspect(engine).get_table_names())
     command.downgrade(config, "-1")
     assert current_revision(engine) == "0014_network_fake_ip_ranges"
     assert "proposal_projects" not in set(inspect(engine).get_table_names())
