@@ -261,6 +261,8 @@ export interface ConversationMessage {
   meta?: {
     claims?: { label: string; text: string; evidence_ids: string[]; downgraded?: boolean }[]
     citations?: Record<string, { source_id: string; chunk_id: string; title: string; kind?: string; page?: number }>
+    /** Display-only model reasoning shown for this turn (never fed back to the model). */
+    reasoning?: string[]
   }
   /** Lens frozen when this message was accepted. Null means it was not recorded. */
   preference_snapshot?: LensSnapshot | null

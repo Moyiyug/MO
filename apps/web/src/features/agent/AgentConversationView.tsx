@@ -23,7 +23,7 @@ import { AgentErrorCard } from './components/AgentErrorCard'
 import { ApprovalCard } from './components/ApprovalCard'
 import { ApprovalModal } from './components/ApprovalModal'
 import { MessageTimeline } from './components/MessageTimeline'
-import { ToolCallCard } from './components/ToolCallCard'
+import { ThinkingLevelPicker } from './components/ThinkingLevelPicker'
 
 function parseCursor(cursor: string | null): number | undefined {
   if (cursor === null || !/^\d+$/.test(cursor)) return undefined
@@ -204,6 +204,8 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   const failurePresentation = freshLifecycle?.phase === 'failed'
     ? stream.failure
     : conversation.data?.failure
+  const liveTurnId = conversation.data?.active_turn_id ?? latestUserMessage?.turn_id ?? null
+  const liveReasoning = liveTurnId ? (stream.reasoningByTurn?.[liveTurnId]?.length ?? 0) > 0 : false
   const hasAssistantDraft = Object.values(stream.draftByTurn).some(
     (content) => content.trim().length > 0,
   )
@@ -213,13 +215,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     !approvalRestoring &&
     !hasAssistantDraft &&
     toolCards.length === 0 &&
-    handoff?.status !== 'submitting'
-  const showWorking =
-    activeTurn &&
-    !approval &&
-    !approvalRestoring &&
-    !hasAssistantDraft &&
-    toolCards.length > 0 &&
+    !liveReasoning &&
     handoff?.status !== 'submitting'
 
   const retryHandoff = async () => {
@@ -271,6 +267,13 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
           archived={archived}
           scenarioSelection={false}
           placeholder="就勾选的来源提问，例如：核心方法是怎么工作的？"
+          toolbarExtra={archived ? null : (
+            <ThinkingLevelPicker
+              conversationId={conversationId}
+              hasHistory={messages.some((message) => message.role === 'assistant')}
+              disabled={activeTurn}
+            />
+          )}
           {...extra}
         />
       )}
@@ -289,6 +292,9 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
             <MessageTimeline
               messages={messages}
               draftByTurn={stream.draftByTurn}
+              reasoningByTurn={stream.reasoningByTurn}
+              liveToolCards={toolCards}
+              activeTurnId={activeTurn || toolCards.length > 0 ? liveTurnId : null}
               handoff={handoffReconciled ? undefined : handoff}
               onRetryHandoff={() => void retryHandoff()}
               handoffRetrying={submitMessage.isPending}
@@ -303,7 +309,6 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
               </Button>
             </div>
           ) : null}
-          {toolCards.length > 0 ? <div className="mo-thread-wrap space-y-2 pt-2">{toolCards.map((tool) => <ToolCallCard key={tool.id} model={tool} />)}</div> : null}
           {approvalRestoring ? (
             <p role="status" aria-label="正在恢复审批信息…" className="mo-thread-wrap pt-3 text-sm text-[var(--mo-ink-muted)]">正在恢复审批信息…</p>
           ) : null}
@@ -318,8 +323,6 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
           <ApprovalModal queue={approvalQueue} onResolved={resolveApproval} />
           {showProcessing && !messagePages.isLoading && !messagePages.isError ? (
             <AgentProcessing />
-          ) : showWorking && !messagePages.isLoading && !messagePages.isError ? (
-            <AgentWorking />
           ) : null}
           {turnFailed ? (
             <div className="mo-thread-wrap pt-4">
@@ -363,14 +366,3 @@ function AgentProcessing() {
   )
 }
 
-const WORKING_PHASES = ['查阅来源…', '整理要点…', '组织回答…']
-
-/** Tools are running and no answer text yet: keep the thinking mark visible under the tool rows. */
-function AgentWorking() {
-  const phase = usePhaseCycle(WORKING_PHASES, true, 4000)
-  return (
-    <div role="status" aria-label="Agent 正在查阅" className="mo-agent-processing is-compact mo-thread-wrap">
-      <PhaseText className="mo-thinking" text={phase} leading={<BrandLoader size={24} label="MO 正在思考" className="mo-thinking-mark" />} />
-    </div>
-  )
-}

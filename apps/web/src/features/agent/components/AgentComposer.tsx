@@ -25,6 +25,8 @@ export interface AgentComposerProps {
   footerHint?: ReactNode
   /** A notebook settings save is in flight or its result is still unknown. */
   sendBlocked?: boolean
+  /** Compact controls rendered in the tool bar next to the leading slot (e.g. thinking level). */
+  toolbarExtra?: ReactNode
   /** "card": floating rounded card, textarea on top and a tool bar (+ / sources / send) below. */
   variant?: 'default' | 'card'
 }
@@ -47,6 +49,7 @@ export function AgentComposer({
   footerHint,
   sendBlocked = false,
   variant = 'default',
+  toolbarExtra,
 }: AgentComposerProps) {
   const navigate = useNavigate()
   const createConversation = useCreateConversation()
@@ -199,6 +202,7 @@ export function AgentComposer({
       isSubmitting={isSubmitting}
       placeholder={placeholder}
       leading={leading}
+      toolbarExtra={toolbarExtra}
       footerHint={footerHint}
       statusLine={statusLine}
     />
@@ -237,6 +241,7 @@ export function AgentComposer({
         </Button>
       </div>
       <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[var(--mo-ink-muted)]">
+        {toolbarExtra}
         {footerHint ? <span className="min-w-0 truncate">{footerHint}</span> : null}
         {isSubmitting ? (
           <span
@@ -272,6 +277,7 @@ interface CardComposerProps {
   isSubmitting: boolean
   placeholder: string
   leading?: ReactNode
+  toolbarExtra?: ReactNode
   footerHint?: ReactNode
   statusLine: ReactNode
 }
@@ -280,7 +286,7 @@ const CARD_MAX_INPUT_PX = 192
 
 /** Notebook composer: a single-line M3 pill that grows with the draft (up to ~8 lines). */
 function CardComposer({
-  draft, onDraft, onKeyDown, onSubmit, responding, archived, disabled, sendLocked, isSubmitting, placeholder, leading, footerHint, statusLine,
+  draft, onDraft, onKeyDown, onSubmit, responding, archived, disabled, sendLocked, isSubmitting, placeholder, leading, toolbarExtra, footerHint, statusLine,
 }: CardComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const boxRef = useRef<HTMLDivElement | null>(null)
@@ -319,6 +325,7 @@ function CardComposer({
         />
         <div className="mo-composer-bar">
           {leading}
+          {toolbarExtra}
           {footerHint ? <span className="ui-chip">{footerHint}</span> : null}
           {responding ? (
             <span className="mo-composer-send is-busy" role="status" aria-label="正在回复">
