@@ -1,0 +1,143 @@
+"""Bridge between the legacy business runtime and the kernel (plan §3, phase 1.7).
+
+``KernelTurnRuntime`` keeps ``AgentTurnRuntime``'s domain behaviour (skills, evidence gate,
+approvals, notebook context) and routes its model traffic through kernel infrastructure:
+
+- the request's tool array is checked against the turn's frozen tool-set hash (dsh: tools
+  never change inside a session; a skill switch is the only sanctioned re-freeze),
+- every request/response/usage is published on the hook bus, whose subscribers write the
+  JSONL session log and cache telemetry,
+- the profile for the turn's skill is resolved from YAML (phase 4),
+- history uses append-only compaction instead of the window projection (phase 3).
+
+Flows whose switch is off fall back to the unchanged legacy behaviour per turn.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from ..agents.runtime import SWITCH_SKILL_TOOL as SWITCH, AgentTurnRuntime
+from .flags import Flow, flow_enabled
+from .hooks import Event, HookBus
+
+SKILL_FLOW: dict[str, Flow] = {
+    "proposal-mentor": "proposal",
+    "guided-tutor": "guided",
+    "task-workflow": "report",
+    "literature-scout": "report",
+    "report-critic": "report",
+    "research-design": "repo",
+    "evidence-qa": "qa",
+    "notebook-qa": "qa",
+}
+
+
+def tools_hash(tools: list[Any]) -> str:
+    names = [f"{getattr(t, 'name', '')}@{getattr(t, 'version', '')}" for t in tools]
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()[:16]
+
+
+class KernelModelClient:
+    """Wraps an ``AgentModelClient``; observes, never rewrites, the request."""
+
+    def __init__(self, inner: Any, runtime: "KernelTurnRuntime") -> None:
+        self.inner = inner
+        self.runtime = runtime
+
+    async def select_skill(self, messages, skills):
+        return await self.inner.select_skill(messages, skills)
+
+    async def complete(self, messages, tools, **kwargs):
+        rt = self.runtime
+        digest = tools_hash(tools)
+        names = {getattr(t, "name", "") for t in tools}
+        frozen = rt.turn_tool_hash
+        # The only sanctioned re-freeze: a skill switch, after which switch_skill disappears.
+        switched = rt.had_switch_tool and SWITCH not in names
+        drift = frozen is not None and digest != frozen and not switched
+        if frozen is None or switched:
+            rt.turn_tool_hash = digest
+        rt.had_switch_tool = SWITCH in names
+        await rt.hooks.emit(Event("request/start", {
+            "turn_id": rt.current_turn_id, "toolset_hash": digest, "tool_drift": drift,
+            "messages": len(messages), "tool_choice": kwargs.get("tool_choice", "auto"),
+            "prefix_hash": _prefix_hash(messages)}, rt.current_session_id))
+        reply = await self.inner.complete(messages, tools, **kwargs)
+        await rt.hooks.emit(Event("assistant/message", {
+            "turn_id": rt.current_turn_id,
+            "message": {"role": "assistant", "content": getattr(reply, "content", None),
+                        "tool_calls": [{"id": c.id, "name": c.name, "arguments": c.arguments}
+                                       for c in getattr(reply, "tool_calls", []) or []],
+                        "reasoning": getattr(reply, "reasoning_content", None)}},
+            rt.current_session_id))
+        return reply
+
+
+def _prefix_hash(messages: list[dict[str, Any]]) -> str:
+    head = [m for m in messages if m.get("role") == "system"][:1]
+    return hashlib.sha256(json.dumps(head, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+
+class KernelTurnRuntime(AgentTurnRuntime):
+    def __init__(self, *args: Any, hooks: HookBus | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.hooks = hooks or default_hooks()
+        self.legacy_model = self.model
+        self.turn_tool_hash: str | None = None
+        self.had_switch_tool = False
+        self.current_turn_id: str | None = None
+        self.current_session_id: str | None = None
+        self.kernel_active = False
+
+    def _activate(self, turn_id: str) -> None:
+        turn = self.repository.get_turn(turn_id)
+        flow = SKILL_FLOW.get(turn.skill_id or "")
+        # Unrouted turns pick a skill inside run(); the kernel follows the master switch then.
+        self.kernel_active = flow_enabled(flow) if flow else flow_enabled("qa") or flow_enabled("report")
+        self.current_turn_id = turn_id
+        self.current_session_id = turn.conversation_id
+        self.turn_tool_hash = None
+        self.had_switch_tool = False
+        self.model = KernelModelClient(self.legacy_model, self) if self.kernel_active else self.legacy_model
+
+    async def run(self, turn_id: str):
+        self._activate(turn_id)
+        if self.kernel_active:
+            await self.hooks.emit(Event("session/start", {"turn_id": turn_id, "mode": "run"},
+                                        self.current_session_id))
+        try:
+            outcome = await super().run(turn_id)
+        finally:
+            self.model = self.legacy_model
+        if self.kernel_active:
+            await self.hooks.emit(Event("session/end", {"turn_id": turn_id,
+                                                        "status": getattr(outcome, "status", None)},
+                                        self.current_session_id))
+        return outcome
+
+    async def resume(self, approval_id: str):
+        approval = self.repository.get_approval(approval_id) if hasattr(self.repository, "get_approval") else None
+        turn_id = getattr(approval, "turn_id", None)
+        if turn_id:
+            self._activate(turn_id)
+        try:
+            return await super().resume(approval_id)
+        finally:
+            self.model = self.legacy_model
+
+
+_DEFAULT_HOOKS: HookBus | None = None
+
+
+def default_hooks() -> HookBus:
+    """Process-wide bus with the standard subscribers (JSONL log, telemetry) attached."""
+    global _DEFAULT_HOOKS
+    if _DEFAULT_HOOKS is None:
+        _DEFAULT_HOOKS = HookBus()
+        from .subscribers import attach_default_subscribers
+
+        attach_default_subscribers(_DEFAULT_HOOKS)
+    return _DEFAULT_HOOKS

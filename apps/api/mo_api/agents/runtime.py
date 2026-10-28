@@ -739,6 +739,19 @@ def _norm_e(ref: str) -> str:
 
 
 class AgentTurnRuntime:
+    def __new__(cls, *args: Any, **kwargs: Any) -> "AgentTurnRuntime":
+        # Kernel entry switch (docs/plans/2026-10-28-agent-kernel.md §3): with
+        # MO_AGENT_KERNEL=on every construction yields the kernel-backed subclass, which keeps
+        # this class's behaviour and adds kernel infrastructure. Off (default): unchanged.
+        if cls is AgentTurnRuntime:
+            from ..kernel.flags import kernel_enabled
+
+            if kernel_enabled():
+                from ..kernel.adapter import KernelTurnRuntime
+
+                return super().__new__(KernelTurnRuntime)
+        return super().__new__(cls)
+
     def __init__(
         self,
         *,
