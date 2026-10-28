@@ -225,6 +225,70 @@ def create_app() -> FastAPI:
                 return JSONResponse(status_code=404, content={"error": "APPROVAL_NOT_PENDING"})
             return {"ok": True}
 
+        @app.get("/kernel/approvals/stream", tags=["meta"])
+        async def kernel_approvals_stream(session_id: str | None = None):
+            """SSE: pushes the pending-approval list whenever it changes (replaces 2 s polling)."""
+            import asyncio as _asyncio
+            import json as _json
+
+            from fastapi.responses import StreamingResponse
+
+            from .kernel.permissions.broker import get_broker
+
+            async def events():
+                last = None
+                idle = 0
+                while True:
+                    items = get_broker().list(session_id)
+                    body = _json.dumps({"items": items}, ensure_ascii=False)
+                    if body != last:
+                        last, idle = body, 0
+                        yield f"event: approvals\ndata: {body}\n\n"
+                    else:
+                        idle += 1
+                        if idle % 30 == 0:
+                            yield ": keepalive\n\n"
+                    await _asyncio.sleep(0.5)
+
+            return StreamingResponse(events(), media_type="text/event-stream",
+                                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+        @app.get("/kernel/runs", tags=["meta"])
+        def kernel_runs() -> dict:
+            from .kernel.runs import get_run_service, workspace_root
+
+            svc = get_run_service()
+            return {"workspace_root_configured": workspace_root() is not None,
+                    "workspaces": svc.list_workspaces(),
+                    "items": [r.to_dict() for r in sorted(svc.runs.values(), key=lambda r: -r.started)]}
+
+        @app.post("/kernel/runs", tags=["meta"])
+        async def kernel_start_run(body: dict):
+            from .kernel.runs import RunError, get_run_service
+
+            try:
+                run = await get_run_service().start(str(body.get("workspace", "")), str(body.get("prompt", "")))
+            except RunError as exc:
+                return JSONResponse(status_code=400, content={"error": exc.code, "message": str(exc)})
+            return run.to_dict()
+
+        @app.get("/kernel/runs/{session_id}", tags=["meta"])
+        def kernel_get_run(session_id: str):
+            from .kernel.runs import get_run_service
+
+            run = get_run_service().runs.get(session_id)
+            if run is None:
+                return JSONResponse(status_code=404, content={"error": "RUN_NOT_FOUND"})
+            return run.to_dict()
+
+        @app.post("/kernel/runs/{session_id}/cancel", tags=["meta"])
+        def kernel_cancel_run(session_id: str):
+            from .kernel.runs import get_run_service
+
+            if not get_run_service().cancel(session_id):
+                return JSONResponse(status_code=404, content={"error": "RUN_NOT_RUNNING"})
+            return {"ok": True}
+
         @app.get("/kernel/sessions/{session_id}/callgraph", tags=["meta"])
         def kernel_session_callgraph(session_id: str):
             """Runtime call-path layer replayed from the session's JSONL log (plan task 3.4)."""

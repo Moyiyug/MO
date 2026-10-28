@@ -2,6 +2,7 @@ import { Globe, HardDrive, ShieldCheck, TerminalSquare } from 'lucide-react'
 
 import { useKernelSandbox } from '@/api/kernel'
 import { QueryState } from '@/components/common/QueryState'
+import { KernelRunsPanel } from '@/features/kernel/KernelRunsPanel'
 
 const MODE_LABEL: Record<string, string> = {
   'read-only': '只读',
@@ -84,6 +85,7 @@ export function SandboxStatus() {
             ) : null}
           </div>
         ) : null}
+        {data ? <KernelRunsPanel /> : null}
       </QueryState>
     </section>
   )

@@ -1,0 +1,37 @@
+{
+ "spent_usd": 0.08102,
+ "spent_cny": 0.5834,
+ "pricing": "deepseek-flash peak",
+ "aborted": null,
+ "metrics": {
+  "off": {
+   "cases": 13,
+   "tool_recall": 0.8181818181818182,
+   "no_tool_precision": 1.0,
+   "tool_call_correctness": 1.0,
+   "success_rate": 0.8461538461538461,
+   "cache_hit_rate": 0.6957477379807603,
+   "avg_requests": 4.076923076923077,
+   "avg_tool_calls": 2.3846153846153846,
+   "prompt_tokens": 269339,
+   "completion_tokens": 16601,
+   "steady_state_cache_hit_rate": 0.5728817007425491,
+   "crashes": 0
+  },
+  "on": {
+   "cases": 13,
+   "tool_recall": 1.0,
+   "no_tool_precision": 1.0,
+   "tool_call_correctness": 1.0,
+   "success_rate": 0.9230769230769231,
+   "cache_hit_rate": 0.8139318283849613,
+   "avg_requests": 3.8461538461538463,
+   "avg_tool_calls": 2.1538461538461537,
+   "prompt_tokens": 298482,
+   "completion_tokens": 14395,
+   "steady_state_cache_hit_rate": 0.8576074256252707,
+   "crashes": 0
+  }
+ },
+ "work_dir": "/tmp/mo-eval-j07ca88x"
+}

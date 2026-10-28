@@ -335,6 +335,10 @@ DeepSeek 官方定价页（https://api-docs.deepseek.com/quick_start/pricing/ �
 | Profile | YAML 由 `scripts/kernel/gen_profiles.py` 从 `build_skill_catalog()` 生成，等价性测试守护；运行时仍用原 catalog，Profile 提供 flow 映射与 session/start 元数据 | 保证开关关闭/开启两条路径的技能定义字节一致 |
 | 业务工具审计 | 内核路径下用代理包装业务 registry，只发 tool/before、tool/after 日志事件，不在内核层二次拦截 | 业务审批（high risk 暂停）已在 runtime 内，避免双重审批 |
 | R4 基线 | `ProposalPanel.test.tsx` 的 TS2741 在 master 上已存在，gate 只对新增 TS 错误判失败（`scripts/kernel/baseline_tsc.txt`） | 非本分支引入，不在本任务范围内修复 |
+| 冻结工具数组 | 与 dsh 一样整段对话只发一份工具数组（所有非强制技能工具的并集，按名排序，`MO_KERNEL_FROZEN_TOOLS`，默认随总开关）；不再发 `agent.switch_skill`，越权调用由 runtime 既有的 TOOL_NOT_ALLOWED→归属技能自动切换处理 | dsh 用拒绝表达不可用；本项目复用已有的自动切换而不是新写拒绝文案 |
+| 思考模式粘滞 | 对话里第一次调用决定 thinking/fast，之后沿用（有保存的 reasoning 即 thinking） | DeepSeek 两种模式对历史渲染不同，来回切换会让整段历史变成 miss；dsh 单模型单模式无此问题 |
+| 内核运行入口 | 新增 `/kernel/runs`（设置→沙箱→仓库研究），工作区限定在 `MO_KERNEL_WORKSPACE_ROOT` 下，预设 read-only + UI 审批 | 业务 turn 不走内核沙箱/bash，原审批弹窗没有真实来源；这是第一个真实触发点 |
+| 审批推送 | `/kernel/approvals/stream` SSE（服务端 0.5 s 比对），前端失败时回退 2 s 轮询 | dsh 是进程内事件；web 需跨进程推送 |
 - **分平台沙箱**：dsh 在 Linux 只用 bwrap；本项目增加 Landlock 作为无 bwrap 时的次选（ABI<3 报告 partial）。Landlock 启动器通过 `python -c` + runpy 引导（子进程环境已清洗、无 PYTHONPATH）。Windows 后端为自研受限令牌 + Low IL 实现，按 dsh 的 ACL runner 惯例报告 partial。能力探测端点仅在内核开启时注册。
 
 ## 9. 阶段 5 详细设计：子智能体（参照 dsh subagent / fork-in-process，Python 重写）
@@ -371,3 +375,14 @@ DeepSeek 官方定价页（https://api-docs.deepseek.com/quick_start/pricing/ �
 - 没有 cold resume 和子收件箱（dsh 的 continuable child）：MO 的子任务都是一次性的，结果回到父后即结束。
 - 没有外部后端（ACP 等）：只做进程内 spawn/fork。
 - 深度固定为 1：业务上没有多层委派需求，更深的委派会让预算难以预测。
+
+## 10. 子智能体评测依据与结果（2026-10-28，flash 实测）
+
+依据（均已实际打开核对）：
+- Anthropic, How we built our multi-agent research system（https://www.anthropic.com/engineering/multi-agent-research-system）：多智能体比单智能体内部评测高 90.2%；token 用量解释 80% 方差；agent≈4× chat token、多智能体≈15×；并行把复杂查询时间缩短最多 90%；适合广度型、可并行任务，编码类可并行度低。
+- MAST, Why Do Multi-Agent LLM Systems Fail?（arXiv 2503.13657）：1642 条标注轨迹、14 种失败模式、3 大类，κ=0.88；7 个开源 MAS 失败率 41%–86.7%。
+- MultiAgentBench（arXiv 2503.01935）：里程碑 KPI 衡量协作质量。
+- Cognition, Don't Build Multi-Agents（https://cognition.ai/blog/dont-build-multi-agents）：共享上下文；子智能体宜只回答界定清楚的问题、只读。
+
+评测脚本 `evals/kernel/subagent_eval.py`：并行加速、token 倍数、对单智能体的质量、MAST 代理指标（FM-1.3 重复调用、FM-1.5 是否靠上限终止、FM-3.3 引用 file:line 真实性）、上下文隔离、取消传播、只读强制、真实论文指标抽取（答案数字须在原文出现）。
+

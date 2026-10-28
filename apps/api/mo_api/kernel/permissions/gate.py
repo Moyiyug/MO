@@ -12,6 +12,19 @@ from .network import unlisted_hosts
 from .tiers import PermissionTable
 
 
+def _detail(effect: str, arguments: dict[str, Any], hosts: list[str]) -> dict[str, Any]:
+    """What the approval dialog shows: the exact command / arguments (long values clipped)."""
+    detail: dict[str, Any] = {"effect": effect}
+    if isinstance(arguments.get("command"), str):
+        detail["command"] = arguments["command"][:2000]
+    else:
+        detail["args"] = {k: (v[:400] + "…" if isinstance(v, str) and len(v) > 400 else v)
+                          for k, v in arguments.items()}
+    if hosts:
+        detail["network"] = hosts
+    return detail
+
+
 class PermissionGate:
     def __init__(self, approvals: ApprovalService, table: PermissionTable | None = None) -> None:
         self.approvals = approvals
@@ -35,7 +48,7 @@ class PermissionGate:
                              resolution="Choose a different, safer action")
         outcome = await self.approvals.request(ApprovalRequest(
             session.id, spec.name, call.id, reason or f"{spec.name} needs approval", "tool",
-            {"effect": spec.effect}))
+            _detail(spec.effect, arguments, hosts)))
         if outcome == "allowed-once":
             if sandbox is not None and sandbox.mode == "read-only" and spec.effect == "write":
                 session.services["write_grant_once"] = call.id
