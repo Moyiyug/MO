@@ -27,6 +27,7 @@ from mo_api.storage.db import init_db
 from mo_api.storage.mechanism_repository import MechanismRepository
 from mo_api.storage.migrations import alembic_config, current_revision
 from mo_api.storage.vector_store import RepoVectorError
+from mo_api.storage.migrations import include_object
 
 
 def _engine(tmp_path, monkeypatch):
@@ -42,7 +43,7 @@ def _engine(tmp_path, monkeypatch):
 def _assert_matches_metadata(engine):
     with engine.connect() as connection:
         diff = compare_metadata(
-            MigrationContext.configure(connection, opts={"compare_type": True}),
+            MigrationContext.configure(connection, opts={"compare_type": True, "include_object": include_object}),
             SQLModel.metadata,
         )
     assert diff == []
@@ -61,7 +62,7 @@ def test_migration_0004_upgrade_downgrade(tmp_path, monkeypatch):
     engine = _engine(tmp_path, monkeypatch)
     config = alembic_config(engine)
     command.upgrade(config, "head")
-    assert current_revision(engine) == "0015_proposal_projects"
+    assert current_revision(engine) == "0019_session_index"
     names = set(inspect(engine).get_table_names())
     assert "mechanism_explainers" in names
     assert {"paper_records", "paper_cards", "paper_scout_results"} <= names
@@ -103,13 +104,13 @@ def test_migration_0004_upgrade_downgrade(tmp_path, monkeypatch):
     assert current_revision(engine) == "0003_publication_level"
     assert "mechanism_explainers" not in set(inspect(engine).get_table_names())
     command.upgrade(config, "head")
-    assert current_revision(engine) == "0015_proposal_projects"
+    assert current_revision(engine) == "0019_session_index"
     names = set(inspect(engine).get_table_names())
     assert "mechanism_explainers" in names
     assert "paper_records" in names
     _assert_matches_metadata(engine)
     init_db()
-    assert current_revision(engine) == "0015_proposal_projects"
+    assert current_revision(engine) == "0019_session_index"
 
 
 def test_repository_save_idempotent_and_latest(engine, monkeypatch):

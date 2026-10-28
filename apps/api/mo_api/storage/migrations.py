@@ -56,3 +56,9 @@ def upgrade_to_head(engine: Engine) -> None:
 
 def stamp_baseline(engine: Engine) -> None:
     command.stamp(alembic_config(engine), BASELINE_REVISION)
+
+
+def include_object(obj, name, type_, reflected, compare_to) -> bool:
+    """Autogenerate/compare filter: the SQLite FTS5 index (``memory_fts`` + its shadow tables)
+    is managed by raw SQL in migration 0018 and has no ORM model."""
+    return not (type_ == "table" and name and name.startswith("memory_fts"))
