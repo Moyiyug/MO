@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Literal
 
-Flow = Literal["proposal", "guided", "report", "qa", "repo", "compaction"]
+Flow = Literal["proposal", "guided", "report", "qa", "repo", "compaction", "frozen_tools"]
 
 _FLOW_ENV = {
     "proposal": "MO_KERNEL_PROPOSAL",
@@ -15,6 +15,8 @@ _FLOW_ENV = {
     "repo": "MO_KERNEL_REPO",
     # not a flow: business-turn summary compaction (replaces history_window_start)
     "compaction": "MO_KERNEL_COMPACTION",
+    # not a flow: one tools array (union of routed skills) for every step of a conversation
+    "frozen_tools": "MO_KERNEL_FROZEN_TOOLS",
 }
 _ON = {"1", "on", "true", "yes"}
 _OFF = {"0", "off", "false", "no", ""}

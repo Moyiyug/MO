@@ -861,17 +861,7 @@ class AgentTurnRuntime:
                 # dsh: lexicographic tool order + constant tools array across the session.
                 # When tools must be off, keep the same schemas and set tool_choice=none
                 # (emptying tools would break the cached prefix at the tools field).
-                allowed_definitions = sorted(
-                    (t for t in self.registry.all() if t.qualified_name in visible),
-                    key=lambda t: t.name,
-                )
-                if not switched_skill and skill.id not in _FORCED_ONLY_SKILLS:
-                    # Keep switch_skill last and always present so the tools array does not
-                    # grow/shrink after a handoff within the same turn.
-                    allowed_definitions = [
-                        *allowed_definitions,
-                        _switch_skill_definition(skill, list(self.skills.all())),
-                    ]
+                allowed_definitions = self._wire_definitions(skill, visible, switched_skill)
                 self.repository.begin_model_operation(turn_id, kind="complete")
                 try:
                     reply = await self.model.complete(
@@ -2178,6 +2168,21 @@ class AgentTurnRuntime:
             return bool(self.notebook.get_settings(conversation_id).guided)
         except Exception:
             return False
+
+    def _wire_definitions(self, skill: Any, visible: frozenset[str], switched_skill: bool) -> list[Any]:
+        """Tool schemas sent to the model for one step (the agent kernel freezes these)."""
+        allowed_definitions = sorted(
+            (t for t in self.registry.all() if t.qualified_name in visible),
+            key=lambda t: t.name,
+        )
+        if not switched_skill and skill.id not in _FORCED_ONLY_SKILLS:
+            # Keep switch_skill last and always present so the tools array does not
+            # grow/shrink after a handoff within the same turn.
+            allowed_definitions = [
+                *allowed_definitions,
+                _switch_skill_definition(skill, list(self.skills.all())),
+            ]
+        return allowed_definitions
 
     def _visible_tools(self, turn: Any, skill: Any) -> frozenset[str]:
         # dsh #935 / #9190: cached prefix is system → tools → messages. Adding or removing

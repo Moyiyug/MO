@@ -38,6 +38,18 @@ def tools_hash(tools: list[Any]) -> str:
     return hashlib.sha256("\n".join(names).encode()).hexdigest()[:16]
 
 
+def sticky_reasoning_mode(messages, requested: bool) -> bool:
+    """Keep one thinking mode per conversation once it has assistant history.
+
+    DeepSeek renders thinking and non-thinking histories differently (reasoning_content is kept or
+    dropped), so flipping modes between turns re-bills the whole history as cache misses. The first
+    model call of the conversation picks the mode (by skill); later calls follow it."""
+    prior = [m for m in messages if isinstance(m, dict) and m.get("role") == "assistant"]
+    if not prior:
+        return requested
+    return any((m.get("reasoning_content") or "").strip() for m in prior)
+
+
 class KernelModelClient:
     """Wraps an ``AgentModelClient``; observes, never rewrites, the request."""
 
@@ -63,6 +75,8 @@ class KernelModelClient:
             "turn_id": rt.current_turn_id, "toolset_hash": digest, "tool_drift": drift,
             "messages": len(messages), "tool_choice": kwargs.get("tool_choice", "auto"),
             "prefix_hash": _prefix_hash(messages)}, rt.current_session_id))
+        if "need_reasoning" in kwargs and rt.kernel_active and flow_enabled("frozen_tools"):
+            kwargs["need_reasoning"] = sticky_reasoning_mode(messages, kwargs["need_reasoning"])
         reply = await self.inner.complete(messages, tools, **kwargs)
         await rt.hooks.emit(Event("assistant/message", {
             "turn_id": rt.current_turn_id,
@@ -111,6 +125,19 @@ class KernelTurnRuntime(AgentTurnRuntime):
             return {"profile": None}
         return {"profile": profile.id, "flow": profile.flow, "sandbox_preset": profile.sandbox_preset,
                 "approval_policy": profile.approval_policy, "model_hints": profile.model.model_dump()}
+
+    # ---- frozen tools array (dsh: tools sit in the cached prefix; never vary them) --------
+    def _wire_definitions(self, skill, visible, switched_skill):
+        from ..agents.runtime import _FORCED_ONLY_SKILLS
+
+        if not (self.kernel_active and flow_enabled("frozen_tools")) or skill.id in _FORCED_ONLY_SKILLS:
+            return super()._wire_definitions(skill, visible, switched_skill)
+        # Union of every routed skill's tools, lexicographic, identical across skills, steps and
+        # turns. A call outside the current skill is re-routed by the runtime's owner-skill
+        # switch (TOOL_NOT_ALLOWED -> _switch_skill_for), so agent.switch_skill is not needed.
+        union = frozenset().union(*(s.allowed_tools for s in self.skills.all()
+                                    if s.id not in _FORCED_ONLY_SKILLS))
+        return sorted((t for t in self.registry.all() if t.qualified_name in union), key=lambda t: t.name)
 
     # ---- business-turn compaction (replaces history_window_start behind the flag) -------
     def _history_compactor(self):

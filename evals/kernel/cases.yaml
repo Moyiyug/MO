@@ -14,3 +14,5 @@ cases:
   - {id: confirm, bind_task: true, prompt: "这份报告我看过了，帮我确认定稿。", expect_tools: [report_manage.confirm_report, report_manage.get_report, report_manage.get_quality]}
   - {id: hello, prompt: "你好，你能帮我做什么？", expect_tools: []}
   - {id: concept, prompt: "用两句话解释一下什么是检索增强生成。", expect_tools: []}
+  # multi-turn (v2): steady-state conversation; cache rate of turns 2..n is what users actually see
+  - {id: conv, bind_task: true, prompt: "这个任务的报告质量怎么样？", followups: ["那证据都有哪些？", "研究计划是怎样的？", "执行到哪一步了？", "总结一下你刚才看到的情况，别再调工具。"], expect_tools: [report_manage.get_quality, research_read.list_evidence, plan_manage.get_plan, execution_manage.get_execution_status]}

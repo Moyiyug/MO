@@ -67,11 +67,16 @@ async def run_case(case: dict, path: str, sink: BudgetSink, task_id: str) -> dic
         with Session(get_engine()) as session:
             repo = AgentRepository(session)
             conv = repo.create_conversation(title=f"eval {case['id']} {path}")
-            acc = repo.accept_user_message(conv.id, content=case["prompt"], idempotency_key=f"{case['id']}-{path}-{time.time_ns()}",
-                                           bound_task_id=task_id if case.get("bind_task") else None)
-            runtime = _build_runtime(repo)
-            outcome = await runtime.run(acc.turn.id)
-            calls = repo.list_tool_calls_for_turn(acc.turn.id)
+            calls, first_end = [], None
+            # multi-turn cases: same conversation, so later turns measure the steady-state prefix cache
+            for prompt in [case["prompt"], *(case.get("followups") or [])]:
+                acc = repo.accept_user_message(conv.id, content=prompt, idempotency_key=f"{case['id']}-{path}-{time.time_ns()}",
+                                               bound_task_id=task_id if case.get("bind_task") else None)
+                runtime = _build_runtime(repo)
+                outcome = await runtime.run(acc.turn.id)
+                calls += repo.list_tool_calls_for_turn(acc.turn.id)
+                if first_end is None:
+                    first_end = len(sink)
             msgs = [m for m in repo.page_messages(conv.id, limit=200)[0]]
             answer = next((m.content for m in reversed(msgs) if str(getattr(m.role, "value", m.role)) == "assistant"
                            and m.content), "")
@@ -83,6 +88,7 @@ async def run_case(case: dict, path: str, sink: BudgetSink, task_id: str) -> dic
     finally:
         reset_usage_sink(token)
     usage = sink[before:]
+    later = sink[first_end:] if first_end is not None and case.get("followups") else []
     tools = [f"{c.tool_name}" for c in calls]
     expected = set(case.get("expect_tools") or [])
     bad_codes = {"VALIDATION_ERROR", "UNKNOWN_TOOL", "TOOL_NOT_FOUND", "INVALID_ARGUMENTS", "TOOL_NOT_VISIBLE",
@@ -98,6 +104,9 @@ async def run_case(case: dict, path: str, sink: BudgetSink, task_id: str) -> dic
         "requests": len(usage),
         "prompt": sum(u.get("prompt_tokens", 0) for u in usage),
         "cache_hit": sum(u.get("prompt_cache_hit_tokens", 0) for u in usage),
+        "later_prompt": sum(u.get("prompt_tokens", 0) for u in later),
+        "later_hit": sum(u.get("prompt_cache_hit_tokens", 0) for u in later),
+        "turns": 1 + len(case.get("followups") or []),
         "completion": sum(u.get("completion_tokens", 0) for u in usage),
         "seconds": round(time.monotonic() - t0, 1), "answer": (answer or "")[:200],
     }
@@ -121,6 +130,7 @@ def summarize(rows: list[dict]) -> dict:
             "avg_requests": sum(r["requests"] for r in rs) / len(rs),
             "avg_tool_calls": calls / len(rs),
             "prompt_tokens": prompt, "completion_tokens": sum(r["completion"] for r in rs),
+            "steady_state_cache_hit_rate": (sum(r.get("later_hit", 0) for r in rs) / max(1, sum(r.get("later_prompt", 0) for r in rs))),
             "crashes": sum(r["status"] == "crashed" for r in rs),
         }
     return out
@@ -172,7 +182,7 @@ async def main() -> int:
                 row["repeat"] = rep
                 rows.append(row)
                 print(json.dumps({k: row[k] for k in ("case", "path", "status", "tools", "recall_hit", "requests",
-                                                      "cache_hit", "prompt")}, ensure_ascii=False), flush=True)
+                                                      "cache_hit", "prompt", "later_hit", "later_prompt")}, ensure_ascii=False), flush=True)
     except BudgetExceeded as exc:
         aborted = str(exc)
     out_dir = Path(__file__).parent / "runs" / time.strftime("%Y%m%d-%H%M%S")
