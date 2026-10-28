@@ -108,7 +108,7 @@ class HistoryCompactor:
         return out
 
     async def maybe_compact(self, session_id: str, db_messages: list[Any], current_user_id: str | None,
-                            summarize: Summarize) -> bool:
+                            summarize: Summarize, flush: Callable[[list[Any]], Awaitable[None]] | None = None) -> bool:
         entry = self.ledger(session_id)
         ids = [m.id for m in db_messages]
         start = ids.index(entry.cut_message_id) if entry and entry.cut_message_id in ids else 0
@@ -120,6 +120,11 @@ class HistoryCompactor:
         if not cut:
             return False
         span = db_messages[start:cut]
+        if flush is not None:
+            try:
+                await flush(span)
+            except Exception:  # noqa: BLE001 - flush is best effort
+                pass
         await self.hooks.emit(Event("compaction/start", {"scope": "business", "pressure": pressure,
                                                          "threshold": self.policy.threshold,
                                                          "from_message_id": ids[start], "cut_message_id": ids[cut]},

@@ -172,6 +172,52 @@ class KernelTurnRuntime(AgentTurnRuntime):
                                                  tool_choice="none")
         return getattr(reply, "content", None) or ""
 
+    # ---- long-term memory (plan §3): frozen snapshot after the instructions; extraction --
+    def _model_messages(self, turn, visible=None):
+        messages = super()._model_messages(turn, visible) if visible is not None else super()._model_messages(turn)
+        if not self._memory_on():
+            return messages
+        try:
+            from ..memory.conversation import frozen_snapshot
+
+            first = next((m.content for m in self._db_messages(turn.conversation_id)
+                          if str(getattr(m.role, "value", m.role)) == "user"), None)
+            snap = frozen_snapshot(turn.conversation_id, first)
+        except Exception:  # noqa: BLE001 - memory never breaks a turn
+            snap = ""
+        if snap and messages:
+            messages.insert(1, {"role": "system", "content": snap})
+        return messages
+
+    def _memory_on(self) -> bool:
+        return self.kernel_active and flow_enabled("memory")
+
+    async def _extract_memories(self, conversation_id: str, messages: list[Any]) -> None:
+        from ..memory.conversation import extract
+
+        try:
+            results = await extract(messages, self._summarize, conversation_id=conversation_id)
+        except Exception:  # noqa: BLE001
+            return
+        if results:
+            await self.hooks.emit(Event("memory/extracted", {"ops": [r["op"] for r in results],
+                                                            "ids": [r["item"]["id"] for r in results]},
+                                        conversation_id))
+
+    async def _maybe_extract_after_turn(self, turn_id: str) -> None:
+        from ..memory.conversation import EXTRACT_WINDOW, should_extract
+
+        if not self._memory_on():
+            return
+
+        try:
+            turn = self.repository.get_turn(turn_id)
+            db = self._db_messages(turn.conversation_id)
+        except Exception:  # noqa: BLE001
+            return
+        if should_extract(db):
+            await self._extract_memories(turn.conversation_id, db[-EXTRACT_WINDOW:])
+
     async def _maybe_compact_history(self, turn_id: str) -> None:
         if not self._compaction_on():
             return
@@ -180,8 +226,12 @@ class KernelTurnRuntime(AgentTurnRuntime):
             db = self._db_messages(turn.conversation_id)
         except Exception:  # noqa: BLE001 - repository without paging (fakes): nothing to compact
             return
+        async def flush(span: list[Any]) -> None:  # memory flush before the span is summarized away
+            if self._memory_on():
+                await self._extract_memories(turn.conversation_id, span)
+
         await self._history_compactor().maybe_compact(turn.conversation_id, db, turn.user_message_id,
-                                                      self._summarize)
+                                                      self._summarize, flush=flush)
 
     async def run(self, turn_id: str):
         self._activate(turn_id)
@@ -196,6 +246,7 @@ class KernelTurnRuntime(AgentTurnRuntime):
             self.model = self.legacy_model
             self.registry = self.legacy_registry
         if self.kernel_active:
+            await self._maybe_extract_after_turn(turn_id)
             await self.hooks.emit(Event("session/end", {"turn_id": turn_id,
                                                         "status": getattr(outcome, "status", None)},
                                         self.current_session_id))

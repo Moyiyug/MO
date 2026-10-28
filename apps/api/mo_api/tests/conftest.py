@@ -668,3 +668,13 @@ def isolate_network_settings(monkeypatch):
     monkeypatch.setattr(network_config, "_auto_fake_ip", lambda: False)
     yield
     network_config.reset_cache()
+
+
+@pytest.fixture(autouse=True)
+def _kernel_memory_off_by_default(monkeypatch):
+    """Conversation memory (snapshot + extraction model call) is opt-in per test: scripted
+    fake models would otherwise be consumed by the extraction call."""
+    import os
+
+    if "MO_KERNEL_MEMORY" not in os.environ:
+        monkeypatch.setenv("MO_KERNEL_MEMORY", "0")

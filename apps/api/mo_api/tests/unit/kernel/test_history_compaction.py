@@ -135,3 +135,28 @@ async def test_kernel_runtime_uses_ledger_and_legacy_when_flag_off(monkeypatch, 
     monkeypatch.setenv("MO_KERNEL_COMPACTION", "off")
     start2, note2 = rt._history_projection(msgs, turn)
     assert not note2.startswith(SUMMARY_PREFIX)
+
+
+async def test_memory_flush_runs_before_summary(tmp_path):
+    from types import SimpleNamespace
+
+    from mo_api.kernel.context.compaction import CompactionPolicy
+    from mo_api.kernel.context.history import HistoryCompactor
+    from mo_api.kernel.hooks import HookBus
+    from mo_api.kernel.session.store import SessionStore
+
+    order = []
+    msgs = [SimpleNamespace(id=f"m{i}", role="user" if i % 2 == 0 else "assistant", content="内容" * 400)
+            for i in range(12)]
+    hc = HistoryCompactor(HookBus(), SessionStore(tmp_path),
+                          CompactionPolicy(context_window=4000, reserved_output=500, headroom_tokens=100))
+
+    async def flush(span):
+        order.append(("flush", len(span)))
+
+    async def summarize(messages):
+        order.append(("summary", len(messages)))
+        return "摘要"
+
+    await hc.maybe_compact("s1", msgs, "m10", summarize, flush=flush)
+    assert [o[0] for o in order] == ["flush", "summary"] and order[0][1] > 0
