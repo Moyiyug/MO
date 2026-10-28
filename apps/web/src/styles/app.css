@@ -1026,10 +1026,10 @@
 .mo-guided > .mo-guided-lens { padding: 0 20px; margin-top: 8px; }
 
 /* ---- t450u: thinking level chip + folded thinking/process block (Google style) ---- */
-.mo-think-pick { position: relative; display: inline-flex; }
+.mo-think-pick { position: relative; display: inline-flex; flex: none; }
 .mo-think-trigger {
   display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
-  border-radius: 16px; border: 1px solid var(--m3-outline-variant, #c4c7c5); background: transparent;
+  border-radius: 16px; border: 1px solid var(--m3-outline-variant, #c4c7c5); background: transparent; white-space: nowrap; flex: none;
   color: var(--m3-on-surface-variant, #444746); font-size: 13px; line-height: 1; cursor: pointer;
 }
 .mo-think-trigger svg { width: 16px; height: 16px; }
