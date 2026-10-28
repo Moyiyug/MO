@@ -84,6 +84,7 @@ class KernelTurnRuntime(AgentTurnRuntime):
         super().__init__(*args, **kwargs)
         self.hooks = hooks or default_hooks()
         self.legacy_model = self.model
+        self.legacy_registry = self.registry
         self.turn_tool_hash: str | None = None
         self.had_switch_tool = False
         self.current_turn_id: str | None = None
@@ -100,6 +101,7 @@ class KernelTurnRuntime(AgentTurnRuntime):
         self.turn_tool_hash = None
         self.had_switch_tool = False
         self.model = KernelModelClient(self.legacy_model, self) if self.kernel_active else self.legacy_model
+        self.registry = AuditedRegistry(self.legacy_registry, self) if self.kernel_active else self.legacy_registry
 
     def _profile_info(self, turn_id: str) -> dict[str, Any]:
         from .profiles.loader import get_profile
@@ -120,6 +122,7 @@ class KernelTurnRuntime(AgentTurnRuntime):
             outcome = await super().run(turn_id)
         finally:
             self.model = self.legacy_model
+            self.registry = self.legacy_registry
         if self.kernel_active:
             await self.hooks.emit(Event("session/end", {"turn_id": turn_id,
                                                         "status": getattr(outcome, "status", None)},
@@ -135,6 +138,36 @@ class KernelTurnRuntime(AgentTurnRuntime):
             return await super().resume(approval_id)
         finally:
             self.model = self.legacy_model
+            self.registry = self.legacy_registry
+
+
+class AuditedRegistry:
+    """Business tool registry seen through the kernel: every invoke emits tool/before and
+    tool/after (log-only; business permissions/approvals stay in the legacy runtime)."""
+
+    def __init__(self, inner: Any, runtime: "KernelTurnRuntime") -> None:
+        self._inner = inner
+        self._runtime = runtime
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def invoke(self, **kwargs: Any) -> Any:
+        import time
+
+        hooks, sid = self._runtime.hooks, self._runtime.current_session_id
+        name = f"{kwargs.get('tool_name')}@{kwargs.get('tool_version')}"
+        await hooks.emit(Event("tool/before", {"turn_id": self._runtime.current_turn_id, "tool": name,
+                                               "skill": kwargs.get("skill_id"),
+                                               "arguments": kwargs.get("arguments")}, sid))
+        started = time.monotonic()
+        result = await self._inner.invoke(**kwargs)
+        error = getattr(result, "error", None)
+        await hooks.emit(Event("tool/after", {"turn_id": self._runtime.current_turn_id, "tool": name,
+                                              "ok": bool(getattr(result, "ok", False)),
+                                              "error_code": getattr(error, "code", None),
+                                              "ms": int((time.monotonic() - started) * 1000)}, sid))
+        return result
 
 
 _DEFAULT_HOOKS: HookBus | None = None
