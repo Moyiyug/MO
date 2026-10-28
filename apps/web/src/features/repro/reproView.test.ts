@@ -35,7 +35,7 @@ describe('repro view helpers', () => {
   })
 
   it('defaults answers per card kind', () => {
-    const base = { id: 'q', topic: 'other', question: '?', options: [{ value: 'a', label: 'A' }], round: 1, answer: null } as const
+    const base = { id: 'q', topic: 'other' as const, question: '?', options: [{ value: 'a', label: 'A' }], round: 1, answer: null }
     expect(initialAnswer({ ...base, kind: 'choice' } as ReproQuestion)).toBe('a')
     expect(initialAnswer({ ...base, kind: 'confirm' } as ReproQuestion)).toBe('yes')
     expect(initialAnswer({ ...base, kind: 'secret' } as ReproQuestion)).toBe('')
