@@ -1,0 +1,73 @@
+{
+ "embedding": "text-embedding-v4",
+ "runs": {
+  "2503.13657/read": {
+   "seconds": 4.1,
+   "values": {
+    "number_of_failure_modes": "14 distinct failure modes",
+    "number_of_failure_categories": "3 categories",
+    "inter_annotator_kappa": "κ = 0.88"
+   },
+   "accuracy": 1.0,
+   "correct": {
+    "number_of_failure_modes": true,
+    "number_of_failure_categories": true,
+    "inter_annotator_kappa": true
+   },
+   "unverified": [],
+   "stop": "final",
+   "child_cost_usd": 0.00032332799999999995,
+   "tool_calls": []
+  },
+  "2503.13657/paperqa": {
+   "seconds": 45.9,
+   "values": {
+    "number_of_failure_modes": "14 distinct failure modes",
+    "number_of_failure_categories": "3 categories",
+    "inter_annotator_kappa": "κ = 0.88"
+   },
+   "accuracy": 1.0,
+   "correct": {
+    "number_of_failure_modes": true,
+    "number_of_failure_categories": true,
+    "inter_annotator_kappa": true
+   },
+   "unverified": [],
+   "stop": "final",
+   "child_cost_usd": 0.0016422719999999997,
+   "tool_calls": []
+  },
+  "2503.01935/read": {
+   "seconds": 5.6,
+   "values": {
+    "best_average_task_score_model": "gpt-4o-mini (reaches the average highest task score)",
+    "cognitive_planning_milestone_gain": "3%"
+   },
+   "accuracy": 1.0,
+   "correct": {
+    "best_average_task_score_model": true,
+    "cognitive_planning_milestone_gain": true
+   },
+   "unverified": [],
+   "stop": "final",
+   "child_cost_usd": 0.0007288679999999999,
+   "tool_calls": []
+  },
+  "2503.01935/paperqa": {
+   "seconds": 45.0,
+   "values": {
+    "best_average_task_score_model": "gpt-4o-mini (reaches the average highest task score; no single average value reported)",
+    "cognitive_planning_milestone_gain": "3% (cognitive planning improves milestone achievement rates by 3%)"
+   },
+   "accuracy": 1.0,
+   "correct": {
+    "best_average_task_score_model": true,
+    "cognitive_planning_milestone_gain": true
+   },
+   "unverified": [],
+   "stop": "final",
+   "child_cost_usd": 0.0012392399999999997,
+   "tool_calls": []
+  }
+ }
+}
