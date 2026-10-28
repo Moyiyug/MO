@@ -33,11 +33,11 @@ class Rule:
 
 
 DEFAULT_RULES: tuple[Rule, ...] = (
-    Rule("bash", "deny", "*rm -rf /*", "refuses to wipe the filesystem root"),
-    Rule("bash", "deny", "*rm -rf ~*", "refuses to wipe the home directory"),
-    Rule("bash", "deny", "*mkfs*", "refuses to format disks"),
-    Rule("bash", "deny", "*:(){*", "refuses fork bombs"),
-    Rule("bash", "ask", "*sudo *", "sudo needs explicit approval"),
+    Rule("bash", "deny", "*rm -rf /*", "拒绝清空文件系统根目录"),
+    Rule("bash", "deny", "*rm -rf ~*", "拒绝清空用户主目录"),
+    Rule("bash", "deny", "*mkfs*", "拒绝格式化磁盘"),
+    Rule("bash", "deny", "*:(){*", "拒绝 fork 炸弹"),
+    Rule("bash", "ask", "*sudo *", "sudo 提权需要你明确确认"),
 )
 
 

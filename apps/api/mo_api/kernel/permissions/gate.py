@@ -35,19 +35,19 @@ class PermissionGate:
         decision, reason = self.table.decide(spec.name, spec.effect, arguments)
         sandbox: SessionSandboxState | None = session.services.get("sandbox_state")
         if decision != "deny" and spec.effect == "write" and sandbox is not None and sandbox.mode == "read-only":
-            decision, reason = "ask", "this session is read-only; writing needs approval"
+            decision, reason = "ask", "当前会话为只读，写入文件需要你确认"
         hosts: list[str] = []
         if decision == "allow" and spec.effect == "exec":
             hosts = unlisted_hosts(str(arguments.get("command", "")))
             if hosts:
-                decision, reason = "ask", f"network access to non-whitelisted hosts: {', '.join(hosts)}"
+                decision, reason = "ask", f"要访问白名单以外的主机：{'、'.join(hosts)}"
         if decision == "allow":
             return None
         if decision == "deny":
             return ToolError("PERMISSION_DENIED", reason or "denied by policy",
                              resolution="Choose a different, safer action")
         outcome = await self.approvals.request(ApprovalRequest(
-            session.id, spec.name, call.id, reason or f"{spec.name} needs approval", "tool",
+            session.id, spec.name, call.id, reason or f"工具 {spec.name} 需要你确认后才能执行", "tool",
             _detail(spec.effect, arguments, hosts)))
         if outcome == "allowed-once":
             if sandbox is not None and sandbox.mode == "read-only" and spec.effect == "write":

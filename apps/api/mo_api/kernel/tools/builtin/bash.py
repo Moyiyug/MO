@@ -76,7 +76,7 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
             return payload
         outcome = await approvals.request(ApprovalRequest(
             ctx.session_id, "bash", ctx.call_id,
-            f"Network whitelist blocked: {', '.join(blocked)}. Allow these hosts once and retry?",
+            f"网络白名单拦截了：{'、'.join(blocked)}。是否仅本次放行这些主机并重试？",
             "escalation", {"network": blocked, "command": args.command}))
         if outcome != "allowed-once":
             payload = _payload(res)
@@ -98,7 +98,7 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
         return _payload(res)
     outcome = await approvals.request(ApprovalRequest(
         ctx.session_id, "bash", ctx.call_id,
-        f"Sandbox ({policy.mode}) blocked this command: {res.detail}. Retry once with {wider}?",
+        f"沙箱（{_MODE_ZH.get(policy.mode, policy.mode)}）拦截了这条命令：{res.detail}。是否仅本次以「{_MODE_ZH.get(wider, wider)}」权限重试？",
         "escalation", {"from": policy.mode, "to": wider, "command": args.command}))
     if outcome != "allowed-once":
         payload = _payload(res)
@@ -107,6 +107,8 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
     retry, _ = await run(state.resolve(ctx.session_id, override=wider), extra)
     return _payload(retry, escalated_from=policy.mode)
 
+
+_MODE_ZH = {"read-only": "只读", "workspace-write": "工作区可写", "danger-full-access": "完全访问"}
 
 BASH_TOOL = ToolSpec(
     "bash",

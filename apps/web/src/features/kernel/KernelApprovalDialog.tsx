@@ -14,6 +14,21 @@ const KIND_LABEL: Record<string, string> = {
   escalation: '沙箱拦截，申请提升权限后重试',
 }
 
+const TOOL_LABEL: Record<string, string> = {
+  bash: '执行命令', write: '写入文件', edit: '修改文件', read: '读取文件', grep: '搜索内容', glob: '列出文件',
+}
+
+const ARG_LABEL: Record<string, string> = {
+  path: '文件', content: '内容', old: '原文', new: '替换为', old_text: '原文', new_text: '替换为', pattern: '模式',
+}
+
+const EFFECT_LABEL: Record<string, string> = { write: '写入', exec: '执行', network: '联网', read: '读取', cost: '计费' }
+
+function preview(value: unknown): string {
+  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  return text.length > 240 ? `${text.slice(0, 240)}…` : text
+}
+
 function str(value: unknown): string | null {
   if (typeof value === 'string' && value) return value
   return null
@@ -43,7 +58,10 @@ export function KernelApprovalCard({
         <div className="flex items-center gap-2 text-sm">
           <span className="m3-lead m3-lead--sm m3-hue-amber" aria-hidden><Icon /></span>
           <span className="font-medium text-[var(--mo-ink)]">{KIND_LABEL[approval.kind] ?? KIND_LABEL.tool}</span>
-          <span className="m3-badge m3-badge--wait ml-auto">{approval.tool}</span>
+          <span className="m3-badge m3-badge--wait ml-auto" title={approval.tool}>
+            {TOOL_LABEL[approval.tool] ?? approval.tool}
+            {str(approval.detail.effect) ? ` · ${EFFECT_LABEL[String(approval.detail.effect)] ?? String(approval.detail.effect)}` : ''}
+          </span>
         </div>
         {approval.reason ? (
           <p className="text-sm text-[var(--mo-ink-muted)]"><span className="font-medium text-[var(--mo-ink)]">原因：</span>{approval.reason}</p>
@@ -52,7 +70,14 @@ export function KernelApprovalCard({
           <pre className="max-h-40 overflow-auto rounded-md bg-[var(--mo-surface-2,#f1f3f4)] p-2 text-xs" aria-label="将要执行的命令">{command}</pre>
         ) : null}
         {args && !command ? (
-          <pre className="max-h-40 overflow-auto rounded-md bg-[var(--mo-surface-2,#f1f3f4)] p-2 text-xs" aria-label="调用参数">{JSON.stringify(args, null, 2)}</pre>
+          <dl className="grid max-h-48 grid-cols-[auto_1fr] gap-x-3 gap-y-1 overflow-auto rounded-md bg-[var(--mo-surface-2,#f1f3f4)] p-2 text-xs" aria-label="调用参数">
+            {Object.entries(args).map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="font-medium text-[var(--mo-ink)]">{ARG_LABEL[k] ?? k}</dt>
+                <dd className="whitespace-pre-wrap break-all font-mono">{preview(v)}</dd>
+              </div>
+            ))}
+          </dl>
         ) : null}
         {hosts.length ? (
           <div className="flex flex-wrap items-center gap-1 text-xs">
