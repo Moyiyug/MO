@@ -23,16 +23,14 @@ from ..agents.runtime import SWITCH_SKILL_TOOL as SWITCH, AgentTurnRuntime
 from .flags import Flow, flow_enabled
 from .hooks import Event, HookBus
 
-SKILL_FLOW: dict[str, Flow] = {
-    "proposal-mentor": "proposal",
-    "guided-tutor": "guided",
-    "task-workflow": "report",
-    "literature-scout": "report",
-    "report-critic": "report",
-    "research-design": "repo",
-    "evidence-qa": "qa",
-    "notebook-qa": "qa",
-}
+def _skill_flow() -> dict[str, Flow]:
+    from .profiles.loader import flow_map
+
+    return flow_map()  # type: ignore[return-value]
+
+
+# skill id -> flow, from the YAML profiles (profiles/agents/*.yaml)
+SKILL_FLOW: dict[str, Flow] = _skill_flow()
 
 
 def tools_hash(tools: list[Any]) -> str:
@@ -103,10 +101,20 @@ class KernelTurnRuntime(AgentTurnRuntime):
         self.had_switch_tool = False
         self.model = KernelModelClient(self.legacy_model, self) if self.kernel_active else self.legacy_model
 
+    def _profile_info(self, turn_id: str) -> dict[str, Any]:
+        from .profiles.loader import get_profile
+
+        profile = get_profile(self.repository.get_turn(turn_id).skill_id or "")
+        if profile is None:
+            return {"profile": None}
+        return {"profile": profile.id, "flow": profile.flow, "sandbox_preset": profile.sandbox_preset,
+                "approval_policy": profile.approval_policy, "model_hints": profile.model.model_dump()}
+
     async def run(self, turn_id: str):
         self._activate(turn_id)
         if self.kernel_active:
-            await self.hooks.emit(Event("session/start", {"turn_id": turn_id, "mode": "run"},
+            await self.hooks.emit(Event("session/start", {"turn_id": turn_id, "mode": "run",
+                                                          **self._profile_info(turn_id)},
                                         self.current_session_id))
         try:
             outcome = await super().run(turn_id)
