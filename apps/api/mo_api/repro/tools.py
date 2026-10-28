@@ -194,7 +194,12 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     else:
         command = a.cmd if rel == "." else f"cd '{rel}' && {a.cmd}"
     step = run.begin_step("command", a.cmd, a.purpose)
-    result = await bash_handler(ctx, BashArgs(command=command, timeout_s=a.timeout_s))
+    try:
+        result = await bash_handler(ctx, BashArgs(command=command, timeout_s=a.timeout_s))
+    except BaseException as exc:  # denied approval / sandbox error / cancel: close the step, never leave it spinning
+        run.end_step(step, exit_code=None, verified=False, outcome=getattr(exc, "code", type(exc).__name__),
+                     checks={}, metrics={}, tail=str(exc)[-600:], diagnosis=None)
+        raise
     out_text = (result.get("stdout") or "") + "\n" + (result.get("stderr") or "")
     checks: dict[str, Any] = {}
     exit_code = result.get("exit_code")
@@ -419,7 +424,10 @@ class ReportArgs(BaseModel):
 async def _repro_report(ctx: ToolContext, a: ReportArgs) -> dict:
     run = _run(ctx)
     try:
-        verdict, why = run.flow.judge(a.verdict)
+        cmp = run.comparison or {}
+        scaled = any(f.get("kind") == "scale_down" for f in run.fixes) or cmp.get("comparable") is False
+        off = bool(cmp.get("compared")) and (cmp.get("within_tol") or 0) < cmp.get("compared", 0)
+        verdict, why = run.flow.judge(a.verdict, scaled=scaled, off_tolerance=off)
     except FlowError as exc:
         raise ToolError("BAD_VERDICT", str(exc), retryable=True)
     md = run.finish(verdict, a.summary, a.next_steps, downgrade=why)

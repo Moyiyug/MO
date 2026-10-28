@@ -149,7 +149,7 @@ function SidePane({ run }: { run: ReproRun }) {
         <section className="repro-panel" data-testid="repro-verdict" data-verdict={run.verdict}>
           <h3>结论</h3>
           <p className="repro-verdict">{run.verdict_zh ?? VERDICT_ZH[run.verdict]}</p>
-          {run.summary ? <p className="repro-muted">{run.summary}</p> : null}
+          {run.summary ? <p className="repro-muted repro-clamp" title="完整内容见中间的复现报告">{run.summary}</p> : null}
           {run.comparison?.rows.length ? (
             <table className="repro-cmp">
               <thead><tr><th>指标</th><th>论文</th><th>我们</th><th /></tr></thead>

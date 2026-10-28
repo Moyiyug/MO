@@ -93,7 +93,7 @@ class Flow:
     def verified_in(self, stages: tuple[str, ...]) -> bool:
         return any(e.verified and e.stage in stages for e in self.evidence)
 
-    def judge(self, claimed: str) -> tuple[str, str | None]:
+    def judge(self, claimed: str, *, scaled: bool = False, off_tolerance: bool = False) -> tuple[str, str | None]:
         """Return (verdict, downgrade_reason). Evidence caps what the model may claim."""
         if claimed not in VERDICTS:
             raise FlowError(f"verdict must be one of {', '.join(VERDICTS)}")
@@ -105,6 +105,10 @@ class Flow:
             if smoke:
                 return "partially_reproduced", "没有通过验证的实验步骤（只有冒烟测试），降级为部分复现"
             return "not_reproduced", "没有任何通过验证的运行证据，不能判定为已复现"
+        if claimed == "reproduced" and scaled:
+            return "partially_reproduced", "缩小了规模/配置运行，原始设定下的数值没有被复现，只能算部分复现"
+        if claimed == "reproduced" and off_tolerance:
+            return "partially_reproduced", "有指标超出容差，只能算部分复现"
         if claimed == "partially_reproduced" and not (exp or smoke):
             return "not_reproduced", "没有任何通过验证的运行证据，不能判定为部分复现"
         return claimed, None

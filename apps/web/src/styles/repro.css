@@ -93,3 +93,4 @@
 .repro-spin { animation: repro-spin 1s linear infinite; }
 @keyframes repro-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .repro-spin { animation: none; } }
+.repro-clamp { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }

@@ -149,3 +149,30 @@ def test_cancel_and_continue(env, tmp_path):
 
     run = asyncio.run(scenario())
     assert run.rounds == 2 and run.status == "needs_user"
+
+
+def test_repeat_guard_refuses_third_identical_read():
+    import asyncio
+
+    from pydantic import BaseModel
+
+    from mo_api.kernel.tools.schema import ToolError, ToolSpec
+    from mo_api.repro.service import ReproRun, _guard_repeats
+
+    class A(BaseModel):
+        q: str
+
+    async def h(ctx, a):
+        return {"ok": a.q}
+
+    run = ReproRun.__new__(ReproRun)
+    run._repeat = {}
+    g = _guard_repeats(ToolSpec("grep", "d", A, h), run)
+    w = _guard_repeats(ToolSpec("write", "d", A, h), run)
+    asyncio.run(g.handler(None, A(q="x")))
+    asyncio.run(g.handler(None, A(q="x")))
+    import pytest
+    with pytest.raises(ToolError):
+        asyncio.run(g.handler(None, A(q="x")))
+    asyncio.run(w.handler(None, A(q="y")))  # a write resets
+    asyncio.run(g.handler(None, A(q="x")))

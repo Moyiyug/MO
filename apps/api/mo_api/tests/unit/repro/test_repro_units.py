@@ -136,3 +136,13 @@ def test_tools_and_skills_catalog():
                            "data-and-weights", "diagnose-only", "honest-reporting"}
     for s in SKILLS:
         assert skill_text(s).startswith(f"# skill: {s}")
+
+
+def test_judge_downgrades_scaled_or_off_tolerance():
+    from mo_api.repro.flow import Evidence, Flow
+
+    f = Flow(mode="reproduce", os_name="linux", has_gpu=False)
+    f.evidence.append(Evidence(stage="experiment", cmd="python train.py", exit_code=0, verified=True))
+    assert f.judge("reproduced") == ("reproduced", None)
+    assert f.judge("reproduced", scaled=True)[0] == "partially_reproduced"
+    assert f.judge("reproduced", off_tolerance=True)[0] == "partially_reproduced"

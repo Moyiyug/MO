@@ -2,8 +2,8 @@ import type { ReproQuestion, ReproRun, ReproStep, ReproTimelineItem } from '@/ap
 
 export const STAGES = ['intake', 'plan', 'probe', 'setup', 'smoke', 'experiment', 'compare', 'report'] as const
 export const STAGE_ZH: Record<string, string> = {
-  intake: '接收', plan: '读懂仓库', probe: '探测环境', setup: '安装依赖', smoke: '冒烟运行',
-  experiment: '复现实验', compare: '对照论文', report: '出报告',
+  intake: '接收', plan: '读仓库定计划', probe: '探测环境', setup: '装环境', smoke: '冒烟测试',
+  experiment: '跑实验', compare: '对照结果', report: '出报告',
 }
 export const STATUS_ZH: Record<string, string> = {
   pending: '排队中', preparing: '准备中', running: '运行中', needs_user: '等你回答', blocked: '受阻',

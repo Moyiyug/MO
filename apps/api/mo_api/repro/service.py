@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -32,6 +32,7 @@ from ..kernel.subscribers import SessionLogger
 from ..kernel.tools.builtin.bash import BASH_TOOL
 from ..kernel.tools.builtin.files import EDIT_TOOL, GLOB_TOOL, GREP_TOOL, READ_TOOL, WRITE_TOOL
 from ..kernel.tools.registry import ToolSet
+from ..kernel.tools.schema import ToolError, ToolSpec
 from .flow import STAGE_ZH, VERDICT_ZH, Flow
 from .tools import repro_tools
 
@@ -45,7 +46,7 @@ How you work
 - Keep the plan, expected numbers, user-provided facts and known pitfalls in .mo/REPRO.md (create it in the plan stage, update it when facts change).
 - Detect, don't ask: use env_probe/repo_plan/dep_resolve/read/grep before asking anything. Ask the user (ask_user, max 3 cards, Chinese) only for what cannot be detected: dataset location or download consent, which experiment to reproduce when several exist, acceptable scale-down, credentials (secret card; you receive only a reference like cred:hf_token and pass it via run_and_verify env_refs), servers or resources only the user has.
 - Execute with run_and_verify (installs, smoke tests, experiments) and give each run concrete expectations (exit code, files, regex, metric names). Only verified runs are evidence. Use bash only for quick inspection.
-- Build the environment inside the workspace (.venv via uv or python -m venv). Never install globally, never sudo. Prefer CPU wheels when there is no GPU.
+- Build the environment inside the workspace (.venv via uv or python -m venv). Never install globally, never sudo. Prefer CPU wheels when there is no GPU. Once .venv exists, PATH and VIRTUAL_ENV already point at it, so plain `python`/`pip` use the venv from any cwd.
 - On failure: read the diagnosis (or call classify_error), fix the root cause with the smallest change, record every change with fix_log (reason + rollback). Do not loop: after 3 failed attempts at the same error, change strategy or ask the user.
 - No GPU: scale down (fewer epochs/steps, data subset, smaller model) and say so; if even that is impossible, conclude blocked and name the hardware needed.
 - The user may give you new resources or instructions (a lab server, a mirror, a local dataset path, a different command). Follow them within the sandbox and approvals, and record them with fix_log kind=fact so they persist for this project.
@@ -76,6 +77,32 @@ def _now() -> float:
 def _short(v: Any, n: int = 600) -> str:
     s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
     return s if len(s) <= n else s[:n] + f"…（共 {len(s)} 字）"
+
+
+NUDGE = ("（提醒）你结束了本轮，但既没有调用 repro_report 给出结论，也没有用 ask_user 提问。"
+         "需要用户的信息或决定就用 ask_user；否则按已有证据调用 repro_report（证据不足就如实给 blocked/diagnosed/not_reproduced）。")
+
+# Tools whose identical repeat cannot change the outcome unless something was written/run in between.
+_MUTATING = {"write", "edit", "run_and_verify", "fix_log", "fetch_asset", "ask_user", "repro_stage"}
+
+
+def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
+    """Refuse the 3rd identical call (same tool + args) with no state change in between (doom loop)."""
+    inner = spec.handler
+
+    async def handler(ctx, args):
+        if spec.name in _MUTATING:
+            run._repeat.clear()
+        else:
+            key = spec.name + json.dumps(args.model_dump(), sort_keys=True, ensure_ascii=False, default=str)
+            n = run._repeat.get(key, 0) + 1
+            run._repeat[key] = n
+            if n >= 3:
+                raise ToolError("REPEATED_CALL", "这次调用与之前完全相同（已第 %d 次），结果不会变化。" % n,
+                                resolution="换一种做法、进入下一阶段，或直接调用 repro_report / ask_user。")
+        return await inner(ctx, args)
+
+    return replace(spec, handler=handler)
 
 
 @dataclass
@@ -120,6 +147,7 @@ class ReproRun:
     active_s: float = 0.0
     _seq: int = 0
     _call_names: dict = field(default_factory=dict)
+    _repeat: dict = field(default_factory=dict)
 
     # ---- tool callbacks ------------------------------------------------------------
     def on_stage(self, stage: str, note: str) -> None:
@@ -456,7 +484,8 @@ class ReproService:
             from ..kernel.provider import GatewayProvider
 
             provider = GatewayProvider(get_model_gateway())
-        tools = (READ_TOOL, GREP_TOOL, GLOB_TOOL, BASH_TOOL, WRITE_TOOL, EDIT_TOOL, *repro_tools())
+        tools = tuple(_guard_repeats(t, run) for t in (READ_TOOL, GREP_TOOL, GLOB_TOOL, BASH_TOOL, WRITE_TOOL, EDIT_TOOL,
+                                                      *repro_tools()))
         ws = str(run.workspace)
         session = AgentSession(system_prompt=SYSTEM, profile="repro-engineer", workspace=ws,
                                toolset=ToolSet.of(tools), artifact_dir=run.workspace / ".mo" / "spill")
@@ -475,6 +504,11 @@ class ReproService:
                     "XDG_CACHE_HOME": str(cache), "MPLCONFIGDIR": str(cache / "mpl"), "PYTHONUTF8": "1",
                     "PIP_DISABLE_PIP_VERSION_CHECK": "1", "MPLBACKEND": "Agg", "WANDB_MODE": "disabled",
                     "PYTHONDONTWRITEBYTECODE": "1"}
+        venv_bin = run.workspace / ".venv" / ("Scripts" if run.flow.os_name == "windows" else "bin")
+        # `python`/`pip` resolve to the workspace venv from any cwd once it exists (no ../../.venv guessing).
+        exec_env["PATH"] = os.pathsep.join([str(venv_bin), os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")])
+        exec_env["VIRTUAL_ENV"] = str(run.workspace / ".venv")
+        exec_env["UV_PROJECT_ENVIRONMENT"] = str(run.workspace / ".venv")
         if run.flow.os_name != "windows":
             exec_env["HOME"] = str(home)
         if os.environ.get("HF_ENDPOINT"):
@@ -535,6 +569,11 @@ class ReproService:
         t0 = time.time()
         try:
             result = await loop.run(text)
+            if (result.stop == "final" and not run.verdict and not run.pending_questions()
+                    and run.control.token.reason is None):
+                # The model ended the round without a verdict or a question: one nudge, same session/prefix.
+                run.note_event("nudge", "Agent 结束了本轮但没给结论，提醒它出报告或提问")
+                result = await loop.run(NUDGE)
             run.stop = result.stop
             if result.text:
                 run.last_text = result.text
@@ -554,6 +593,9 @@ class ReproService:
             run.status, run.error = "failed", f"{type(exc).__name__}: {exc}"[:400]
             log.exception("repro round failed")
         finally:
+            for st in run.steps:
+                if st.get("status") == "running":
+                    st.update(status="failed", finished=_now(), tail=(st.get("tail") or "") + "\n（本轮结束时仍未完成）")
             run.active_s += time.time() - t0
             if run.status in ("done", "failed", "cancelled"):
                 run.finished = _now()
