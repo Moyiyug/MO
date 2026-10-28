@@ -56,15 +56,25 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
     grant = ctx.services.pop("net_grant_once", None)
     extra = tuple(grant[1]) if grant and grant[0] == ctx.call_id else ()
 
+    # Session env (e.g. repro caches inside the workspace) + one-call env (resolved credentials,
+    # never logged: values are redacted from the output below).
+    base_env = dict(ctx.services.get("exec_env") or {})
+    once = ctx.services.pop("exec_env_once", None)
+    if once and once[0] == ctx.call_id:
+        base_env.update(once[1])
+    secrets = [v for k, v in (once[1].items() if once and once[0] == ctx.call_id else ())]
+
     async def run(pol, hosts):
         if egress is None:
-            return await run_confined(argv, pol, provider, timeout_s=args.timeout_s, token=token), []
+            r = await run_confined(argv, pol, provider, timeout_s=args.timeout_s, token=token, env=base_env or None)
+            return _redact(r, secrets), []
         tok = egress.open_call(hosts)
         try:
-            r = await run_confined(argv, pol, provider, timeout_s=args.timeout_s, token=token, env=egress.env(tok))
+            r = await run_confined(argv, pol, provider, timeout_s=args.timeout_s, token=token,
+                                   env={**base_env, **egress.env(tok)})
         finally:
             used = egress.close_call(tok)
-        return r, sorted(set(used.denied))
+        return _redact(r, secrets), sorted(set(used.denied))
 
     res, blocked = await run(policy, extra)
     approvals = ctx.services.get("approvals")
@@ -106,6 +116,19 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
         return payload
     retry, _ = await run(state.resolve(ctx.session_id, override=wider), extra)
     return _payload(retry, escalated_from=policy.mode)
+
+
+def _redact(res: ExecResult, secrets: list[str]) -> ExecResult:
+    if not secrets:
+        return res
+    from dataclasses import replace
+
+    def clean(text: str | None) -> str | None:
+        for s in secrets:
+            if text and s and len(s) >= 4:
+                text = text.replace(s, "***")
+        return text
+    return replace(res, stdout=clean(res.stdout) or "", stderr=clean(res.stderr) or "", detail=clean(res.detail))
 
 
 _MODE_ZH = {"read-only": "只读", "workspace-write": "工作区可写", "danger-full-access": "完全访问"}

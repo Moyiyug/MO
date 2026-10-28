@@ -16,7 +16,7 @@ DEFAULT_WHITELIST = (
     "pypi.org", "*.pypi.org", "files.pythonhosted.org", "pypi.python.org",
     "pypi.tuna.tsinghua.edu.cn", "mirrors.tuna.tsinghua.edu.cn", "mirrors.aliyun.com",
     "pypi.mirrors.ustc.edu.cn", "mirrors.ustc.edu.cn", "mirrors.cloud.tencent.com",
-    "repo.huaweicloud.com",
+    "repo.huaweicloud.com", "download.pytorch.org",
 )
 _URL = re.compile(r"\b(?:https?|git|ssh)://(?:[^@/\s]+@)?([A-Za-z0-9.-]+)", re.I)
 _SCP = re.compile(r"\b[\w.-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,}):")
