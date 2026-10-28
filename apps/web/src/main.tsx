@@ -15,6 +15,7 @@ import './styles/callpath.css'
 import './styles/repro.css'
 import './assets/fonts/noto-sans-sc/noto-sans-sc.css'
 import './styles/m3.css'
+import './styles/memory.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
