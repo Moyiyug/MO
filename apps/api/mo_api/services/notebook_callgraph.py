@@ -1850,3 +1850,43 @@ def _caller_truncated(src: dict[str, Any], chunks: dict[str, ChunkInfo]) -> bool
     while first - 1 in lines:
         first -= 1
     return func.end >= last and last - first + 1 >= 40  # body still open where a window stops
+
+
+# ---- runtime layer (agent kernel, plan task 3.4) -------------------------------------------
+def runtime_layer(events: Iterable[dict[str, Any]], *, max_paths: int = MAX_PATHS) -> dict[str, Any] | None:
+    """Call-path graph built from a kernel JSONL session (what the agent *actually* ran), in the
+    same v2 shape as the static/model graph (``origin="runtime"``): one path per turn, one node
+    per tool call in execution order. Static graphs are unchanged; this is an extra layer."""
+    from ..kernel.session.trace import trace
+
+    turns: dict[str, list[Any]] = {}
+    for step in trace(events):
+        turns.setdefault(step.turn_id or "session", []).append(step)
+    if not turns:
+        return None
+    paths: list[dict[str, Any]] = []
+    for index, (turn_id, steps) in enumerate(list(turns.items())[-max_paths:]):
+        nodes, edges = [], []
+        for pos, step in enumerate(steps[:MAX_NODES]):
+            nid = f"r{step.step}"
+            kind = "entry" if pos == 0 else ("output" if pos == len(steps) - 1 else "step")
+            status = "ok" if step.ok else (step.error_code or ("pending" if step.ok is None else "failed"))
+            nodes.append({
+                "id": nid, "kind": kind, "title": step.tool, "symbol": (step.symbols or [None])[0],
+                "file": (step.files or [None])[0], "line_start": None, "line_end": None, "layer": "runtime",
+                "parent": None, "refs": [], "desc": step.args or None,
+                "debug_tip": None if step.ok in (True, None) else f"调用失败：{status}",
+                "inferred": False, "snippet": None,
+                "runtime": {"step": step.step, "status": status, "ms": step.ms, "files": step.files},
+            })
+            if pos:
+                edges.append({"from": nodes[pos - 1]["id"], "to": nid, "kind": "call", "label": None})
+        files = list(dict.fromkeys(f for s in steps for f in s.files))
+        paths.append({
+            "id": f"t{index + 1}", "title": f"第 {index + 1} 轮实际调用", "summary": None, "refs": [],
+            "nodes": nodes, "edges": edges, "files": files,
+            "stats": {"steps": len(nodes), "files": len(files), "loops": 0, "branches": 0, "inferred": 0,
+                      "citations": 0, "failed": sum(1 for s in steps if s.ok is False)},
+            "turn_id": None if turn_id == "session" else turn_id,
+        })
+    return {"version": GRAPH_VERSION, "origin": "runtime", "summary": None, "refs": [], "paths": paths, "issues": []}

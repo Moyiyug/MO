@@ -191,6 +191,21 @@ def create_app() -> FastAPI:
 
             return capability_report().to_dict()
 
+        @app.get("/kernel/sessions/{session_id}/callgraph", tags=["meta"])
+        def kernel_session_callgraph(session_id: str):
+            """Runtime call-path layer replayed from the session's JSONL log (plan task 3.4)."""
+            from .kernel.session.store import SessionStore
+            from .services.notebook_callgraph import runtime_layer
+
+            try:
+                events = list(SessionStore(fsync=False).read(session_id))
+            except ValueError:
+                return JSONResponse(status_code=400, content={"error": "BAD_SESSION_ID"})
+            graph = runtime_layer(events)
+            if graph is None:
+                return JSONResponse(status_code=404, content={"error": "NO_RUNTIME_TRACE"})
+            return graph
+
     app.include_router(tasks.router)
     app.include_router(conversations.router)
     app.include_router(notebooks.router)
