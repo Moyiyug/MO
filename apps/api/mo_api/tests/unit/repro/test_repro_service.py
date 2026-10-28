@@ -1,0 +1,151 @@
+"""End-to-end service scenario with a scripted model: plan → ask_user pause → answer resume
+→ verified run → evidence-capped verdict → report; same session (append-only) across rounds."""
+import asyncio
+import json
+import sys
+
+import pytest
+
+from mo_api.kernel.messages import ProviderReply, ToolCall
+from mo_api.kernel.provider import ScriptedProvider
+from mo_api.kernel.sandbox.seam import ConfinedArgv, SandboxProvider
+from mo_api.kernel.session.store import SessionStore
+from mo_api.repro import service as svc_mod
+from mo_api.repro.service import ReproError, ReproService
+
+
+class PassBackend:
+    name = "pass"
+
+    def available(self):
+        return True
+
+    def confine(self, argv, policy):
+        return ConfinedArgv(list(argv), "partial", ())
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    root = tmp_path / "ws"
+    (root / "demo").mkdir(parents=True)
+    (root / "demo" / "README.md").write_text("# demo\n| Model | Accuracy |\n|---|---|\n| ours | 0.9 |\n")
+    (root / "demo" / "train.py").write_text("print('accuracy: 0.91')\n")
+    monkeypatch.setenv("MO_KERNEL_WORKSPACE_ROOT", str(root))
+    monkeypatch.setattr("mo_api.kernel.permissions.setup.default_provider", lambda: SandboxProvider([PassBackend()]))
+    monkeypatch.setattr(svc_mod.ReproRun, "_db", lambda self, fn: None)
+    monkeypatch.setattr(svc_mod.ReproService, "_db_list", lambda self: [])
+    return root
+
+
+def call(cid, name, args):
+    return ProviderReply(None, tool_calls=(ToolCall(cid, name, args),))
+
+
+def test_rejects_bad_input(env):
+    s = ReproService()
+    for url, code in (("", "REPO_REQUIRED"), ("ftp://x", "BAD_REPO_URL")):
+        with pytest.raises(ReproError) as e:
+            asyncio.run(s.create(url, provider=ScriptedProvider([])))
+        assert e.value.code == code
+
+
+def test_pause_answer_resume_verified_report(env, tmp_path):
+    py = sys.executable.replace("\\", "/")
+    provider = ScriptedProvider([
+        call("c1", "repro_stage", {"stage": "plan"}),
+        call("c2", "ask_user", {"cards": [
+            {"id": "q_exp", "kind": "choice", "topic": "experiment", "question": "复现哪个实验？",
+             "options": [{"value": "main", "label": "主实验"}, {"value": "abl", "label": "消融"}]},
+            {"id": "q_tok", "kind": "secret", "topic": "credential", "question": "HF token？", "remember": "none"}]}),
+        # round 2 (after answers)
+        call("c3", "repro_stage", {"stage": "probe"}),
+        call("c4", "repro_stage", {"stage": "setup"}),
+        call("c5", "repro_stage", {"stage": "smoke"}),
+        call("c6", "run_and_verify", {"cmd": f'"{py}" train.py', "expect": {"regex": "accuracy", "metrics": ["accuracy"]},
+                                      "env_refs": {"HF_TOKEN": "cred:q_tok"}}),
+        call("c7", "repro_stage", {"stage": "experiment"}),
+        call("c8", "run_and_verify", {"cmd": f'"{py}" -c "import os;print(\'tok\', os.environ.get(\'HF_TOKEN\'))"',
+                                      "expect": {"exit_code": 0}, "env_refs": {"HF_TOKEN": "cred:q_tok"}}),
+        call("c9", "compare_results", {"rows": [{"metric": "accuracy", "paper": 0.9}]}),
+        call("c10", "fix_log", {"kind": "fact", "change": "实验室服务器 gpu01 用 ssh 登录"}),
+        call("c11", "repro_report", {"verdict": "reproduced", "summary": "跑通，数值在容差内"}),
+        ProviderReply("已复现。"),
+    ])
+
+    async def scenario():
+        from mo_api.repro.credentials import get_credentials
+
+        get_credentials()._kr = None
+        s = ReproService()
+        run = await s.create("local:demo", provider=provider, store=SessionStore(tmp_path / "s", fsync=False))
+        await asyncio.wait_for(run.task, 10)
+        assert run.status == "needs_user" and len(run.pending_questions()) == 2
+        msgs_before = len(run.session.messages)
+        await s.answer(run.id, {"q_exp": "main", "q_tok": "hf_SECRET123"})
+        await asyncio.wait_for(run.task, 20)
+        return run, msgs_before
+
+    run, before = asyncio.run(scenario())
+    assert run.status == "done" and run.verdict == "reproduced", (run.status, run.error, run.timeline[-3:])
+    assert run.rounds == 2 and run.question_rounds == 1
+    # append-only: round 2 starts with the answers as a user message right after round 1's history
+    answer_msg = run.session.messages[before]
+    assert answer_msg.role == "user" and "主实验" in answer_msg.content and "hf_SECRET123" not in answer_msg.content
+    assert all("hf_SECRET123" not in json.dumps(m.to_json(), ensure_ascii=False) for m in run.session.messages)
+    assert run.steps[1]["tail"].count("***") >= 1  # secret value injected but redacted
+    assert run.comparison["rows"][0]["ours"] == 0.91 and run.comparison["rows"][0]["within_tol"] is True
+    assert (run.workspace / ".mo" / "report.md").read_text(encoding="utf-8").count("已复现") >= 1
+    assert "gpu01" in (run.workspace / ".mo" / "facts.md").read_text(encoding="utf-8")
+    # one system prompt + one frozen tool array for every request (stable cache prefix)
+    sys0 = provider.requests[0]["messages"][0]
+    tools0 = json.dumps(provider.requests[0]["tools"], sort_keys=True)
+    for r in provider.requests:
+        assert r["messages"][0] == sys0 and json.dumps(r["tools"], sort_keys=True) == tools0
+    # skills arrive as tool results, never in the system prompt
+    assert "skill: readme-to-plan" not in sys0["content"]
+    assert any("skill: readme-to-plan" in (m.content or "") for m in run.session.messages if m.role == "tool")
+
+
+def test_unbacked_success_is_downgraded(env, tmp_path):
+    provider = ScriptedProvider([
+        call("c1", "repro_stage", {"stage": "plan"}),
+        call("c2", "repro_report", {"verdict": "reproduced", "summary": "应该能跑"}),
+        ProviderReply("完成"),
+    ])
+
+    async def scenario():
+        run = await ReproService().create("local:demo", provider=provider,
+                                          store=SessionStore(tmp_path / "s", fsync=False))
+        await asyncio.wait_for(run.task, 10)
+        return run
+
+    run = asyncio.run(scenario())
+    assert run.status == "done" and run.verdict == "not_reproduced"
+    assert "降级" in run.report_md
+
+
+def test_cancel_and_continue(env, tmp_path):
+    gate = asyncio.Event()
+
+    async def slow(_messages):
+        await gate.wait()
+        return ProviderReply("x")
+
+    provider = ScriptedProvider([slow, ProviderReply("好的，我继续。")])
+
+    async def scenario():
+        s = ReproService()
+        run = await s.create("local:demo", provider=provider, store=SessionStore(tmp_path / "s", fsync=False))
+        for _ in range(200):
+            if run.status == "running":
+                break
+            await asyncio.sleep(0.01)
+        assert s.cancel(run.id)
+        await asyncio.wait_for(run.task, 5)
+        assert run.status == "cancelled"
+        await s.continue_(run.id, "换个思路")
+        await asyncio.wait_for(run.task, 5)
+        return run
+
+    run = asyncio.run(scenario())
+    assert run.rounds == 2 and run.status == "needs_user"

@@ -1,0 +1,462 @@
+"""Dedicated reproduction tools (plan §1.3). All are bound to one run through
+``ctx.services['repro_run']``; the tool array is frozen per session (stable cache prefix),
+stage skills arrive as tool *results* (appended), never in the system prompt."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from ..kernel.permissions.approvals import ApprovalRequest
+from ..kernel.tools.builtin.bash import BashArgs, bash_handler
+from ..kernel.tools.schema import ToolContext, ToolError, ToolSpec
+from . import compare as cmp
+from . import errors, planner, probe
+from .flow import STAGE_ZH, STAGES, Evidence, FlowError
+
+SKILL_DIR = Path(__file__).parent / "skills"
+SKILLS = tuple(sorted(p.stem for p in SKILL_DIR.glob("*.md")))
+BIG_ASSET = 2 * 1024 ** 3
+
+
+def skill_text(name: str) -> str:
+    path = SKILL_DIR / f"{name}.md"
+    if not path.is_file():
+        raise ToolError("SKILL_NOT_FOUND", f"no skill {name!r}", resolution=f"one of: {', '.join(SKILLS)}")
+    return path.read_text(encoding="utf-8")
+
+
+def _run(ctx: ToolContext):
+    run = ctx.services.get("repro_run")
+    if run is None:
+        raise ToolError("NO_REPRO_RUN", "this tool only works inside a reproduction run")
+    return run
+
+
+def _inside(ws: Path, rel: str) -> Path:
+    p = (ws / rel).resolve()
+    if p != ws and ws not in p.parents:
+        raise ToolError("PATH_OUTSIDE_WORKSPACE", f"{rel} is outside the workspace")
+    return p
+
+
+def _human(n: int | None) -> str:
+    if n is None:
+        return "未知大小"
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{n} B"
+        n /= 1024  # type: ignore[assignment]
+    return str(n)
+
+
+# ---------------------------------------------------------------- stage / skills
+
+class StageArgs(BaseModel):
+    stage: Literal["intake", "plan", "probe", "setup", "smoke", "experiment", "compare", "report"]
+    note: str = Field("", description="one line: what was done in the previous stage / why moving")
+
+
+async def _stage(ctx: ToolContext, a: StageArgs) -> dict:
+    run = _run(ctx)
+    try:
+        skills = run.flow.enter(a.stage)
+    except FlowError as exc:
+        raise ToolError("STAGE_REFUSED", str(exc), resolution="follow the stage order; record evidence with run_and_verify")
+    run.on_stage(a.stage, a.note)
+    out: dict[str, Any] = {"stage": a.stage, "stage_zh": STAGE_ZH[a.stage], "visited": run.flow.visited}
+    if skills:
+        out["skills"] = {name: skill_text(name) for name in skills}
+    return out
+
+
+class SkillArgs(BaseModel):
+    name: str = Field(description="skill name: " + ", ".join(SKILLS))
+
+
+async def _load_skill(ctx: ToolContext, a: SkillArgs) -> dict:
+    run = ctx.services.get("repro_run")
+    text = skill_text(a.name)
+    if run is not None and a.name not in run.flow.loaded_skills:
+        run.flow.loaded_skills.append(a.name)
+    return {"skill": a.name, "text": text}
+
+
+# ---------------------------------------------------------------- probe / plan / deps
+
+class ProbeArgs(BaseModel):
+    checks: list[Literal["os", "python", "gpu", "disk", "compilers", "tools", "memory"]] | None = None
+
+
+async def _env_probe(ctx: ToolContext, a: ProbeArgs) -> dict:
+    out = await asyncio.to_thread(probe.probe, ctx.workspace, a.checks)
+    run = ctx.services.get("repro_run")
+    if run is not None:
+        run.on_probe(out)
+    return out
+
+
+class PlanArgs(BaseModel):
+    path: str = Field(".", description="repo directory relative to the workspace")
+
+
+async def _repo_plan(ctx: ToolContext, a: PlanArgs) -> dict:
+    root = _inside(Path(ctx.workspace or "."), a.path)
+    return await asyncio.to_thread(planner.plan, root)
+
+
+class DepArgs(BaseModel):
+    path: str = "."
+    python: str | None = Field(None, description="python version available, e.g. 3.11")
+
+
+async def _dep_resolve(ctx: ToolContext, a: DepArgs) -> dict:
+    run = ctx.services.get("repro_run")
+    root = _inside(Path(ctx.workspace or "."), a.path)
+    os_name = run.flow.os_name if run else ("windows" if os.name == "nt" else "linux")
+    gpu = bool(run and run.flow.has_gpu)
+    cuda = run.cuda if run else None
+    return await asyncio.to_thread(planner.resolve, root, python=a.python, os_name=os_name, has_gpu=gpu, cuda=cuda)
+
+
+# ---------------------------------------------------------------- errors
+
+class ClassifyArgs(BaseModel):
+    stderr_tail: str = Field(description="last ~60 lines of the error output")
+    cmd: str = ""
+
+
+async def _classify(ctx: ToolContext, a: ClassifyArgs) -> dict:
+    res = errors.classify(a.stderr_tail[-12_000:], a.cmd)
+    run = ctx.services.get("repro_run")
+    if run is not None:
+        run.on_diagnosis(res, a.cmd)
+    if res["category"] == "no_gpu" or res["category"] == "cuda_driver_mismatch":
+        res["skill_hint"] = "load_skill('cuda-troubleshoot') / 'scale-down'"
+    if res["category"] == "path_encoding":
+        res["skill_hint"] = "load_skill('windows-quirks')"
+    return res
+
+
+# ---------------------------------------------------------------- run & verify
+
+class Expect(BaseModel):
+    exit_code: int | None = Field(0, description="expected exit code (null = any)")
+    files: list[str] = Field(default_factory=list, description="workspace-relative files that must exist after the run")
+    regex: str | None = Field(None, description="regex that must match stdout+stderr")
+    metrics: list[str] = Field(default_factory=list, description="metric names to extract, e.g. ['accuracy','loss']")
+
+
+class RunVerifyArgs(BaseModel):
+    cmd: str = Field(description="command (bash on Linux/macOS, PowerShell on Windows)")
+    cwd: str = Field(".", description="workspace-relative directory")
+    timeout_s: float = Field(600, ge=1, le=1800)
+    expect: Expect = Field(default_factory=Expect)
+    env_refs: dict[str, str] = Field(default_factory=dict,
+                                     description="env var -> credential reference, e.g. {'HF_TOKEN':'cred:hf_token'}")
+    purpose: str = Field("", description="one line: what this run proves")
+
+
+def _metrics(text: str, names: list[str]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for name in names:
+        pat = re.compile(re.escape(name) + r"[^\n\d-]{0,20}?(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*(%)?", re.I)
+        hits = pat.findall(text)
+        if hits:
+            val, pct = hits[-1]  # last reported value (final epoch / final eval)
+            out[name] = float(val)
+    return out
+
+
+async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
+    run = _run(ctx)
+    ws = Path(ctx.workspace or ".")
+    cwd = _inside(ws, a.cwd)
+    if a.env_refs:
+        from .credentials import get_credentials
+
+        creds = get_credentials()
+        env = {}
+        for var, ref in a.env_refs.items():
+            val = creds.get(ref)
+            if val is None:
+                raise ToolError("CREDENTIAL_MISSING", f"{ref} 未保存", resolution="用 ask_user 的 secret 卡片向用户索取")
+            env[var] = val
+        ctx.services["exec_env_once"] = (ctx.call_id, env)
+    rel = os.path.relpath(cwd, ws)
+    if run.flow.os_name == "windows":
+        command = a.cmd if rel == "." else f"Set-Location -LiteralPath '{rel}'; {a.cmd}"
+    else:
+        command = a.cmd if rel == "." else f"cd '{rel}' && {a.cmd}"
+    step = run.begin_step("command", a.cmd, a.purpose)
+    result = await bash_handler(ctx, BashArgs(command=command, timeout_s=a.timeout_s))
+    out_text = (result.get("stdout") or "") + "\n" + (result.get("stderr") or "")
+    checks: dict[str, Any] = {}
+    exit_code = result.get("exit_code")
+    ok = result.get("outcome") == "ok" or (result.get("outcome") == "failed" and a.expect.exit_code not in (None, 0))
+    if a.expect.exit_code is not None:
+        checks["exit_code"] = exit_code == a.expect.exit_code
+    if result.get("outcome") in ("timeout", "denied", "unavailable"):
+        checks["outcome"] = False
+    for f in a.expect.files:
+        checks[f"file:{f}"] = _inside(ws, f).exists() if not os.path.isabs(f) else False
+    if a.expect.regex:
+        try:
+            checks["regex"] = re.search(a.expect.regex, out_text, re.M) is not None
+        except re.error as exc:
+            raise ToolError("BAD_REGEX", str(exc), retryable=True)
+    metrics = _metrics(out_text, a.expect.metrics)
+    for m in a.expect.metrics:
+        checks[f"metric:{m}"] = m in metrics
+    verified = bool(checks) and all(checks.values()) and ok is not None
+    payload = {"verified": verified, "checks": checks, "exit_code": exit_code, "outcome": result.get("outcome"),
+               "metrics": metrics, "stdout_tail": (result.get("stdout") or "")[-3000:],
+               "stderr_tail": (result.get("stderr") or "")[-3000:]}
+    for key in ("network_blocked", "escalation", "escalated_from", "detail"):
+        if key in result:
+            payload[key] = result[key]
+    if not verified:
+        payload["diagnosis"] = errors.classify(out_text[-12_000:], a.cmd)
+    run.end_step(step, exit_code=exit_code, verified=verified, outcome=result.get("outcome"), checks=checks,
+                 metrics=metrics, tail=out_text[-4000:], diagnosis=payload.get("diagnosis"))
+    run.flow.record(Evidence(run.flow.stage, a.cmd, exit_code, verified, checks, metrics))
+    return payload
+
+
+# ---------------------------------------------------------------- assets
+
+class AssetArgs(BaseModel):
+    url: str | None = Field(None, description="direct http(s) URL")
+    hf_repo: str | None = Field(None, description="HuggingFace repo id, e.g. 'bert-base-uncased' or 'datasets/imdb'")
+    hf_file: str | None = Field(None, description="single file inside hf_repo (recommended)")
+    kind: Literal["dataset", "weights", "other"] = "other"
+    dest: str = Field(description="workspace-relative destination file path")
+    sha256: str | None = None
+
+
+async def _head_size(client, url: str) -> int | None:
+    try:
+        r = await client.head(url, follow_redirects=True)
+        if r.status_code < 400 and r.headers.get("content-length"):
+            return int(r.headers["content-length"])
+        r = await client.get(url, headers={"Range": "bytes=0-0"}, follow_redirects=True)
+        cr = r.headers.get("content-range", "")
+        return int(cr.split("/")[-1]) if "/" in cr and cr.split("/")[-1].isdigit() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _fetch_asset(ctx: ToolContext, a: AssetArgs) -> dict:
+    import hashlib
+
+    import httpx
+
+    run = _run(ctx)
+    ws = Path(ctx.workspace or ".")
+    dest = _inside(ws, a.dest)
+    if not a.url and not (a.hf_repo and a.hf_file):
+        raise ToolError("BAD_ASSET", "give url, or hf_repo + hf_file", retryable=True)
+    url = a.url
+    if not url:
+        base = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+        repo = a.hf_repo or ""
+        url = f"{base}/{repo}/resolve/main/{a.hf_file}"
+    if not re.match(r"^https?://", url or ""):
+        raise ToolError("BAD_ASSET", "only http(s) URLs")
+    async with httpx.AsyncClient(timeout=30, trust_env=True) as client:
+        size = await _head_size(client, url)
+    approvals = ctx.services.get("approvals")
+    kind_zh = {"dataset": "数据集", "weights": "模型权重", "other": "文件"}[a.kind]
+    if approvals is None:
+        raise ToolError("APPROVAL_UNAVAILABLE", "downloads need the user's approval")
+    outcome = await approvals.request(ApprovalRequest(
+        ctx.session_id, "fetch_asset", ctx.call_id,
+        f"下载{kind_zh}：{url}，大小 {_human(size)}，保存到工作区 {a.dest}。是否允许？", "tool",
+        {"url": url, "size_bytes": size, "dest": a.dest, "kind": a.kind}))
+    if outcome != "allowed-once":
+        run.note_event("asset", f"用户未允许下载 {url}（{outcome}）")
+        return {"downloaded": False, "approval": outcome, "size_bytes": size,
+                "note": "用户没有允许下载：不要用其他方式绕过；改问用户本地路径或说明受阻"}
+    if size is None or size > BIG_ASSET:
+        outcome = await approvals.request(ApprovalRequest(
+            ctx.session_id, "fetch_asset", ctx.call_id,
+            f"再次确认：该文件{'大小未知' if size is None else '超过 2GB（' + _human(size) + '）'}，下载会占用较多时间和磁盘。确定继续？",
+            "tool", {"url": url, "size_bytes": size, "second_confirm": True}))
+        if outcome != "allowed-once":
+            return {"downloaded": False, "approval": outcome, "size_bytes": size}
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    h = hashlib.sha256()
+    total = 0
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), trust_env=True, follow_redirects=True) as client:
+        async with client.stream("GET", url) as resp:
+            if resp.status_code >= 400:
+                raise ToolError("DOWNLOAD_FAILED", f"HTTP {resp.status_code} for {url}",
+                                resolution="401/403 通常需要凭据（ask_user secret）；404 说明链接失效")
+            with tmp.open("wb") as fh:
+                async for chunk in resp.aiter_bytes(1 << 20):
+                    fh.write(chunk)
+                    h.update(chunk)
+                    total += len(chunk)
+    tmp.replace(dest)
+    digest = h.hexdigest()
+    ok = a.sha256 is None or a.sha256.lower() == digest
+    run.add_artifact(a.kind, a.dest, digest, total)
+    return {"downloaded": True, "path": a.dest, "size_bytes": total, "sha256": digest, "sha256_ok": ok}
+
+
+# ---------------------------------------------------------------- paper / compare
+
+class PaperArgs(BaseModel):
+    source: Literal["readme", "paper", "auto"] = "auto"
+    hint: str = Field("", description="experiment/table to look for, e.g. 'MNIST test accuracy'")
+
+
+async def _paper_numbers(ctx: ToolContext, a: PaperArgs) -> dict:
+    run = _run(ctx)
+    claims: list[dict] = []
+    notes = []
+    if a.source in ("readme", "auto"):
+        claims += cmp.readme_numbers(Path(ctx.workspace or "."), a.hint)
+    if a.source in ("paper", "auto"):
+        got, note = await run.paper_claims(a.hint)
+        claims += got
+        if note:
+            notes.append(note)
+    if not claims:
+        notes.append("README 和论文里都没有找到可对照的数值；报告中写“无可对照数值”，只验证流程")
+    return {"claims": claims[:30], "notes": notes}
+
+
+class CompareRow(BaseModel):
+    metric: str
+    paper: float | None = None
+    ours: float | None = Field(None, description="omit to take the last verified run's metric of the same name")
+    setting: str | None = None
+    tolerance: float | None = Field(None, description="absolute tolerance; default 5% of paper value")
+    higher_is_better: bool | None = None
+
+
+class CompareArgs(BaseModel):
+    rows: list[CompareRow]
+    scale_note: str | None = Field(None, description="set when the run was scaled down (not directly comparable)")
+
+
+async def _compare(ctx: ToolContext, a: CompareArgs) -> dict:
+    run = _run(ctx)
+    rows = []
+    for r in a.rows:
+        d = r.model_dump()
+        if d["ours"] is None:
+            for ev in reversed(run.flow.evidence):
+                if ev.verified and r.metric in ev.metrics:
+                    d["ours"] = ev.metrics[r.metric]
+                    break
+        rows.append(d)
+    out = cmp.compare(rows, a.scale_note)
+    run.comparison = out
+    run.persist_event("compare", out)
+    return out
+
+
+# ---------------------------------------------------------------- ask / fix / report
+
+class Option(BaseModel):
+    value: str
+    label: str
+
+
+class Card(BaseModel):
+    id: str = Field(description="short stable id, e.g. q_gpu")
+    kind: Literal["choice", "text", "path", "secret", "confirm", "scale"]
+    topic: Literal["gpu", "dataset_path", "credential", "experiment", "scale_down", "budget", "server", "other"] = "other"
+    question: str = Field(description="中文问题，一句话")
+    why: str = Field("", description="为什么需要这个信息（中文）")
+    options: list[Option] = Field(default_factory=list)
+    default: str | None = None
+    blocking: bool = True
+    remember: Literal["user", "project", "none"] = "project"
+
+
+class AskArgs(BaseModel):
+    cards: list[Card] = Field(min_length=1, max_length=3)
+
+
+async def _ask_user(ctx: ToolContext, a: AskArgs) -> dict:
+    run = _run(ctx)
+    run.ask([c.model_dump() for c in a.cards])
+    token = ctx.services.get("cancel_token")
+    if token is not None:
+        token.cancel("needs_user")  # loop stops at the batch boundary; answers resume the session
+    return {"paused": True, "waiting_for": [c.id for c in a.cards],
+            "note": "运行已暂停等待用户回答；回答会作为下一条用户消息到达"}
+
+
+class FixArgs(BaseModel):
+    kind: Literal["fix", "scale_down", "fact", "workaround"] = "fix"
+    change: str = Field(description="what was changed / the fact (中文)")
+    reason: str = ""
+    rollback_cmd: str | None = None
+
+
+async def _fix_log(ctx: ToolContext, a: FixArgs) -> dict:
+    run = _run(ctx)
+    entry = run.log_fix(a.model_dump())
+    return {"logged": True, "id": entry["id"], "total_fixes": len(run.fixes)}
+
+
+class ReportArgs(BaseModel):
+    verdict: Literal["reproduced", "partially_reproduced", "not_reproduced", "blocked", "diagnosed"]
+    summary: str = Field(description="中文结论摘要（3~8 句），说明证据、缩小规模与未验证项")
+    next_steps: list[str] = Field(default_factory=list)
+
+
+async def _repro_report(ctx: ToolContext, a: ReportArgs) -> dict:
+    run = _run(ctx)
+    try:
+        verdict, why = run.flow.judge(a.verdict)
+    except FlowError as exc:
+        raise ToolError("BAD_VERDICT", str(exc), retryable=True)
+    md = run.finish(verdict, a.summary, a.next_steps, downgrade=why)
+    return {"verdict": verdict, "downgraded_from": a.verdict if why else None, "downgrade_reason": why,
+            "report_path": ".mo/report.md", "chars": len(md),
+            "note": "报告已生成。最后用 2~4 句中文回复用户结论，不要再调用工具。"}
+
+
+def repro_tools() -> list[ToolSpec]:
+    return [
+        ToolSpec("repro_stage", "Enter a reproduction stage (" + " → ".join(STAGES) + "). Returns the stage's skill "
+                 "text. The orchestrator refuses skipping ahead without verified evidence.", StageArgs, _stage, "read",
+                 concurrent=False),
+        ToolSpec("load_skill", "Load an extra skill by name when needed: " + ", ".join(SKILLS), SkillArgs, _load_skill, "read"),
+        ToolSpec("env_probe", "Read-only host facts: OS, python versions, GPU/CUDA, disk, memory, compilers, tools. "
+                 "Never ask the user what this can detect.", ProbeArgs, _env_probe, "read", timeout_s=60),
+        ToolSpec("repo_plan", "Static read of README + dependency files: commands, entrypoints, python/GPU requirements, "
+                 "data/weight URLs, Windows risks, open questions.", PlanArgs, _repo_plan, "read"),
+        ToolSpec("dep_resolve", "Install plan for the repo on this OS (venv layout, torch index, risky pins). Plan only; "
+                 "run the installs with run_and_verify.", DepArgs, _dep_resolve, "read"),
+        ToolSpec("classify_error", "Classify an error (rules first): category, evidence lines, ranked fixes with "
+                 "risk and rollback.", ClassifyArgs, _classify, "read"),
+        ToolSpec("run_and_verify", "Run one command in the sandbox and verify it against expectations (exit code, files, "
+                 "regex, metrics). Only verified runs count as evidence. Failed runs include a diagnosis.",
+                 RunVerifyArgs, _run_and_verify, "exec", timeout_s=1900, spill_chars=10_000),
+        ToolSpec("fetch_asset", "Download a dataset/weights file into the workspace. Reports the size and asks the user "
+                 "first (second confirmation over 2 GB).", AssetArgs, _fetch_asset, "network", timeout_s=3600),
+        ToolSpec("paper_numbers", "Expected numbers from README result tables and the paper (PaperQA when the paper is "
+                 "in the notebook).", PaperArgs, _paper_numbers, "read", timeout_s=120),
+        ToolSpec("compare_results", "Compare paper values with ours (deterministic deltas, tolerance).", CompareArgs,
+                 _compare, "read"),
+        ToolSpec("ask_user", "Pause the run and ask the user up to 3 structured question cards (choice/text/path/secret/"
+                 "confirm/scale). Never ask what env_probe can detect. Secrets come back as a credential reference.",
+                 AskArgs, _ask_user, "read", concurrent=False),
+        ToolSpec("fix_log", "Record a fix / scale-down / workaround / project fact with reason and rollback command.",
+                 FixArgs, _fix_log, "read", concurrent=False),
+        ToolSpec("repro_report", "Finish: write the reproduction report with a verdict. The orchestrator downgrades "
+                 "verdicts that the recorded evidence does not support.", ReportArgs, _repro_report, "read",
+                 concurrent=False),
+    ]

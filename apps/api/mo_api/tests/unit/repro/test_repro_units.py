@@ -1,0 +1,138 @@
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from mo_api.repro import compare, errors, planner, probe
+from mo_api.repro.credentials import CredentialStore, redact
+from mo_api.repro.flow import Evidence, Flow, FlowError
+from mo_api.repro.tools import SKILLS, repro_tools, skill_text
+
+
+@pytest.mark.parametrize("text,cat", [
+    ("Traceback\nModuleNotFoundError: No module named 'cv2'", "missing_pkg"),
+    ("AssertionError: Torch not compiled with CUDA enabled", "no_gpu"),
+    ("RuntimeError: CUDA out of memory. Tried to allocate 2.00 GiB", "oom"),
+    ("ERROR: ResolutionImpossible: for help visit", "dep_conflict"),
+    ("AttributeError: module 'numpy' has no attribute 'float'", "dep_conflict"),
+    ("error: Microsoft Visual C++ 14.0 or greater is required.", "toolchain_missing"),
+    ("FileNotFoundError: [Errno 2] No such file or directory: 'data/train.csv'", "missing_data"),
+    ("OSError: checkpoints/model.pth not found", "missing_weights"),
+    ("requests.exceptions.ConnectionError: Max retries exceeded", "network"),
+    ("UnicodeDecodeError: 'gbk' codec can't decode byte", "path_encoding"),
+    ("huggingface_hub.utils.GatedRepoError: 401 Client Error", "auth_required"),
+    ("main.py: error: unrecognized arguments: --foo", "readme_outdated"),
+    ("PermissionError: [Errno 13] Permission denied: '/usr/lib/x'", "permission_denied"),
+    ("something weird happened", "unknown"),
+])
+def test_classify_rules(text, cat):
+    res = errors.classify(text)
+    assert res["category"] == cat
+    assert res["category"] in errors.CATEGORIES
+    if cat != "unknown":
+        assert res["suggested_fixes"] and res["evidence_lines"]
+
+
+def test_classify_maps_import_to_pip_name():
+    assert errors.classify("No module named 'sklearn'")["extra"]["pip_name"] == "scikit-learn"
+    assert errors.classify("No module named 'yaml.loader'")["extra"]["pip_name"] == "pyyaml"
+
+
+@pytest.fixture
+def repo(tmp_path):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "README.md").write_text(
+        "# Demo\nRequires Python 3.9 and a CUDA GPU.\n```bash\npip install -r requirements.txt\npython train.py --epochs 10\n```\n"
+        "Download data from https://zenodo.org/record/1/files/data.zip\n\n"
+        "| Model | Accuracy | F1 |\n|---|---|---|\n| Ours | 92.3 | 0.88 |\n| Base | 90.1 | 0.85 |\n", encoding="utf-8")
+    (r / "requirements.txt").write_text("torch==1.8.0\nnumpy==1.19.5\nscikit-learn>=0.24 # x\ntriton\n")
+    (r / "train.py").write_text("print('ok')\n")
+    return r
+
+
+def test_repo_plan_reads_readme_and_deps(repo):
+    p = planner.plan(repo)
+    assert p["readme"] == "README.md" and "requirements.txt" in p["deps_files"]
+    assert p["python_req"] == "3.9"
+    assert "python train.py --epochs 10" in p["readme_commands"]
+    assert "train.py" in p["entrypoints"]
+    assert p["gpu_mentions"] and p["data_urls"] and p["open_questions"]
+    assert {r["pkg"] for r in p["windows_risks"]} == {"triton"}
+
+
+def test_dep_resolve_platform_layout(repo):
+    win = planner.resolve(repo, python="3.12", os_name="windows", has_gpu=False)
+    lin = planner.resolve(repo, python="3.12", os_name="linux", has_gpu=False)
+    assert win["venv_python"].endswith(r"Scripts\python.exe") and lin["venv_python"] == ".venv/bin/python"
+    assert any("whl/cpu" in s for s in lin["lock_plan"])
+    assert {c["pkg"] for c in lin["conflicts"]} >= {"numpy", "torch"}
+    assert win["windows_risks"] and not lin["windows_risks"]
+    assert lin["python_wanted"] == "3.9"
+
+
+def test_env_probe_shapes(tmp_path):
+    out = probe.probe(str(tmp_path), which=lambda name: None)
+    assert out["gpu"] == [] and "none" in out["gpu_summary"]
+    assert out["os"]["venv_bin"] in ("bin", "Scripts")
+    assert out["disk_free_gb"] is not None
+
+
+def test_flow_requires_evidence_and_downgrades():
+    f = Flow(os_name="windows", has_gpu=False)
+    assert f.enter("plan") == ["readme-to-plan"]
+    f.enter("probe")
+    assert "windows-quirks" in f.enter("setup")
+    with pytest.raises(FlowError):
+        f.enter("experiment")  # no verified smoke yet
+    assert "scale-down" in f.enter("smoke")
+    assert f.judge("reproduced") == ("not_reproduced", f.judge("reproduced")[1])
+    f.record(Evidence("smoke", "python -c 1", 0, True))
+    assert f.judge("reproduced")[0] == "partially_reproduced"
+    f.enter("experiment")
+    f.record(Evidence("experiment", "python train.py", 0, True, metrics={"acc": 0.9}))
+    assert f.judge("reproduced") == ("reproduced", None)
+    with pytest.raises(FlowError):
+        Flow().enter("experiment")
+
+
+def test_flow_diagnose_mode_never_executes():
+    f = Flow(mode="diagnose")
+    assert f.enter("plan") == ["diagnose-only"]
+    with pytest.raises(FlowError):
+        f.enter("setup")
+    assert f.judge("reproduced")[0] == "diagnosed"
+
+
+def test_numbers_and_compare(repo):
+    claims = compare.readme_numbers(repo, "accuracy ours")
+    vals = {(c["metric"], c["value"]) for c in claims}
+    assert ("Accuracy", 92.3) in vals and ("F1", 0.88) in vals
+    out = compare.compare([{"metric": "Accuracy", "paper": 92.3, "ours": 91.0},
+                           {"metric": "F1", "paper": 0.88, "ours": 0.5, "higher_is_better": True},
+                           {"metric": "x", "paper": 1.0}], scale_note="1 epoch")
+    rows = {r["metric"]: r for r in out["rows"]}
+    assert rows["Accuracy"]["within_tol"] is True and rows["F1"]["within_tol"] is False
+    assert rows["F1"]["direction"] == "worse" and rows["x"]["within_tol"] is None
+    assert out["comparable"] is False and "1/2" in out["summary"]
+
+
+def test_credentials_memory_and_redact():
+    s = CredentialStore()
+    s._kr, s.backend = None, "memory"
+    ref = s.put("hf_token", "hf_secret_value")
+    assert ref == "cred:hf_token" and s.get(ref) == "hf_secret_value"
+    with pytest.raises(ValueError):
+        s.put("bad name!", "x")
+    assert redact("token=hf_secret_value", ["hf_secret_value"]) == "token=***"
+
+
+def test_tools_and_skills_catalog():
+    names = [t.name for t in repro_tools()]
+    for n in ("env_probe", "repo_plan", "dep_resolve", "fetch_asset", "classify_error", "run_and_verify",
+              "paper_numbers", "compare_results", "repro_report", "ask_user", "fix_log", "repro_stage", "load_skill"):
+        assert n in names
+    assert set(SKILLS) == {"readme-to-plan", "python-ml-setup", "cuda-troubleshoot", "windows-quirks", "scale-down",
+                           "data-and-weights", "diagnose-only", "honest-reporting"}
+    for s in SKILLS:
+        assert skill_text(s).startswith(f"# skill: {s}")

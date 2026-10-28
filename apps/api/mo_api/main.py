@@ -315,6 +315,10 @@ def create_app() -> FastAPI:
                 return JSONResponse(status_code=404, content={"error": "RUN_NOT_RUNNING"})
             return {"ok": True}
 
+        from .repro.routes import router as repro_router
+
+        app.include_router(repro_router)
+
         @app.get("/kernel/sessions/{session_id}/callgraph", tags=["meta"])
         def kernel_session_callgraph(session_id: str):
             """Runtime call-path layer replayed from the session's JSONL log (plan task 3.4)."""
