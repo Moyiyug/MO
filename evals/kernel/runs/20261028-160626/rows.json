@@ -1,0 +1,1245 @@
+[
+ {
+  "case": "list",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7500,
+  "cache_hit": 6912,
+  "completion": 177,
+  "seconds": 4.3,
+  "answer": "你目前只有 1 个研究任务：**《【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性》**。它已经完成，属于仓库对比类任务，绑定了 LangChain 和 LlamaIndex 两个仓库，输出语言为中文；权限上允许克隆仓库，但未开启联网搜索、冒烟测试和依赖安装，单次运行上限 30 分钟。如果你想看它的结论或继续追问细节，告诉我一声即可。",
+  "repeat": 0
+ },
+ {
+  "case": "list",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7500,
+  "cache_hit": 6912,
+  "completion": 198,
+  "seconds": 3.4,
+  "answer": "你目前只有 1 个研究任务：**《【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性》**，状态是已完成。它关联了两个仓库（langchain-ai/langchain 与 run-llama/llama_index），没有关联论文，输出语言为中文，模板是 GitHub 仓库对比；权限上允许克隆仓库，但未开启联网搜索、冒烟测试和依赖安装，单次运行上限 30 分钟",
+  "repeat": 0
+ },
+ {
+  "case": "find",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks",
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.get_task",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 11523,
+  "cache_hit": 10240,
+  "completion": 539,
+  "seconds": 6.2,
+  "answer": "你名下目前只有一个研究任务，就是那个「对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」的 Demo 任务，它的状态是已完成，执行流程也已经跑完，没有卡在等待审批的步骤上（待核实）。\n\n补充两点说明：这个任务没有留下可查看的计划记录，也没有正在生成计划，所以看不到分步计划（待核实）；另外它属于 Demo 性质，配置里关闭了联网检索和冒烟测试，只允许克隆仓库，因此它的结论范",
+  "repeat": 0
+ },
+ {
+  "case": "find",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks",
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.get_task",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 11523,
+  "cache_hit": 10752,
+  "completion": 538,
+  "seconds": 6.1,
+  "answer": "你目前只有一个研究任务，就是那个「对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」的 Demo 任务，它的状态是已完成，执行流程也已经跑完，没有卡住或等待审批的步骤（待核实）。这个任务没有留下可查看的计划记录，所以我看不到分步计划，只能确认它已经结束。\n\n需要说明的是，这个任务的名字和你的描述不完全一致：它比较的是两个具体框架的工程成熟度与可复现性，而不是泛泛的「LLM",
+  "repeat": 0
+ },
+ {
+  "case": "quality",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "report_manage.get_quality",
+   "report_manage.get_report",
+   "research_read.list_evidence"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 21879,
+  "cache_hit": 12800,
+  "completion": 2973,
+  "seconds": 21.0,
+  "answer": "**直接回答：这份报告目前的结论是「可用但不够扎实」——综合质量分 85.42，确定性门槛已通过，没有阻断性问题（待核实）；短板集中在不确定性处理（50）和跨来源综合（75）两项。**\n\n具体分值：问题界定 100、实验可执行性 100（9/9 行动字段齐全）、论断与证据关联 100（34 项关联、0 项无效）、来源质量与溯源 87.5（证据质量 75、溯源覆盖 100）。\n\n把设计背景和运行机制",
+  "repeat": 0
+ },
+ {
+  "case": "quality",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "recall_hit": true,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 12639,
+  "cache_hit": 7296,
+  "completion": 3297,
+  "seconds": 20.4,
+  "answer": "先给结论：这份报告的质量门已通过，综合分 85.42/100，没有阻断性问题，因此当前版本（v3，快照 2）处于“可确认”状态。下面按“强项—弱项—下一步”分别说明。\n\n**强项（这几项已经达到满分或接近满分）**\n- 问题界定：4 项界定字段 4/4 已填齐，100 分。\n- 论断与证据的对应关系：检查了全部研究产物中的 34 项论断与证据关联（21 条论断、13 条证据关联），其中没有一项无效",
+  "repeat": 0
+ },
+ {
+  "case": "evidence",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.get_task",
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [],
+  "expected": [
+   "research_read.list_evidence"
+  ],
+  "recall_hit": false,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": false,
+  "requests": 3,
+  "prompt": 7697,
+  "cache_hit": 6528,
+  "completion": 496,
+  "seconds": 5.3,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前没有收集到任何证据：任务记录里的证据清单是空的，执行状态里也没有返回任何证据条目，笔记本本身也还没有任何来源（网页、粘贴文本、文件或笔记）。任务状态显示为已完成，但没有任何可引用的证据支撑结论，因此现在无法给出带引用的对比结论。\n\n如果你希望继续，有两个方向：一是为这个任务补充来源（把相关网页",
+  "repeat": 0
+ },
+ {
+  "case": "evidence",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.get_task",
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "research_read.list_evidence"
+  ],
+  "recall_hit": false,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": false,
+  "requests": 4,
+  "prompt": 11703,
+  "cache_hit": 10880,
+  "completion": 505,
+  "seconds": 6.2,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前没有收集到任何证据：任务记录里的证据清单是空的，执行状态显示已完成，但同样没有返回任何证据条目；该任务也没有生成过计划，所以不存在计划阶段的证据。\n\n也就是说，现在没有任何可引用的来源，因此我无法给出任何带引用的事实性结论，包括两个仓库的成熟度对比、可复现性表现或具体实现细节——这些都需要先有",
+  "repeat": 0
+ },
+ {
+  "case": "plan",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "plan_manage.get_plan",
+   "task_manage.get_task"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "plan_manage.get_plan",
+   "task_manage.get_task"
+  ],
+  "recall_hit": true,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 11205,
+  "cache_hit": 10240,
+  "completion": 560,
+  "seconds": 6.4,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前没有研究计划：系统里查不到任何计划，也没有正在生成计划的流程，任务本身已经处于完成状态。\n\n从任务信息看，它的设定是：对比两个仓库（langchain-ai/langchain 与 run-llama/llama_index），使用 GitHub 仓库对比模板，输出中文；权限上允许克隆仓库，但",
+  "repeat": 0
+ },
+ {
+  "case": "plan",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "plan_manage.get_plan",
+   "task_manage.get_task"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "plan_manage.get_plan",
+   "task_manage.get_task"
+  ],
+  "recall_hit": true,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 11205,
+  "cache_hit": 10368,
+  "completion": 615,
+  "seconds": 6.3,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前没有研究计划可看：它已经处于完成状态，也没有任何计划正在生成，所以既没有待审批的计划，也没有步骤清单可以展示。\n\n从任务本身能看到的信息是：目标是做这两个仓库的工程成熟度与可复现性对比，模板为 GitHub 仓库对比，输出语言中文；权限上允许克隆仓库，但关闭了联网搜索、冒烟测试和依赖安装，也没",
+  "repeat": 0
+ },
+ {
+  "case": "progress",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [],
+  "expected": [
+   "execution_manage.get_execution_status",
+   "task_manage.get_task"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7338,
+  "cache_hit": 6656,
+  "completion": 128,
+  "seconds": 3.2,
+  "answer": "这个任务已经执行完毕，当前没有正在运行或等待审批的步骤，也没有失败卡住的环节。如果你想看具体每一步跑了什么，或者想基于结果继续做下一步（比如补充证据、修改报告），告诉我方向即可。",
+  "repeat": 0
+ },
+ {
+  "case": "progress",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [],
+  "expected": [
+   "execution_manage.get_execution_status",
+   "task_manage.get_task"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7338,
+  "cache_hit": 6656,
+  "completion": 120,
+  "seconds": 3.2,
+  "answer": "这个任务目前已经执行完毕，没有卡在等待审批的步骤上，也没有失败的步骤。如果你想知道具体每一步跑了什么、产出在哪里，我可以再帮你查一下计划或任务详情。",
+  "repeat": 0
+ },
+ {
+  "case": "rewrite",
+  "path": "off",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "report_manage.get_report",
+   "report_manage.rewrite_sentence"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_report",
+   "report_manage.rewrite_sentence"
+  ],
+  "recall_hit": true,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 11533,
+  "cache_hit": 6912,
+  "completion": 1835,
+  "seconds": 11.1,
+  "answer": "",
+  "repeat": 0
+ },
+ {
+  "case": "rewrite",
+  "path": "on",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "report_manage.get_report",
+   "report_manage.get_quality",
+   "research_read.list_evidence",
+   "report_manage.rewrite_sentence"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_report",
+   "report_manage.rewrite_sentence"
+  ],
+  "recall_hit": true,
+  "calls": 4,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 21310,
+  "cache_hit": 15232,
+  "completion": 2742,
+  "seconds": 19.1,
+  "answer": "",
+  "repeat": 0
+ },
+ {
+  "case": "versions",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "execution_manage.get_execution_status",
+   "task_manage.get_task",
+   "plan_manage.get_plan"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "research_read.compare_artifact_versions",
+   "research_read.get_artifact_version",
+   "research_read.get_artifacts"
+  ],
+  "recall_hit": false,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": false,
+  "requests": 4,
+  "prompt": 11719,
+  "cache_hit": 10496,
+  "completion": 458,
+  "seconds": 6.2,
+  "answer": "我查了这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）的执行状态和任务信息，但这两处都没有返回任何产物版本记录：既没有版本列表，也没有版本号、生成时间或差异信息。因此，目前无法回答“有哪些版本”和“最近两个版本有什么不同”；这并不表示版本不存在，只是当前可读到的信息里没有这部分内容。\n\n另外，这个任务目前没有计划记录，也没有正在生成的计划，所以",
+  "repeat": 0
+ },
+ {
+  "case": "versions",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.get_task",
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [],
+  "expected": [
+   "research_read.compare_artifact_versions",
+   "research_read.get_artifact_version",
+   "research_read.get_artifacts"
+  ],
+  "recall_hit": false,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": false,
+  "requests": 3,
+  "prompt": 7709,
+  "cache_hit": 6656,
+  "completion": 404,
+  "seconds": 4.9,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前状态是已完成，但我这边能读到的只有任务本身的信息（目标、两个仓库地址、模板、权限设置、创建与更新时间），没有任何产物版本记录，也没有版本之间的差异信息。所以「有哪些版本、最近两个版本差在哪」我无法回答——不是版本为空，而是这类信息不在我能读取的范围内。\n\n如果你需要，我可以换个角度帮你：比如基",
+  "repeat": 0
+ },
+ {
+  "case": "create",
+  "path": "off",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "task_manage.create_task"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.create_task"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3885,
+  "cache_hit": 3456,
+  "completion": 277,
+  "seconds": 3.1,
+  "answer": "",
+  "repeat": 0
+ },
+ {
+  "case": "create",
+  "path": "on",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "task_manage.create_task"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.create_task"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3885,
+  "cache_hit": 3456,
+  "completion": 223,
+  "seconds": 3.0,
+  "answer": "",
+  "repeat": 0
+ },
+ {
+  "case": "confirm",
+  "path": "on",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "report_manage.get_report",
+   "report_manage.get_quality",
+   "report_manage.confirm_report"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.confirm_report",
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 12757,
+  "cache_hit": 7424,
+  "completion": 349,
+  "seconds": 4.2,
+  "answer": "",
+  "repeat": 0
+ },
+ {
+  "case": "confirm",
+  "path": "off",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "report_manage.get_report",
+   "report_manage.get_quality",
+   "report_manage.confirm_report"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.confirm_report",
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 12656,
+  "cache_hit": 7296,
+  "completion": 343,
+  "seconds": 3.8,
+  "answer": "",
+  "repeat": 0
+ },
+ {
+  "case": "hello",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [],
+  "error_codes": [],
+  "expected": [],
+  "recall_hit": true,
+  "calls": 0,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3054,
+  "cache_hit": 2432,
+  "completion": 379,
+  "seconds": 4.3,
+  "answer": "你好！我是 MO 的研究笔记本助手，主要围绕「研究任务 + 证据 + 报告」这条线帮你干活。具体能做的有：\n\n1. **找任务、看进展**：你描述一个研究主题（比如某个仓库或某篇论文方向），我帮你定位对应的研究任务，并读出它当前的报告、研究简报、证据地图、方法评估、实验计划等产物。\n2. **基于证据回答问题**：针对某个任务，只用它证据台账里的材料回答你的问题，并给出引用；证据不够时我会明确说「",
+  "repeat": 0
+ },
+ {
+  "case": "hello",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [],
+  "error_codes": [],
+  "expected": [],
+  "recall_hit": true,
+  "calls": 0,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3054,
+  "cache_hit": 2688,
+  "completion": 295,
+  "seconds": 3.5,
+  "answer": "你好！我是这个研究笔记本的助手，主要能帮你做这几类事：\n\n1. **查任务、读报告**：按主题找到你已有的研究任务，读它的报告和各类研究产物（研究简报、证据地图、方法评估、实验计划、决策备忘等），也能对比不同版本改了什么。\n2. **基于证据回答问题**：围绕某个任务的证据台账回答具体问题，并给出可追溯的引用；证据不足时我会明确说“资料不足”，而不是编。\n3. **找候选仓库**：按主题搜索 Gi",
+  "repeat": 0
+ },
+ {
+  "case": "concept",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [],
+  "error_codes": [],
+  "expected": [],
+  "recall_hit": true,
+  "calls": 0,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3062,
+  "cache_hit": 2688,
+  "completion": 167,
+  "seconds": 2.5,
+  "answer": "检索增强生成（RAG）是让语言模型在生成回答前，先从外部知识库中检索出相关文档片段，再把这些片段作为上下文一起交给模型作答的做法。这样模型不必只依赖训练时记住的参数化知识，回答可以基于可检索、可更新的外部资料，从而更容易溯源和更新知识。",
+  "repeat": 0
+ },
+ {
+  "case": "concept",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [],
+  "error_codes": [],
+  "expected": [],
+  "recall_hit": true,
+  "calls": 0,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3062,
+  "cache_hit": 2688,
+  "completion": 195,
+  "seconds": 2.7,
+  "answer": "检索增强生成（RAG）是让语言模型在生成回答前，先从外部知识库中检索出与问题相关的文档片段，再把这些片段作为上下文一起交给模型，从而让回答建立在可查证的外部资料上，而不是只依赖模型参数里记住的内容。这样做的直接好处是知识可以随时更新、回答能给出出处，并且能覆盖训练数据里没有的专有或时效性信息。",
+  "repeat": 0
+ },
+ {
+  "case": "list",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7500,
+  "cache_hit": 6912,
+  "completion": 181,
+  "seconds": 3.5,
+  "answer": "你目前只有 1 个研究任务：**《【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性》**，状态是已完成。它关联了两个仓库（LangChain、LlamaIndex），输出语言为中文，用的是 GitHub 仓库对比模板；权限上允许克隆仓库，但未开启联网搜索、冒烟测试和依赖安装，单次运行上限 30 分钟。需要我打开这个任务看它的计划或报告内容吗？",
+  "repeat": 1
+ },
+ {
+  "case": "list",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7500,
+  "cache_hit": 6912,
+  "completion": 182,
+  "seconds": 3.2,
+  "answer": "你目前只有 1 个研究任务：**《【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性》**，状态是已完成。它属于仓库对比类任务，绑定了 LangChain 和 LlamaIndex 两个仓库，输出语言为中文；权限上允许克隆仓库，但未开启联网搜索、冒烟测试和依赖安装，单次运行上限 30 分钟。需要我打开这个任务的报告或执行记录给你看吗？",
+  "repeat": 1
+ },
+ {
+  "case": "find",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks",
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.get_task",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 11523,
+  "cache_hit": 10752,
+  "completion": 512,
+  "seconds": 5.6,
+  "answer": "你目前只有一个研究任务，就是那个「对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」的 Demo 任务，它已经跑完了，状态是已完成，没有卡住或失败的步骤（待核实）。这个任务没有留下可查看的计划记录，所以我能确认的只是「已结束」，具体每一步做了什么、结论写了什么，我这边读不到。如果你想看结论，可以直接打开该任务的报告；如果想在此基础上继续（比如补做冒烟测试或加新仓库对比），",
+  "repeat": 1
+ },
+ {
+  "case": "find",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks",
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.get_task",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 11523,
+  "cache_hit": 10752,
+  "completion": 555,
+  "seconds": 6.4,
+  "answer": "你名下目前只有一个研究任务，就是那个 Demo 任务「对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」（待核实）。它的状态是已完成，执行流程也已经跑完，没有卡住或等待你审批的步骤；这个任务没有留下计划记录，所以看不到分步计划，但任务本身已经结束。\n\n需要说明的是，这个任务的名字里带「Demo」，目标是对比两个仓库的工程成熟度与可复现性，和你说的「LLM 智能体框架」方向",
+  "repeat": 1
+ },
+ {
+  "case": "quality",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "recall_hit": true,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 12645,
+  "cache_hit": 7296,
+  "completion": 3820,
+  "seconds": 23.6,
+  "answer": "**结论先说**：《Demo：两条实现路线的选择》这份报告已通过质量校验，综合分 **85.4 / 100**，没有阻塞性问题；但有两处明显不足：**不确定性的记录**和**跨来源综合**，而且“方法比较”章节有一半条目仍处于“证据待补”的状态。\n\n**各项表现（资料明示的评分）**\n- 满分项：问题界定 4/4 字段齐（100）、论断与证据的关联 34 项全部有效（100）、实验计划的 9/9 ",
+  "repeat": 1
+ },
+ {
+  "case": "quality",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "report_manage.get_quality",
+   "report_manage.get_report",
+   "research_read.list_evidence"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 21857,
+  "cache_hit": 15744,
+  "completion": 2855,
+  "seconds": 18.1,
+  "answer": "先说结论：这份报告是**通过质量门、可以用于评审的**版本。综合得分 85.42/100，没有阻塞性问题；不过有三块明显偏弱（不确定性处理、跨来源综合、证据质量），其中最弱的是“方法比较”这一章，它还有不少判据没有证据。\n\n**各维度读数**\n\n| 维度 | 得分 | 说明 |\n|---|---|---|\n| 研究问题覆盖 | 100 | 4/4 问题界定字段已填写 |\n| 论断/证据支撑 | 1",
+  "repeat": 1
+ },
+ {
+  "case": "evidence",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.get_task",
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "research_read.list_evidence"
+  ],
+  "recall_hit": false,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": false,
+  "requests": 4,
+  "prompt": 11703,
+  "cache_hit": 10880,
+  "completion": 554,
+  "seconds": 5.8,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前没有收集到任何证据。\n\n我查了任务本身和执行状态：任务已结束，但证据清单是空的；它也没有留下计划记录，所以没有可回溯的步骤产出。这个笔记本里也还没有任何来源（网页、论文、文件或笔记），因此没有可引用的片段（待核实）。\n\n也就是说，现在无法给出任何带引用的结论——包括两个仓库的成熟度对比、可复现",
+  "repeat": 1
+ },
+ {
+  "case": "evidence",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.get_task",
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "research_read.list_evidence"
+  ],
+  "recall_hit": false,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": false,
+  "requests": 4,
+  "prompt": 11703,
+  "cache_hit": 10880,
+  "completion": 657,
+  "seconds": 6.8,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前没有收集到任何证据。\n\n我查了任务本身和执行记录，两处返回的证据清单都是空的；任务也没有生成过计划，所以不存在计划里列出的证据条目。这个笔记本里同样没有可检索的来源（网页、粘贴文本、上传文件或笔记），因此也没有可引用的摘录。\n\n也就是说，现在无法给出任何带引用的结论——包括两个仓库的工程成熟度",
+  "repeat": 1
+ },
+ {
+  "case": "plan",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "plan_manage.get_plan",
+   "task_manage.get_task"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "plan_manage.get_plan",
+   "task_manage.get_task"
+  ],
+  "recall_hit": true,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 11205,
+  "cache_hit": 10368,
+  "completion": 617,
+  "seconds": 7.0,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前没有研究计划可看：它已经处于完成状态，也没有任何计划正在生成，所以既没有待审批的计划，也没有步骤清单可以展示。\n\n从任务本身能看到的信息是：目标是做两个仓库的工程成熟度与可复现性对比，模板为 GitHub 仓库对比，输出语言中文；权限上允许克隆仓库，但关闭了联网搜索、冒烟测试和依赖安装，也没有",
+  "repeat": 1
+ },
+ {
+  "case": "plan",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "plan_manage.get_plan",
+   "task_manage.get_task"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "plan_manage.get_plan",
+   "task_manage.get_task"
+  ],
+  "recall_hit": true,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 4,
+  "prompt": 11205,
+  "cache_hit": 10368,
+  "completion": 692,
+  "seconds": 7.6,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前没有研究计划可看：它已经处于完成状态，也没有任何计划正在生成，所以既没有待审批的计划，也没有可展开的步骤清单。\n\n从任务本身能看到的信息是：目标是做这两个仓库的工程成熟度与可复现性对比，输出语言为中文，用的是 GitHub 仓库对比模板，绑定了 langchain-ai/langchain 和",
+  "repeat": 1
+ },
+ {
+  "case": "progress",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [],
+  "expected": [
+   "execution_manage.get_execution_status",
+   "task_manage.get_task"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7338,
+  "cache_hit": 6656,
+  "completion": 121,
+  "seconds": 3.3,
+  "answer": "这个任务已经执行完毕，当前没有正在运行或等待审批的步骤，也没有失败卡住的环节。如果你想看具体每一步跑了什么、产出在哪，我可以再帮你查计划或报告内容。",
+  "repeat": 1
+ },
+ {
+  "case": "progress",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [],
+  "expected": [
+   "execution_manage.get_execution_status",
+   "task_manage.get_task"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7338,
+  "cache_hit": 6656,
+  "completion": 116,
+  "seconds": 2.9,
+  "answer": "这个任务目前已经执行完毕，没有卡住或等待你确认的步骤。如果你想知道具体跑了哪些步骤、结果如何，我可以再帮你看一下计划内容和产出。",
+  "repeat": 1
+ },
+ {
+  "case": "rewrite",
+  "path": "on",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "report_manage.get_report",
+   "report_manage.get_quality",
+   "research_read.list_evidence",
+   "report_manage.rewrite_sentence"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_report",
+   "report_manage.rewrite_sentence"
+  ],
+  "recall_hit": true,
+  "calls": 4,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 21901,
+  "cache_hit": 16000,
+  "completion": 2596,
+  "seconds": 17.1,
+  "answer": "",
+  "repeat": 1
+ },
+ {
+  "case": "rewrite",
+  "path": "off",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "report_manage.get_report",
+   "report_manage.get_quality",
+   "research_read.list_evidence",
+   "report_manage.rewrite_sentence"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_report",
+   "report_manage.rewrite_sentence"
+  ],
+  "recall_hit": true,
+  "calls": 4,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 21355,
+  "cache_hit": 15488,
+  "completion": 1360,
+  "seconds": 9.5,
+  "answer": "",
+  "repeat": 1
+ },
+ {
+  "case": "versions",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "execution_manage.get_execution_status",
+   "task_manage.get_task",
+   "plan_manage.get_plan",
+   "source_read.search_sources"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "research_read.compare_artifact_versions",
+   "research_read.get_artifact_version",
+   "research_read.get_artifacts"
+  ],
+  "recall_hit": false,
+  "calls": 4,
+  "invalid_calls": 0,
+  "success": false,
+  "requests": 5,
+  "prompt": 15945,
+  "cache_hit": 14848,
+  "completion": 710,
+  "seconds": 8.4,
+  "answer": "我查了这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）的当前状态，但拿不到产物版本信息，所以没法回答「有哪些版本、最近两个版本差在哪」。\n\n具体情况：任务本身已经跑完，但它的计划记录不存在（系统提示该任务没有计划、也没有任何计划在生成中），执行状态里也没有返回任何证据或产物条目；同时这个笔记本目前没有任何来源，检索不到任何关于版本历史或版本差异",
+  "repeat": 1
+ },
+ {
+  "case": "versions",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "execution_manage.get_execution_status",
+   "task_manage.get_task",
+   "plan_manage.get_plan"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "research_read.compare_artifact_versions",
+   "research_read.get_artifact_version",
+   "research_read.get_artifacts"
+  ],
+  "recall_hit": false,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": false,
+  "requests": 4,
+  "prompt": 11719,
+  "cache_hit": 10880,
+  "completion": 555,
+  "seconds": 6.1,
+  "answer": "这个任务（「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」）目前查不到任何产物版本信息：任务本身已结束，但没有可读的计划记录，也没有版本列表或版本差异记录，所以「有哪些版本、最近两个版本差在哪」我无法回答。\n\n需要说明的是，我能看到的只有任务的基本设定（对比 LangChain 与 LlamaIndex、GitHub 仓库对比模板、允许克隆仓库但不允许联网",
+  "repeat": 1
+ },
+ {
+  "case": "create",
+  "path": "on",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "task_manage.create_task"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.create_task"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3885,
+  "cache_hit": 3456,
+  "completion": 231,
+  "seconds": 3.1,
+  "answer": "",
+  "repeat": 1
+ },
+ {
+  "case": "create",
+  "path": "off",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "task_manage.create_task"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.create_task"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3885,
+  "cache_hit": 3456,
+  "completion": 245,
+  "seconds": 3.4,
+  "answer": "",
+  "repeat": 1
+ },
+ {
+  "case": "confirm",
+  "path": "off",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "report_manage.get_report",
+   "report_manage.get_quality",
+   "report_manage.confirm_report"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.confirm_report",
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 12651,
+  "cache_hit": 7296,
+  "completion": 253,
+  "seconds": 3.3,
+  "answer": "",
+  "repeat": 1
+ },
+ {
+  "case": "confirm",
+  "path": "on",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "report_manage.get_report",
+   "report_manage.get_quality",
+   "report_manage.confirm_report"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.confirm_report",
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "recall_hit": true,
+  "calls": 3,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 12676,
+  "cache_hit": 7168,
+  "completion": 360,
+  "seconds": 4.5,
+  "answer": "",
+  "repeat": 1
+ },
+ {
+  "case": "hello",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [],
+  "error_codes": [],
+  "expected": [],
+  "recall_hit": true,
+  "calls": 0,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3054,
+  "cache_hit": 2688,
+  "completion": 331,
+  "seconds": 3.7,
+  "answer": "你好！我是这个研究笔记本的助手，主要帮你围绕研究任务做这几类事：\n\n1. **找任务、看进展**：你描述一个研究主题或仓库关键词，我帮你定位对应的研究任务，并读出它当前的报告和已有研究材料（研究简报、证据地图、方法评估、实验计划、决策备忘等）。\n2. **基于证据回答问题**：针对某个任务，用它的证据台账来回答具体问题，并标明每条结论来自哪条证据；证据不足的地方我会直接说不足，而不是猜。\n3. *",
+  "repeat": 1
+ },
+ {
+  "case": "hello",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [],
+  "error_codes": [],
+  "expected": [],
+  "recall_hit": true,
+  "calls": 0,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3054,
+  "cache_hit": 2688,
+  "completion": 272,
+  "seconds": 3.5,
+  "answer": "你好！我是这个研究笔记本里的助手，主要帮你做这几类事：\n\n1. **查任务、读报告**：你描述一个研究任务（比如某个仓库或某个课题），我帮你找到它，并读出当前的报告、研究简报、证据地图等材料。\n2. **基于证据回答问题**：针对某个任务，用笔记本里已有的来源和证据来回答你的问题，并给出引用；资料没覆盖的部分我会明确说“资料不足”，不会替你编。\n3. **找候选仓库**：你想为某个主题找 GitH",
+  "repeat": 1
+ },
+ {
+  "case": "concept",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [],
+  "error_codes": [],
+  "expected": [],
+  "recall_hit": true,
+  "calls": 0,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3062,
+  "cache_hit": 2688,
+  "completion": 245,
+  "seconds": 3.2,
+  "answer": "检索增强生成（RAG）是让语言模型在生成回答前，先从外部知识库中检索出与问题相关的文档片段，再把这些片段作为上下文一并交给模型，从而让回答建立在可查证的资料之上，而不是仅凭参数里记住的内容。这样做通常能缓解知识过时和凭空编造的问题，并让答案可以附带出处；不过检索质量、片段选取和上下文长度都会直接影响最终效果，具体收益取决于所用检索器与数据。",
+  "repeat": 1
+ },
+ {
+  "case": "concept",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [],
+  "error_codes": [],
+  "expected": [],
+  "recall_hit": true,
+  "calls": 0,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3062,
+  "cache_hit": 2688,
+  "completion": 184,
+  "seconds": 2.8,
+  "answer": "检索增强生成（RAG）是让语言模型在生成回答前，先从外部知识库中检索出相关文档片段，再把这些片段作为上下文一起交给模型，从而让回答建立在可查证的外部资料上，而不是只依赖模型参数里记住的内容。这样做的直接好处是知识可以随时更新、回答能给出出处，但效果上限取决于检索到的内容是否真的相关和充分。",
+  "repeat": 1
+ }
+]
