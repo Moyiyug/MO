@@ -2,7 +2,7 @@
 # Kernel regression gates (offline). Usage: scripts/kernel/gate.sh [off|on|both]
 # R1 proposal tests, R2 fast unit+integration suite, R3 report integration, R4 web typecheck.
 # Known failures already on master e3b63ca are listed in scripts/kernel/baseline_failures.txt;
-# a gate fails only on failures outside that list.
+# a gate fails only on failures outside that list (R4: baseline_tsc.txt, pre-existing on master).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 API="$ROOT/apps/api"; PY="$API/.venv/bin/python"
@@ -43,6 +43,9 @@ for mode in $MODES; do
   echo -n "R3 report integration: "; summ "$OUT/r3-$mode.xml"; check_new "$OUT/r3-$mode.xml.fails"
 done
 if [ -z "${SKIP_WEB:-}" ]; then
-  cd "$ROOT/apps/web" && if npx tsc -b --noEmit >"$OUT/r4.log" 2>&1 || npx tsc -b >"$OUT/r4.log" 2>&1; then echo "R4 web typecheck: ok"; else echo "R4 web typecheck: FAILED (see $OUT/r4.log)"; status=1; fi
+  (cd "$ROOT/apps/web" && npx tsc -b >"$OUT/r4.log" 2>&1)
+  grep "error TS" "$OUT/r4.log" | sed 's/([0-9,]*)//' | sort -u > "$OUT/r4.errors"
+  new_ts=$(comm -23 "$OUT/r4.errors" <(sort -u "$ROOT/scripts/kernel/baseline_tsc.txt") | wc -l)
+  if [ "$new_ts" -eq 0 ]; then echo "R4 web typecheck: ok ($(wc -l <"$OUT/r4.errors") baseline errors, 0 new)"; else echo "R4 web typecheck: $new_ts NEW errors (see $OUT/r4.log)"; status=1; fi
 fi
 exit $status
