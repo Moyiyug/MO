@@ -146,3 +146,12 @@ def test_judge_downgrades_scaled_or_off_tolerance():
     assert f.judge("reproduced") == ("reproduced", None)
     assert f.judge("reproduced", scaled=True)[0] == "partially_reproduced"
     assert f.judge("reproduced", off_tolerance=True)[0] == "partially_reproduced"
+
+
+def test_shell_rules_cover_run_and_verify():
+    from mo_api.kernel.permissions.tiers import PermissionTable
+
+    t = PermissionTable()
+    assert t.decide("run_and_verify", "exec", {"cmd": "rm -rf / --no-preserve-root"})[0] == "deny"
+    assert t.decide("run_and_verify", "exec", {"cmd": "sudo apt install x"})[0] == "ask"
+    assert t.decide("run_and_verify", "exec", {"cmd": "python train.py"})[0] == "allow"

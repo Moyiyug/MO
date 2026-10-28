@@ -15,8 +15,9 @@ from .tiers import PermissionTable
 def _detail(effect: str, arguments: dict[str, Any], hosts: list[str]) -> dict[str, Any]:
     """What the approval dialog shows: the exact command / arguments (long values clipped)."""
     detail: dict[str, Any] = {"effect": effect}
-    if isinstance(arguments.get("command"), str):
-        detail["command"] = arguments["command"][:2000]
+    cmd = arguments.get("command") if isinstance(arguments.get("command"), str) else arguments.get("cmd")
+    if isinstance(cmd, str):
+        detail["command"] = cmd[:2000]
     else:
         detail["args"] = {k: (v[:400] + "…" if isinstance(v, str) and len(v) > 400 else v)
                           for k, v in arguments.items()}
@@ -38,7 +39,7 @@ class PermissionGate:
             decision, reason = "ask", "当前会话为只读，写入文件需要你确认"
         hosts: list[str] = []
         if decision == "allow" and spec.effect == "exec":
-            hosts = unlisted_hosts(str(arguments.get("command", "")))
+            hosts = unlisted_hosts(str(arguments.get("command") or arguments.get("cmd") or ""))
             if hosts:
                 decision, reason = "ask", f"要访问白名单以外的主机：{'、'.join(hosts)}"
         if decision == "allow":

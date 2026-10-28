@@ -39,6 +39,9 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule("bash", "deny", "*:(){*", "拒绝 fork 炸弹"),
     Rule("bash", "ask", "*sudo *", "sudo 提权需要你明确确认"),
 )
+# Tools that run a shell command under another name (e.g. repro run_and_verify) get the same rules.
+SHELL_TOOLS = ("bash", "run_and_verify")
+DEFAULT_RULES = tuple(Rule(t, r.decision, r.match, r.reason) for r in DEFAULT_RULES for t in SHELL_TOOLS)
 
 
 @dataclass
@@ -49,8 +52,8 @@ class PermissionTable:
         "read": "allow", "write": "allow", "exec": "allow", "network": "ask", "cost": "ask"})
 
     def decide(self, tool: str, effect: str, arguments: dict[str, Any]) -> tuple[Decision, str]:
-        text = arguments.get("command") if isinstance(arguments.get("command"), str) else \
-            json.dumps(arguments, ensure_ascii=False, sort_keys=True)
+        cmd = arguments.get("command") if isinstance(arguments.get("command"), str) else arguments.get("cmd")
+        text = cmd if isinstance(cmd, str) else json.dumps(arguments, ensure_ascii=False, sort_keys=True)
         found: tuple[Decision, str] | None = None
         rank = {"allow": 0, "ask": 1, "deny": 2}
         for rule in self.rules:
