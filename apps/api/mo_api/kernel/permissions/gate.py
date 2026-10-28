@@ -1,0 +1,44 @@
+"""The loop gate: tier decision → (ask) approval → allow or a fail-closed refusal.
+Writes in a read-only session and exec without a sandbox are refused here too."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..sandbox.policy import SessionSandboxState
+from ..tools.schema import ToolError, ToolSpec
+from .approvals import ApprovalRequest, ApprovalService
+from .network import unlisted_hosts
+from .tiers import PermissionTable
+
+
+class PermissionGate:
+    def __init__(self, approvals: ApprovalService, table: PermissionTable | None = None) -> None:
+        self.approvals = approvals
+        self.table = table or PermissionTable()
+
+    async def __call__(self, session: Any, spec: ToolSpec, args: Any, call: Any) -> ToolError | None:
+        arguments = call.arguments
+        decision, reason = self.table.decide(spec.name, spec.effect, arguments)
+        sandbox: SessionSandboxState | None = session.services.get("sandbox_state")
+        if decision != "deny" and spec.effect == "write" and sandbox is not None and sandbox.mode == "read-only":
+            decision, reason = "ask", "this session is read-only; writing needs approval"
+        if decision == "allow" and spec.effect == "exec":
+            hosts = unlisted_hosts(str(arguments.get("command", "")))
+            if hosts:
+                decision, reason = "ask", f"network access to non-whitelisted hosts: {', '.join(hosts)}"
+        if decision == "allow":
+            return None
+        if decision == "deny":
+            return ToolError("PERMISSION_DENIED", reason or "denied by policy",
+                             resolution="Choose a different, safer action")
+        outcome = await self.approvals.request(ApprovalRequest(
+            session.id, spec.name, call.id, reason or f"{spec.name} needs approval", "tool",
+            {"effect": spec.effect}))
+        if outcome == "allowed-once":
+            if sandbox is not None and sandbox.mode == "read-only" and spec.effect == "write":
+                session.services["write_grant_once"] = call.id
+            return None
+        return ToolError("APPROVAL_" + outcome.upper().replace("-", "_"),
+                         f"Not run: approval {outcome}",
+                         resolution="Do not retry the same action; explain to the user or choose another way")
