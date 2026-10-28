@@ -462,7 +462,40 @@ class GuidedService:
             out[f"S{source.ordinal}.{chunk.chunk_index + 1}"] = (chunk, source)
         return out
 
+    _pack: tuple[str, set[str], list[str]] | None = None
+
+    def _session_pack(self, row: NotebookLearningSessionTable) -> tuple[str, set[str], list[str]] | None:
+        """Deterministic per-session excerpt pack: every route anchor (in route order) plus the goal's
+        top hits. Depends only on the persisted route/goal and the sources, so TEACH/CHECK/GRADE/HINT
+        calls of all steps send a byte-identical head and hit DeepSeek's prefix cache."""
+        try:
+            anchors: list[str] = []
+            for step in row.steps or []:
+                for ref in step.get("anchors") or []:
+                    if ref not in anchors:
+                        anchors.append(ref)
+            self._pack = None
+            text, valid = self._excerpts(row.conversation_id, anchors, row.goal, extra=3, budget=24_000)
+            refs = [r for r in valid if "." in r]
+            return (text, valid, refs) if text else None
+        except Exception:  # noqa: BLE001 - fall back to per-call excerpts
+            return None
+
     def _excerpts(self, notebook_id: str, refs: list[str], query: str, *, extra: int = 4, budget: int = 14_000) -> tuple[str, set[str]]:
+        pack = self._pack
+        if pack is not None:
+            ptext, pvalid, prefs = pack
+            self._pack = None
+            try:
+                more, mvalid = self._excerpts(notebook_id, [r for r in refs if r not in prefs], query, extra=extra, budget=budget)
+            finally:
+                self._pack = pack
+            import re as _re
+
+            fresh = [b for b in _re.split(r"\n\n(?=\[S\d+\.\d+\]（来源：)", more) if b]
+            fresh = [b for b in fresh if b.split("]", 1)[0].lstrip("[") not in prefs]
+            body = ptext + ("\n\n本步补充片段：\n" + "\n\n".join(fresh) if fresh else "")
+            return body, pvalid | mvalid
         by_ref = self._chunks_by_ref(notebook_id)
         chosen = [r for r in refs if r in by_ref]
         for hit in self.notebooks.search(notebook_id, query, limit=extra + len(chosen)):
@@ -609,6 +642,8 @@ class GuidedService:
                 "hint": self._job_hint,
                 "reveal": self._job_reveal,
             }[job]
+            # Prompt-cache: every post-plan call of this session leads with the same excerpt pack.
+            self._pack = self._session_pack(row) if job != "plan" and row.steps else None
             await handler(row, complete)
             row.error = None
         except Exception as exc:  # noqa: BLE001 - public failure is Chinese copy, never a trace
@@ -648,9 +683,13 @@ class GuidedService:
         except PreferenceSnapshotUnsupported:
             raise RuntimeError("PREFERENCE_SNAPSHOT_UNSUPPORTED") from None
         tail = render_lens_instruction(snapshot) + _GUIDED_ROUTE[snapshot.lens] + _GUIDED_ORDER
+        # Cache order: session-stable excerpt pack, then the constant lens/route rules,
+        # then per-step supplementary excerpts and the stage task (the only changing tail).
+        stable, sep, more = context.partition("\n\n本步补充片段：\n")
+        extra = f"本步补充片段：\n{more}\n\n" if sep else ""
         messages = [
             {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": f"来源片段（只能引用这些标签）：\n{context}\n\n{task}\n\n{tail}"},
+            {"role": "user", "content": f"来源片段（只能引用这些标签）：\n{stable}\n\n{tail}\n\n{extra}{task}"},
         ]
         raw = await complete(recipe, messages)
         try:

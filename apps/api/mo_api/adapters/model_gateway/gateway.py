@@ -884,6 +884,7 @@ class ModelGateway:
         tools: list[ModelToolDefinition],
         tool_choice: str = "auto",
         retry_ambiguous: bool = True,
+        thinking: ThinkingLevel | None = None,
     ) -> ModelAssistantTurn:
         recipe = get_recipe(recipe_id)
         if not recipe.tool_calling:
@@ -909,7 +910,7 @@ class ModelGateway:
         kwargs = build_completion_kwargs(
             profile,
             messages=name_map.encode_messages(messages),
-            thinking=recipe.thinking,
+            thinking=thinking if thinking is not None else recipe.thinking,
             json_mode=recipe.json_mode,
             max_tokens=recipe.max_tokens,
             timeout=call_timeout,

@@ -1,0 +1,134 @@
+[
+ {
+  "feature": "nav",
+  "t0": 1793186213.83,
+  "t1": 1793186222.77,
+  "ok": true,
+  "secs": 8.9,
+  "note": "7 routes",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "settings",
+  "t0": 1793186222.78,
+  "t1": 1793186235.75,
+  "ok": true,
+  "secs": 13.0,
+  "note": "9 sections",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_create",
+  "t0": 1793186235.75,
+  "t1": 1793186237.37,
+  "ok": true,
+  "secs": 1.6,
+  "note": "cf2b0aba517540158b84989a9441cde1",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_source",
+  "t0": 1793186237.37,
+  "t1": 1793186240.87,
+  "ok": true,
+  "secs": 3.5,
+  "note": "",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat",
+  "t0": 1793186240.87,
+  "t1": 1793186247.28,
+  "ok": true,
+  "secs": 6.4,
+  "note": "cited",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat2",
+  "t0": 1793186247.28,
+  "t1": 1793186252.55,
+  "ok": true,
+  "secs": 5.3,
+  "note": "turns=2",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_studio",
+  "t0": 1793186252.55,
+  "t1": 1793186287.61,
+  "ok": true,
+  "secs": 35.1,
+  "note": "note ok, quality_warning=1",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_guided",
+  "t0": 1793186287.61,
+  "t1": 1793186301.83,
+  "ok": true,
+  "secs": 14.2,
+  "note": "rail steps=6",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "proposal",
+  "t0": 1793186301.83,
+  "t1": 1793186356.2,
+  "ok": true,
+  "secs": 54.4,
+  "note": "http://127.0.0.1:5391/agent/a09439c5abbd4010b8fc71693e5a8c05",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_create",
+  "t0": 1793186356.2,
+  "t1": 1793186393.19,
+  "ok": false,
+  "secs": 37.0,
+  "note": "TimeoutError: Locator.click: Timeout 30000ms exceeded.",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "demo_pages",
+  "t0": 1793186393.19,
+  "t1": 1793186397.27,
+  "ok": false,
+  "secs": 4.1,
+  "note": "AssertionError: /workflow: error text",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8191/api/tasks/demo_mo_task_001/plan",
+   "404 http://127.0.0.1:8191/api/tasks/demo_mo_task_001/repo-candidates",
+   "404 http://127.0.0.1:8191/api/tasks/demo_mo_task_001/repo-candidates",
+   "404 http://127.0.0.1:8191/api/tasks/demo_mo_task_001/plan",
+   "404 http://127.0.0.1:8191/api/tasks/demo_mo_task_001/plan"
+  ]
+ },
+ {
+  "feature": "task_list",
+  "t0": 1793186397.27,
+  "t1": 1793186398.17,
+  "ok": true,
+  "secs": 0.9,
+  "note": "rows≈5",
+  "console_errors": [],
+  "http_5xx": []
+ }
+]

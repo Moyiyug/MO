@@ -81,6 +81,11 @@ def test_registry_contains_all_initial_domain_actions() -> None:
         "proposal.propose_tasks@1",
         "proposal.advance@1",
         "proposal.go_back@1",
+        # guided-learning tools (5e5a5ed feat(proposal): domain tools, skill catalog)
+        "proposal.propose_guided_learning@1",
+        "proposal.teach_concept@1",
+        "proposal.give_analogy@1",
+        "proposal.label_landscape@1",
         "plan_manage.get_plan@1",
         "plan_manage.submit_clarifications@1",
         "plan_manage.approve_plan@1",

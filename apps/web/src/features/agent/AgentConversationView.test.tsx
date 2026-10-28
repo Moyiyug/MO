@@ -449,7 +449,7 @@ describe('AgentConversationView', () => {
       isError: false, error: null, refetch: vi.fn(),
     } as never)
     vi.mocked(fetchConversationMessages)
-      .mockResolvedValueOnce({ items: [{ ...messages[1], id: 'message-250', seq: 250, content: '最新记录' }], next_cursor: null })
+      .mockResolvedValueOnce({ items: [{ ...messages[1], id: 'message-250', seq: 250, turn_id: 'turn-9', content: '最新记录' }], next_cursor: null })
       .mockResolvedValueOnce({ items: messages, next_cursor: '200' })
     renderView()
 
@@ -498,7 +498,7 @@ describe('AgentConversationView', () => {
     vi.mocked(fetchConversationMessages)
       .mockResolvedValueOnce({ items: messages, next_cursor: '200' })
       .mockResolvedValueOnce({
-        items: [messages[1], { ...messages[1], id: 'message-201', seq: 201, content: '唯一后续记录' }],
+        items: [messages[1], { ...messages[1], id: 'message-201', seq: 201, turn_id: 'turn-9', content: '唯一后续记录' }],
         next_cursor: null,
       })
     renderView()
@@ -663,6 +663,7 @@ describe('AgentConversationView', () => {
     })
     renderView()
 
+    await userEvent.click(await screen.findByRole('button', { name: /调用 1 项能力/ }))
     expect(await screen.findByRole('article', { name: '工具操作：研究能力记录' })).toBeInTheDocument()
     expect(screen.queryByRole('article', { name: '工具操作：受控研究能力' })).not.toBeInTheDocument()
   })
@@ -683,6 +684,7 @@ describe('AgentConversationView', () => {
     })
     renderView()
 
+    await userEvent.click(await screen.findByRole('button', { name: /调用 1 项能力/ }))
     expect(await screen.findByRole('article', { name: '工具操作：创建研究任务' })).toBeInTheDocument()
     expect(screen.getByText('已创建处于计划阶段的研究任务。')).toBeInTheDocument()
     expect(screen.getByText('下一步：审阅并批准计划。')).toBeInTheDocument()

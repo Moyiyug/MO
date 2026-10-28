@@ -1,0 +1,98 @@
+[
+ {
+  "feature": "nav",
+  "ok": true,
+  "secs": 7.3,
+  "note": "7 routes",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "settings",
+  "ok": true,
+  "secs": 11.5,
+  "note": "9 sections",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_create",
+  "ok": true,
+  "secs": 1.2,
+  "note": "796e4b8b8b1f41cda728b3fe5e93ebb4",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_source",
+  "ok": true,
+  "secs": 3.2,
+  "note": "",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat",
+  "ok": true,
+  "secs": 5.3,
+  "note": "cited",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_studio",
+  "ok": false,
+  "secs": 150.9,
+  "note": "TimeoutError: Page.wait_for_function: Timeout 150000ms exceeded.",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_guided",
+  "ok": false,
+  "secs": 181.9,
+  "note": "TimeoutError: Locator.wait_for: Timeout 180000ms exceeded.",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "proposal",
+  "ok": true,
+  "secs": 16.9,
+  "note": "http://127.0.0.1:5391/agent/294cb73c547e46358c95bed479b73ca7",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_create",
+  "ok": false,
+  "secs": 482.8,
+  "note": "TimeoutError: Page.wait_for_function: Timeout 480000ms exceeded.",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "demo_pages",
+  "ok": true,
+  "secs": 17.3,
+  "note": "11 pages tid=demo_mo_task_001",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8191/api/tasks/demo_mo_task_001/plan",
+   "404 http://127.0.0.1:8191/api/tasks/demo_mo_task_001/repo-candidates",
+   "404 http://127.0.0.1:8191/api/tasks/demo_mo_task_001/plan"
+  ]
+ },
+ {
+  "feature": "task_list",
+  "ok": true,
+  "secs": 1.0,
+  "note": "rows≈7",
+  "console_errors": [],
+  "http_5xx": []
+ }
+]

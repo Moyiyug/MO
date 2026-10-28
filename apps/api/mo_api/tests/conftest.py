@@ -106,6 +106,19 @@ def execute_graph(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_network_trust_env(monkeypatch):
+    """Host env (e.g. a dev box exporting NOTEBOOK_URL_TRUST_FAKE_IP=true for a TUN proxy)
+    must not change network-trust defaults inside tests."""
+    from mo_api.config import get_settings
+
+    for name in ("NOTEBOOK_URL_TRUST_FAKE_IP", "WEB_RESEARCH_ALLOW_PRIVATE_URLS"):
+        monkeypatch.delenv(name, raising=False)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def plan_generation_registry(tmp_path, monkeypatch):
     """Background plan runs (Agent create_task / plan page ensure) end inside their test, and
     a PlanService built without a graph never touches the runtime checkpoint DB."""

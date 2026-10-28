@@ -1,0 +1,32 @@
+{
+ "mo": {
+  "n": 15,
+  "success": 1.0,
+  "tool_call_ok": 1.0,
+  "cache_hit": 0.868188068283722,
+  "tokens_per_task": 12973.133333333333,
+  "cost_usd_total": 0.020954364,
+  "seconds_median": 8.1,
+  "steps_avg": 5.4
+ },
+ "mo_thinking": {
+  "n": 15,
+  "success": 1.0,
+  "tool_call_ok": 1.0,
+  "cache_hit": 0.8723204738011022,
+  "tokens_per_task": 16993.133333333335,
+  "cost_usd_total": 0.024694175999999998,
+  "seconds_median": 8.2,
+  "steps_avg": 5.866666666666666
+ },
+ "dsh": {
+  "n": 15,
+  "success": 1.0,
+  "tool_call_ok": 1.0,
+  "cache_hit": 0.8803063528949694,
+  "tokens_per_task": 17135.533333333333,
+  "cost_usd_total": 0.025198607999999997,
+  "seconds_median": 10.4,
+  "steps_avg": 5.866666666666666
+ }
+}

@@ -1,0 +1,22 @@
+[
+ {
+  "feature": "cache_nb",
+  "t0": 1793189219.12,
+  "t1": 1793189256.48,
+  "ok": true,
+  "secs": 37.4,
+  "note": "len=16173",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "cache_guided",
+  "t0": 1793189256.48,
+  "t1": 1793189777.5,
+  "ok": true,
+  "secs": 521.0,
+  "note": "2 steps",
+  "console_errors": [],
+  "http_5xx": []
+ }
+]

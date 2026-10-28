@@ -1,0 +1,50 @@
+[
+ {
+  "case": "list",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7500,
+  "cache_hit": 3840,
+  "completion": 192,
+  "seconds": 4.6,
+  "answer": "你目前只有 1 个研究任务：**《【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性》**，它已经完成（状态为已完成），关联了两个仓库（langchain-ai/langchain 与 run-llama/llama_index），输出语言为中文，使用仓库对比模板。该任务的权限设置为：允许克隆仓库，不允许联网搜索、冒烟测试和依赖安装，单次最长运行 30 分钟。需"
+ },
+ {
+  "case": "list",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7500,
+  "cache_hit": 6912,
+  "completion": 179,
+  "seconds": 3.7,
+  "answer": "你目前只有 1 个研究任务：**《【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性》**，状态是已完成。它属于仓库对比类任务，绑定了 LangChain 和 LlamaIndex 两个 GitHub 仓库，输出语言为中文；权限上允许克隆仓库，但未开启联网搜索、冒烟测试和依赖安装，单次运行上限 30 分钟。需要我打开这个任务看它的计划或报告吗？"
+ }
+]

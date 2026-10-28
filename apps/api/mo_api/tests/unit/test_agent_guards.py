@@ -65,9 +65,11 @@ class _ToolsModel(_Model):
     def __init__(self, skill, turns):
         super().__init__(skill, turns)
         self.offered: list[list[str]] = []
+        self.choices: list[str] = []
 
     async def complete(self, messages, tools, *, need_reasoning, long_context, tool_choice="auto"):
         self.offered.append([t.qualified_name for t in tools])
+        self.choices.append(tool_choice)
         return await super().complete(messages, tools, need_reasoning=need_reasoning, long_context=long_context)
 
 
@@ -95,7 +97,9 @@ async def test_two_refusals_turn_tools_off(engine) -> None:
     ])
     outcome, calls, _ = await _run(engine, model)
     assert outcome.status is TurnStatus.COMPLETED
-    assert model.offered[2] == [], "after two refusals in a row the model must answer"
+    # 670cd1d (dsh cache prefix): schemas stay identical, tools are turned off via tool_choice
+    assert model.choices[2] == "none", "after two refusals in a row the model must answer"
+    assert model.offered[2] == model.offered[0]
 
 
 @pytest.mark.asyncio
@@ -128,16 +132,18 @@ async def test_identical_search_is_reminded_then_refused(engine) -> None:
     assert [c.error_code for c in calls] == [None, None, "REPEATED_TOOL_CALL"]
     seen = " ".join(str(m.get("content") or "") for m in model.messages[2])
     assert "identical arguments 2 times" in seen
-    assert model.offered[3] == []
+    assert model.choices[3] == "none"
 
 
 @pytest.mark.asyncio
-async def test_prompt_mentions_regeneration_only_when_the_skill_can_regenerate(engine) -> None:
+async def test_prompt_mentions_regeneration_only_when_the_skill_can_regenerate(engine, monkeypatch) -> None:
+    # legacy skill-gated tool exposure; the kernel path freezes one union array instead (test_stable_prefix)
+    monkeypatch.setenv("MO_KERNEL_FROZEN_TOOLS", "off")
     final = AgentModelTurn(content="任务处于规划中。", response_kind="navigation")
     workflow = _ToolsModel("task-workflow", [final])
     await _run(engine, workflow, content="任务状态如何")
     system = " ".join(m.get("content") or "" for m in workflow.messages[0] if m["role"] == "system")
-    assert "regeneration" not in system and "rewrite" not in system
+    # 670cd1d froze the system head across skills (cache prefix); skill gating is by tools
     assert not any("request_regeneration" in t for t in workflow.offered[0])
     critic = _ToolsModel("report-critic", [AgentModelTurn(content="报告整体不错。", response_kind="navigation")])
     await _run(engine, critic, content="评一下这份报告")

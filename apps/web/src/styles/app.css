@@ -993,3 +993,87 @@
   .mo-discover-item, .mo-discover-skeleton { animation: none; }
   .mo-discover-item label { transition: none; }
 }
+
+/* Kernel subagents: Codex-style inline collapsible rows (Google style) */
+.mo-subagents { margin-top: 12px; }
+.mo-subagents-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--mo-ink-muted, #5f6368); margin-bottom: 6px; }
+.mo-subagent-list { display: grid; gap: 0; border: 1px solid var(--mo-line, #dadce0); border-radius: 12px; overflow: hidden; background: var(--mo-surface, #fff); }
+.mo-subagent + .mo-subagent { border-top: 1px solid var(--mo-line, #dadce0); }
+.mo-subagent-head { display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 0; }
+.mo-subagent-toggle { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 8px 10px; text-align: left; background: none; border: 0; cursor: pointer; border-radius: 10px; color: var(--mo-ink, #202124); }
+.mo-subagent-toggle:hover { background: var(--mo-hover, rgba(60, 64, 67, .06)); }
+.mo-subagent-toggle:focus-visible { outline: 2px solid #1a73e8; outline-offset: -2px; }
+.mo-subagent-chevron { color: var(--mo-ink-muted, #5f6368); transition: transform .15s ease; }
+.mo-subagent[data-state='open'] .mo-subagent-chevron { transform: rotate(90deg); }
+.mo-subagent-label { font-weight: 500; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.mo-subagent-meta { flex: 1; min-width: 0; font-size: 12px; color: var(--mo-ink-muted, #5f6368); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mo-subagent-status { font-size: 12px; color: var(--mo-ink-muted, #5f6368); white-space: nowrap; }
+.mo-subagent-open { padding: 6px; min-width: 0; }
+.mo-subagent-body { padding: 0 14px 10px 40px; }
+.mo-subagent-steps { display: grid; gap: 2px; margin: 0; padding: 0 0 0 10px; list-style: none; border-left: 2px solid var(--mo-line, #dadce0); }
+.mo-subagent-step { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mo-ink, #3c4043); min-width: 0; }
+.mo-subagent-step--more, .mo-subagent-step--live { color: var(--mo-ink-muted, #5f6368); }
+.mo-subagent-step-tool { font-weight: 500; color: #1a73e8; }
+.mo-subagent-step-brief { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 11.5px; background: none; }
+.mo-subagent-summary { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--mo-ink, #202124); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.mo-subagent-h { font-size: 12px; font-weight: 500; color: var(--mo-ink-muted, #5f6368); margin: 0 0 4px; }
+.mo-subagent-steps { min-width: 0; } .mo-subagent-step { overflow: hidden; }
+
+/* Guided header: lens chip + save status stay on one line inside the fixed-height header (was wrapping out of it). */
+.mo-guided-head .m3-lens-quick { flex-wrap: nowrap; flex: 0 1 auto; }
+.mo-guided-head .m3-lens-quick-trigger { height: 32px; white-space: nowrap; }
+.mo-guided-head .m3-lens-quick > p { margin: 0; font-size: 12px; white-space: nowrap; color: var(--m3-on-surface-variant); }
+.mo-guided > .mo-guided-lens { padding: 0 20px; margin-top: 8px; }
+
+/* ---- t450u: thinking level chip + folded thinking/process block (Google style) ---- */
+.mo-think-pick { position: relative; display: inline-flex; flex: none; }
+.mo-think-trigger {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px;
+  border-radius: 16px; border: 0; background: transparent; white-space: nowrap; flex: none;
+  color: var(--m3-on-surface-variant, #444746); font-size: 13px; font-weight: 500; line-height: 1; cursor: pointer;
+}
+.mo-think-trigger svg { width: 16px; height: 16px; }
+.mo-think-trigger:hover:not(:disabled) { background: color-mix(in srgb, var(--m3-on-surface, #1f1f1f) 8%, transparent); }
+.mo-think-trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--m3-on-surface, #1f1f1f) 10%, transparent); }
+.mo-think-trigger.is-on { background: var(--m3-primary-container, #d3e3fd); color: var(--m3-on-primary-container, #041e49); }
+.mo-think-trigger:focus-visible { outline: 2px solid var(--m3-primary, #0b57d0); outline-offset: 1px; }
+.mo-think-trigger:disabled { opacity: 0.5; cursor: default; }
+.mo-think-menu {
+  position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 60; width: 320px; padding: 8px 0;
+  border-radius: 16px; background: var(--m3-surface-container, #fff); color: var(--m3-on-surface, #1f1f1f); box-shadow: 0 2px 6px 2px rgba(0,0,0,.15), 0 1px 2px rgba(0,0,0,.3);
+}
+.mo-think-menu-head { padding: 8px 16px 4px; font-size: 12px; font-weight: 500; color: #444746; }
+.mo-think-item {
+  display: flex; width: 100%; align-items: center; gap: 12px; padding: 8px 16px; border: 0;
+  background: transparent; text-align: left; cursor: pointer; color: #1f1f1f;
+}
+.mo-think-item:hover, .mo-think-item:focus-visible { background: rgba(31,31,31,.08); outline: none; }
+.mo-think-item[aria-checked="true"] { background: #e8f0fe; }
+.mo-think-item svg { width: 18px; height: 18px; color: #0b57d0; flex: none; }
+.mo-think-item-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.mo-think-item-text b { font-size: 14px; font-weight: 500; }
+.mo-think-item-text small { font-size: 12px; color: #444746; line-height: 1.4; }
+.mo-think-menu-foot { margin: 4px 0 0; padding: 8px 16px 4px; border-top: 1px solid #e3e3e3; font-size: 12px; color: #5f6368; line-height: 1.5; }
+
+.mo-process { margin: 4px 0 8px; }
+.mo-process-summary {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; height: 32px; padding: 0 12px 0 8px;
+  border: 0; border-radius: 16px; background: transparent; color: #444746; font-size: 13px; cursor: pointer;
+}
+.mo-process-summary:hover { background: rgba(68,71,70,.08); }
+.mo-process-icon { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: #0b57d0; }
+.mo-process-icon svg { width: 16px; height: 16px; }
+.mo-process-icon i { width: 8px; height: 8px; border-radius: 50%; background: #0b57d0; animation: mo-process-pulse 1.2s ease-in-out infinite; }
+@keyframes mo-process-pulse { 0%,100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
+.mo-process.is-live .mo-process-label { background: linear-gradient(90deg,#444746 0%,#0b57d0 50%,#444746 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: mo-process-sheen 2s linear infinite; }
+@keyframes mo-process-sheen { to { background-position: -200% 0; } }
+.mo-process-chevron { width: 16px; height: 16px; transition: transform .15s; }
+.mo-process-summary[aria-expanded="true"] .mo-process-chevron { transform: rotate(180deg); }
+.mo-process-body {
+  margin: 4px 0 0 17px; padding: 4px 0 4px 16px; border-left: 2px solid #e3e3e3;
+  display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: #444746;
+}
+.mo-process-step-label { margin: 0 0 2px; font-size: 12px; font-weight: 500; color: #5f6368; }
+.mo-process-reasoning p:last-child { margin: 0; line-height: 1.6; max-height: 320px; overflow: auto; }
+.mo-process-note .mo-msg-prose { font-size: 13px; color: #444746; }
+@media (prefers-reduced-motion: reduce) { .mo-process-icon i, .mo-process.is-live .mo-process-label { animation: none; color: #444746; } }

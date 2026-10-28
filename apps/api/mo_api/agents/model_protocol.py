@@ -10,7 +10,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 from ..adapters.model_gateway.gateway import ModelCallError, ModelGateway
-from ..models.model import ModelAssistantTurn, ModelToolCall, ModelToolDefinition
+from ..models.model import ModelAssistantTurn, ModelToolCall, ModelToolDefinition, ThinkingLevel
 from .policy import AgentResearchClaim
 from .skills.catalog import SkillDefinition
 from .tools.contracts import AgentToolDefinition
@@ -45,6 +45,7 @@ class AgentModelClient(Protocol):
         need_reasoning: bool,
         long_context: bool,
         tool_choice: str = "auto",
+        thinking_level: str | None = None,
     ) -> AgentModelTurn | ModelAssistantTurn: ...
 
 
@@ -88,6 +89,27 @@ def _routing_transcript(messages: list[dict[str, Any]], *, limit: int = 8) -> st
     if not recent:
         return "（没有可用的对话内容）"
     return "对话摘录（最后一条是需要路由的用户消息）：\n" + "\n\n".join(recent)
+
+
+
+_NO_REASONING = " "  # DeepSeek's minimum accepted value; litellm would inject it with a warning
+
+
+def _history_for_mode(messages: list[dict[str, Any]], *, thinking: bool) -> list[dict[str, Any]]:
+    """Fast calls drop reasoning; thinking calls keep every saved reasoning_content.
+
+    DeepSeek thinking mode needs reasoning_content on every assistant message.
+    Messages from fast steps or earlier final answers never had one, so mark them
+    explicitly instead of letting the provider adapter patch them (and warn).
+    """
+    if not thinking:
+        return [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+    return [
+        {**m, "reasoning_content": _NO_REASONING}
+        if m.get("role") == "assistant" and not m.get("reasoning_content")
+        else m
+        for m in messages
+    ]
 
 
 class GatewayAgentModelClient:
@@ -150,7 +172,13 @@ class GatewayAgentModelClient:
         need_reasoning: bool,
         long_context: bool,  # kept for AgentModelClient; recipe budget replaces it
         tool_choice: str = "auto",
+        thinking_level: str | None = None,
     ) -> AgentModelTurn:
+        # dsh reasoningEffort: an explicit level overrides the per-skill default.
+        # off -> fast recipe (thinking disabled); low/high/max -> thinking recipe at that effort.
+        level = ThinkingLevel(thinking_level) if thinking_level else None
+        if level is not None:
+            need_reasoning = level != ThinkingLevel.OFF
         recipe_id = "agent.turn_thinking" if need_reasoning else "agent.turn_fast"
         # dsh: tools are part of the cached prefix — keep registration order from the
         # runtime (already lexicographic) and never reshuffle here.
@@ -186,16 +214,16 @@ class GatewayAgentModelClient:
                         "the repository location is unknown."
                     ),
                 },
-                *(
-                    messages
-                    if need_reasoning
-                    else [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
-                ),
+                *_history_for_mode(messages, thinking=need_reasoning),
             ],
             tools=provider_tools,
             tool_choice=tool_choice,
             retry_ambiguous=False,
+            **({"thinking": level} if level is not None and need_reasoning else {}),
         )
+        # Display-only copy of this step's chain of thought (the UI folds it into the
+        # "thinking/process" block); history replay still keeps it only on tool steps.
+        self.last_reasoning = getattr(turn, "reasoning_content", None) or None
         reasoning = getattr(turn, "reasoning_content", None) if turn.tool_calls else None
         if not turn.content:
             return AgentModelTurn(tool_calls=turn.tool_calls, reasoning_content=reasoning)

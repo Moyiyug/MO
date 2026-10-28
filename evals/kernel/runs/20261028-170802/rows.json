@@ -1,0 +1,150 @@
+[
+ {
+  "case": "conv",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "report_manage.get_quality",
+   "report_manage.get_report",
+   "research_read.list_evidence",
+   "plan_manage.get_plan",
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan",
+   "report_manage.get_quality",
+   "research_read.list_evidence"
+  ],
+  "recall_hit": true,
+  "calls": 5,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 14,
+  "prompt": 90133,
+  "cache_hit": 60032,
+  "later_prompt": 67753,
+  "later_hit": 43776,
+  "turns": 5,
+  "completion": 4610,
+  "seconds": 38.6,
+  "answer": "这个任务（两条实现路线的选择）目前的状态可以概括为：报告已经产出、执行已经结束，但内容层面还有一处明显没补齐。\n\n**报告**：共 8 章（结论、问题界定、研究全景、方法比较、缺口与矛盾、实验计划、决策路径、局限与证据引用），当前是第 3 版。需要提醒的是，八章正文都是同一段 Demo 占位文本，真正的实质内容是挂在各章下的论断与证据条目，所以「报告写完了」不等于「正文展开了」。\n\n**质量**：",
+  "repeat": 0
+ },
+ {
+  "case": "conv",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "report_manage.get_quality",
+   "task_manage.get_task",
+   "research_read.list_evidence",
+   "research_read.get_artifacts",
+   "plan_manage.get_plan",
+   "research_read.get_artifact_version",
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [
+   "TOOL_NOT_ALLOWED",
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan",
+   "report_manage.get_quality",
+   "research_read.list_evidence"
+  ],
+  "recall_hit": true,
+  "calls": 7,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 17,
+  "prompt": 164653,
+  "cache_hit": 146432,
+  "later_prompt": 151443,
+  "later_hit": 136064,
+  "turns": 5,
+  "completion": 11477,
+  "seconds": 78.2,
+  "answer": "下面把这几轮看到的情况汇总一下（不含新的工具调用）。\n\n【任务本体】这是「【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性」，模板为仓库对比，输出语言中文，范围就是 langchain 与 llama_index 两个仓库，没有论文来源。权限上不允许联网搜索、不允许安装依赖、不允许 smoke test，也没有 GPU，最长运行 30 分钟。任务状态与执行状态",
+  "repeat": 0
+ },
+ {
+  "case": "conv",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "report_manage.get_quality",
+   "report_manage.get_report",
+   "task_manage.get_task",
+   "research_read.list_evidence",
+   "plan_manage.get_plan",
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan",
+   "report_manage.get_quality",
+   "research_read.list_evidence"
+  ],
+  "recall_hit": true,
+  "calls": 6,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 15,
+  "prompt": 124943,
+  "cache_hit": 113024,
+  "later_prompt": 99048,
+  "later_hit": 92928,
+  "turns": 5,
+  "completion": 10541,
+  "seconds": 74.4,
+  "answer": "## 结论\n\n这一轮看到的是一个**「流程走完、内容偏空」**的仓库对比任务：质量门禁已通过，综合分 85.42，无阻塞问题；证据只有 5 条，其中真正的一手材料只有两段 README；报告正文多数章节还是固定占位文本。\n\n## 质量侧\n\n六个维度里三项满分——问题界定 100（4/4 字段已填）、论断证据支撑 100（检查 21 条论断 + 13 条证据关联，0 项无效）、实验可执行性 100（",
+  "repeat": 1
+ },
+ {
+  "case": "conv",
+  "path": "off",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "report_manage.get_quality",
+   "report_manage.get_report",
+   "research_read.list_evidence",
+   "plan_manage.get_plan",
+   "execution_manage.get_execution_status"
+  ],
+  "error_codes": [
+   "PLAN_NOT_FOUND"
+  ],
+  "expected": [
+   "execution_manage.get_execution_status",
+   "plan_manage.get_plan",
+   "report_manage.get_quality",
+   "research_read.list_evidence"
+  ],
+  "recall_hit": true,
+  "calls": 5,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 14,
+  "prompt": 93887,
+  "cache_hit": 81152,
+  "later_prompt": 81242,
+  "later_hit": 73856,
+  "turns": 5,
+  "completion": 6621,
+  "seconds": 48.8,
+  "answer": "**一句话总结：这个任务已经跑完，报告结构完整、证据链干净，但证据薄、比较矩阵只做了一半。**\n\n**任务状态**\n\n执行已全部完成，没有失败步骤、没有挂起步骤、没有待你审批的环节。报告已生成到第 3 版，共 8 个章节。查不到研究计划记录，也查不到逐步执行明细——任务结束后只保留了最终状态，所以\"当初分了哪几步、每步做了什么\"无从查证，这部分资料不足。\n\n**质量评估：综合 85.4 分，无阻断",
+  "repeat": 1
+ }
+]

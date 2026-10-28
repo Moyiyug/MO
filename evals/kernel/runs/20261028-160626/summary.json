@@ -1,0 +1,35 @@
+{
+ "spent_usd": 0.07396,
+ "spent_cny": 0.5325,
+ "pricing": "deepseek-flash peak",
+ "aborted": null,
+ "metrics": {
+  "off": {
+   "cases": 24,
+   "tool_recall": 0.8,
+   "no_tool_precision": 1.0,
+   "tool_call_correctness": 1.0,
+   "success_rate": 0.8333333333333334,
+   "cache_hit_rate": 0.8006390168970814,
+   "avg_requests": 3.125,
+   "avg_tool_calls": 1.9166666666666667,
+   "prompt_tokens": 244125,
+   "completion_tokens": 16307,
+   "crashes": 0
+  },
+  "on": {
+   "cases": 24,
+   "tool_recall": 0.8,
+   "no_tool_precision": 1.0,
+   "tool_call_correctness": 1.0,
+   "success_rate": 0.8333333333333334,
+   "cache_hit_rate": 0.8008969383354895,
+   "avg_requests": 3.0416666666666665,
+   "avg_tool_calls": 1.875,
+   "prompt_tokens": 231900,
+   "completion_tokens": 19710,
+   "crashes": 0
+  }
+ },
+ "work_dir": "/tmp/mo-eval-i149qxep"
+}

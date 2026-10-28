@@ -1,0 +1,136 @@
+[
+ {
+  "feature": "nav",
+  "t0": 1793185517.18,
+  "t1": 1793185524.38,
+  "ok": true,
+  "secs": 7.2,
+  "note": "7 routes",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "settings",
+  "t0": 1793185524.38,
+  "t1": 1793185536.07,
+  "ok": true,
+  "secs": 11.7,
+  "note": "9 sections",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/sandbox"
+  ]
+ },
+ {
+  "feature": "nb_create",
+  "t0": 1793185536.07,
+  "t1": 1793185536.85,
+  "ok": true,
+  "secs": 0.8,
+  "note": "e7cad16e4cd14348a213f8d9381b1d9b",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_source",
+  "t0": 1793185536.85,
+  "t1": 1793185539.63,
+  "ok": true,
+  "secs": 2.8,
+  "note": "",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat",
+  "t0": 1793185539.63,
+  "t1": 1793185544.81,
+  "ok": true,
+  "secs": 5.2,
+  "note": "cited",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat2",
+  "t0": 1793185544.81,
+  "t1": 1793185550.06,
+  "ok": true,
+  "secs": 5.3,
+  "note": "turns=2",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_studio",
+  "t0": 1793185550.06,
+  "t1": 1793185586.75,
+  "ok": true,
+  "secs": 36.7,
+  "note": "note ok, quality_warning=1",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_guided",
+  "t0": 1793185586.75,
+  "t1": 1793185596.95,
+  "ok": true,
+  "secs": 10.2,
+  "note": "rail steps=6",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "proposal",
+  "t0": 1793185596.95,
+  "t1": 1793185645.62,
+  "ok": true,
+  "secs": 48.7,
+  "note": "http://127.0.0.1:5392/agent/389e1c44d09947dea1a433f9622c35ee",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_create",
+  "t0": 1793185645.62,
+  "t1": 1793186127.88,
+  "ok": false,
+  "secs": 482.3,
+  "note": "TimeoutError: Page.wait_for_function: Timeout 480000ms exceeded.",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "demo_pages",
+  "t0": 1793186127.88,
+  "t1": 1793186145.47,
+  "ok": true,
+  "secs": 17.6,
+  "note": "11 pages tid=demo_mo_task_001",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/plan",
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/repo-candidates",
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/repo-candidates",
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/plan"
+  ]
+ },
+ {
+  "feature": "task_list",
+  "t0": 1793186145.47,
+  "t1": 1793186146.54,
+  "ok": true,
+  "secs": 1.1,
+  "note": "rows≈5",
+  "console_errors": [],
+  "http_5xx": []
+ }
+]

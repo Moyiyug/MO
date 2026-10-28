@@ -1,6 +1,6 @@
 import type { NotebookSettings, NotebookSettingsResponse } from '@/types/notebook'
 
-export type SettingsPatchFields = Partial<Pick<NotebookSettings, 'goal' | 'level' | 'focus' | 'chat_mode' | 'response_length' | 'guided' | 'lens'>>
+export type SettingsPatchFields = Partial<Pick<NotebookSettings, 'goal' | 'level' | 'focus' | 'chat_mode' | 'response_length' | 'guided' | 'lens' | 'thinking'>>
 
 export interface NotebookSettingsPatchBody extends SettingsPatchFields {
   expected_revision: number

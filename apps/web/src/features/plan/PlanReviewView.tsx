@@ -289,7 +289,8 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   }
 
   const approve = async () => {
-    if (!plan || !isRubricValid(rubricWeights) || task?.repo_urls.length === 0) return
+    // 仅论文任务没有仓库也可以批准（后端同样只对 repo 模式要求 repo_urls）。
+    if (!plan || !isRubricValid(rubricWeights) || (task?.repo_urls.length === 0 && task?.research_mode !== 'paper_only')) return
     try {
       await approvePlan.mutateAsync({
         taskId,

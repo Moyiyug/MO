@@ -10,6 +10,8 @@ export type ConversationConnectionState =
 export interface ConversationStreamState {
   lastSeq: number
   draftByTurn: Record<string, string>
+  /** Display-only reasoning per turn (model.status kind=reasoning), one entry per model call. */
+  reasoningByTurn?: Record<string, string[]>
   toolEvents: Record<string, ConversationEvent>
   approvalEvents: Record<string, ConversationEvent>
   connection: ConversationConnectionState
@@ -33,6 +35,7 @@ export type ConversationStreamAction =
 export const initialConversationStreamState: ConversationStreamState = {
   lastSeq: 0,
   draftByTurn: {},
+  reasoningByTurn: {},
   toolEvents: {},
   approvalEvents: {},
   connection: 'idle',
@@ -95,6 +98,20 @@ function projectEvent(
         draftByTurn: {
           ...state.draftByTurn,
           [turnId]: `${state.draftByTurn[turnId] ?? ''}${delta}`,
+        },
+      }
+    }
+  }
+
+  if (event.event_type === 'model.status' && event.payload.kind === 'reasoning') {
+    const turnId = payloadString(event, 'turn_id')
+    const text = payloadString(event, 'text')
+    if (turnId && text) {
+      next = {
+        ...next,
+        reasoningByTurn: {
+          ...state.reasoningByTurn,
+          [turnId]: [...(state.reasoningByTurn?.[turnId] ?? []), text],
         },
       }
     }

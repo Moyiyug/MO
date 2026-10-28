@@ -1,0 +1,22 @@
+{
+ "mo": {
+  "n": 5,
+  "success": 1.0,
+  "tool_call_ok": 1.0,
+  "cache_hit": 0.8646849121249531,
+  "tokens_per_task": 15212.2,
+  "cost_usd_total": 0.008064515999999999,
+  "seconds_median": 8.0,
+  "steps_avg": 6.0
+ },
+ "dsh": {
+  "n": 5,
+  "success": 1.0,
+  "tool_call_ok": 1.0,
+  "cache_hit": 0.8905183647326457,
+  "tokens_per_task": 19035.6,
+  "cost_usd_total": 0.00900684,
+  "seconds_median": 13.6,
+  "steps_avg": 6.6
+ }
+}

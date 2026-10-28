@@ -86,6 +86,14 @@ async def lifespan(app: FastAPI):
             await DemoService(session).seed_demo_task()
     await app.state.execution_service.reconcile_startup()
     await app.state.conversation_service.reconcile_startup()
+    from .kernel.flags import kernel_enabled
+
+    if kernel_enabled():
+        from .kernel.sandbox.platform import capability_report
+
+        cap = capability_report()
+        app.state.sandbox_capability = cap
+        logger.info("agent kernel sandbox capability: %s", cap.to_dict())
     yield
 
 
@@ -169,9 +177,133 @@ def create_app() -> FastAPI:
             content={"error": "internal_error", "detail": "internal server error"},
         )
 
+    from .kernel.flags import kernel_enabled
+
     @app.get("/health", tags=["meta"])
     def health() -> dict[str, str]:
-        return {"status": "ok"}
+        # "kernel" lets the web app skip /kernel/* probes when MO_AGENT_KERNEL is off.
+        return {"status": "ok", "kernel": "on" if kernel_enabled() else "off"}
+
+    if kernel_enabled():  # MO_AGENT_KERNEL off => no new routes (legacy surface unchanged)
+
+        @app.get("/kernel/sandbox", tags=["meta"])
+        def kernel_sandbox() -> dict:
+            from .kernel.sandbox.platform import capability_report
+
+            from .kernel.permissions.egress import ENFORCEMENT as NET_ENFORCEMENT
+            from .kernel.permissions.network import DEFAULT_WHITELIST
+
+            return {**capability_report().to_dict(), "network": {
+                "mode": "whitelist", "enforcement": NET_ENFORCEMENT,
+                "whitelist": list(DEFAULT_WHITELIST)}}
+
+        @app.get("/kernel/sessions/{session_id}/subagents", tags=["meta"])
+        def kernel_session_subagents(session_id: str):
+            """Subagent start/progress/end events from the parent's JSONL (UI timeline)."""
+            from .kernel.session.store import SessionStore
+            from .kernel.subagents import ui_events
+
+            try:
+                return {"items": ui_events(SessionStore(fsync=False).read(session_id))}
+            except ValueError:
+                return JSONResponse(status_code=400, content={"error": "BAD_SESSION_ID"})
+
+        @app.get("/kernel/approvals", tags=["meta"])
+        def kernel_approvals(session_id: str | None = None) -> dict:
+            from .kernel.permissions.broker import get_broker
+
+            return {"items": get_broker().list(session_id)}
+
+        @app.post("/kernel/approvals/{approval_id}", tags=["meta"])
+        def kernel_answer_approval(approval_id: str, body: dict):
+            from .kernel.permissions.broker import get_broker
+
+            try:
+                ok = get_broker().resolve(approval_id, str(body.get("outcome", "")))
+            except ValueError:
+                return JSONResponse(status_code=400, content={"error": "BAD_OUTCOME"})
+            if not ok:
+                return JSONResponse(status_code=404, content={"error": "APPROVAL_NOT_PENDING"})
+            return {"ok": True}
+
+        @app.get("/kernel/approvals/stream", tags=["meta"])
+        async def kernel_approvals_stream(session_id: str | None = None):
+            """SSE: pushes the pending-approval list whenever it changes (replaces 2 s polling)."""
+            import asyncio as _asyncio
+            import json as _json
+
+            from fastapi.responses import StreamingResponse
+
+            from .kernel.permissions.broker import get_broker
+
+            async def events():
+                last = None
+                idle = 0
+                while True:
+                    items = get_broker().list(session_id)
+                    body = _json.dumps({"items": items}, ensure_ascii=False)
+                    if body != last:
+                        last, idle = body, 0
+                        yield f"event: approvals\ndata: {body}\n\n"
+                    else:
+                        idle += 1
+                        if idle % 30 == 0:
+                            yield ": keepalive\n\n"
+                    await _asyncio.sleep(0.5)
+
+            return StreamingResponse(events(), media_type="text/event-stream",
+                                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+        @app.get("/kernel/runs", tags=["meta"])
+        def kernel_runs() -> dict:
+            from .kernel.runs import get_run_service, workspace_root
+
+            svc = get_run_service()
+            return {"workspace_root_configured": workspace_root() is not None,
+                    "workspaces": svc.list_workspaces(),
+                    "items": [r.to_dict() for r in sorted(svc.runs.values(), key=lambda r: -r.started)]}
+
+        @app.post("/kernel/runs", tags=["meta"])
+        async def kernel_start_run(body: dict):
+            from .kernel.runs import RunError, get_run_service
+
+            try:
+                run = await get_run_service().start(str(body.get("workspace", "")), str(body.get("prompt", "")))
+            except RunError as exc:
+                return JSONResponse(status_code=400, content={"error": exc.code, "message": str(exc)})
+            return run.to_dict()
+
+        @app.get("/kernel/runs/{session_id}", tags=["meta"])
+        def kernel_get_run(session_id: str):
+            from .kernel.runs import get_run_service
+
+            run = get_run_service().runs.get(session_id)
+            if run is None:
+                return JSONResponse(status_code=404, content={"error": "RUN_NOT_FOUND"})
+            return run.to_dict()
+
+        @app.post("/kernel/runs/{session_id}/cancel", tags=["meta"])
+        def kernel_cancel_run(session_id: str):
+            from .kernel.runs import get_run_service
+
+            if not get_run_service().cancel(session_id):
+                return JSONResponse(status_code=404, content={"error": "RUN_NOT_RUNNING"})
+            return {"ok": True}
+
+        @app.get("/kernel/sessions/{session_id}/callgraph", tags=["meta"])
+        def kernel_session_callgraph(session_id: str):
+            """Runtime call-path layer replayed from the session's JSONL log (plan task 3.4)."""
+            from .kernel.session.store import SessionStore
+            from .services.notebook_callgraph import runtime_layer
+
+            try:
+                events = list(SessionStore(fsync=False).read(session_id))
+            except ValueError:
+                return JSONResponse(status_code=400, content={"error": "BAD_SESSION_ID"})
+            graph = runtime_layer(events)
+            if graph is None:
+                return JSONResponse(status_code=404, content={"error": "NO_RUNTIME_TRACE"})
+            return graph
 
     app.include_router(tasks.router)
     app.include_router(conversations.router)

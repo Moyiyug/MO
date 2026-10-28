@@ -19,8 +19,8 @@ def test_agent_registry_is_complete_and_mutations_are_idempotent() -> None:
             raise AssertionError("architecture audit must not execute handlers")
 
     tools = build_agent_tool_registry(_Facade()).all()
-    assert len(tools) == 44
-    assert len({tool.qualified_name for tool in tools}) == 44
+    assert len(tools) == 48
+    assert len({tool.qualified_name for tool in tools}) == 48
     assert all(
         "idempotency_key" in tool.args_model.model_fields
         for tool in tools

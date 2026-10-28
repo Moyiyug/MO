@@ -37,6 +37,7 @@ from .skills.catalog import SkillCatalog
 from .tools.contracts import AgentToolContext, AgentToolDefinition
 from .tools.registry import AgentToolRegistry, sanitize_summary
 
+_REASONING_SHOW_CHARS = 6000
 _REASONING_KEEP_CHARS = 6000
 # A sentence about missing / planned / hypothetical reproduction ("报告缺少实测数据", "需要复现")
 # does not assert that a run succeeded (eval qa04, rd02, m01).
@@ -739,6 +740,19 @@ def _norm_e(ref: str) -> str:
 
 
 class AgentTurnRuntime:
+    def __new__(cls, *args: Any, **kwargs: Any) -> "AgentTurnRuntime":
+        # Kernel entry switch (docs/plans/2026-10-28-agent-kernel.md §3): with
+        # MO_AGENT_KERNEL=on every construction yields the kernel-backed subclass, which keeps
+        # this class's behaviour and adds kernel infrastructure. Off (default): unchanged.
+        if cls is AgentTurnRuntime:
+            from ..kernel.flags import kernel_enabled
+
+            if kernel_enabled():
+                from ..kernel.adapter import KernelTurnRuntime
+
+                return super().__new__(KernelTurnRuntime)
+        return super().__new__(cls)
+
     def __init__(
         self,
         *,
@@ -848,26 +862,19 @@ class AgentTurnRuntime:
                 # dsh: lexicographic tool order + constant tools array across the session.
                 # When tools must be off, keep the same schemas and set tool_choice=none
                 # (emptying tools would break the cached prefix at the tools field).
-                allowed_definitions = sorted(
-                    (t for t in self.registry.all() if t.qualified_name in visible),
-                    key=lambda t: t.name,
-                )
-                if not switched_skill and skill.id not in _FORCED_ONLY_SKILLS:
-                    # Keep switch_skill last and always present so the tools array does not
-                    # grow/shrink after a handoff within the same turn.
-                    allowed_definitions = [
-                        *allowed_definitions,
-                        _switch_skill_definition(skill, list(self.skills.all())),
-                    ]
+                allowed_definitions = self._wire_definitions(skill, visible, switched_skill)
                 self.repository.begin_model_operation(turn_id, kind="complete")
                 try:
+                    choice = self._thinking_choice(turn.conversation_id)
+                    level_kw = {} if choice == "auto" else {"thinking_level": choice}
                     reply = await self.model.complete(
                         self._model_messages(turn, visible),
                         allowed_definitions,
-                        need_reasoning=skill.id in {
+                        need_reasoning=(choice != "off") if choice != "auto" else skill.id in {
                             "research-design",
                             "report-critic",
                         },
+                        **level_kw,
                         long_context=skill.id in {
                             "evidence-qa",
                             "research-design",
@@ -883,6 +890,7 @@ class AgentTurnRuntime:
                 self.repository.finish_model_operation(
                     turn_id, status="completed"
                 )
+                self._show_reasoning(turn_id)
                 normalized = (
                     reply
                     if isinstance(reply, AgentModelTurn)
@@ -1633,6 +1641,7 @@ class AgentTurnRuntime:
         except _ClaimGateError as exc:
             return self._fail(turn_id, exc.code)
         content = self._with_page_mentions(turn.conversation_id, content)
+        self._meta_turn_id = turn_id
         message = self.repository.append_message(
             turn.conversation_id,
             role=MessageRole.ASSISTANT,
@@ -1883,6 +1892,9 @@ class AgentTurnRuntime:
                 }
                 for claim in reply.claims
             ]
+        shown = getattr(self, "_shown_reasoning", {}).get(getattr(self, "_meta_turn_id", None) or "")
+        if shown:
+            meta["reasoning"] = shown[-8:]
         if self.notebook is not None:
             refs = [ref for group in _S_REF.findall(content or "") for ref in _SPLIT.split(group)]
             if refs:
@@ -1996,9 +2008,9 @@ class AgentTurnRuntime:
             for item in turns
         }
         messages: list[dict[str, Any]] = []
-        start = history_window_start(db_messages, turn.user_message_id)
+        start, note = self._history_projection(db_messages, turn)
         if start:
-            messages.append({"role": "system", "content": history_projection_note(db_messages[:start])})
+            messages.append({"role": "system", "content": note})
             for anchor in [a for a in notes_at if a < start]:
                 notes_at.pop(anchor)
         for index, message in enumerate(db_messages):
@@ -2012,6 +2024,14 @@ class AgentTurnRuntime:
         for anchor in sorted(notes_at):
             messages.extend({"role": "system", "content": text} for text in notes_at[anchor])
         return [*prefix, *messages]
+
+    def _history_projection(self, db_messages: list[Any], turn: Any) -> tuple[int, str]:
+        """(first visible stored message, model-only note standing in for the rest).
+
+        Legacy: deterministic char-budget window + projection note. The agent kernel overrides
+        this with append-only summary compaction (kernel/adapter.py)."""
+        start = history_window_start(db_messages, turn.user_message_id)
+        return start, (history_projection_note(db_messages[:start]) if start else "")
 
     def _db_messages(self, conversation_id: str) -> list[Any]:
         """Every stored message, oldest first (P1-3: never only the oldest 200)."""
@@ -2140,6 +2160,29 @@ class AgentTurnRuntime:
         if pending:
             cached = {**cached, "notes": [*(cached.get("notes") or []), *[[len(db_messages), text] for text in pending]]}
             changed = True
+        if self.notebook is not None:
+            # Pin the source block at the conversation head to what the first turn saw; later source
+            # changes (user adds a source, 开题 discovery imports papers) become an anchored note at the
+            # tail instead of rewriting the head, so the whole history prefix stays cacheable.
+            head = seen = None
+            for item in turns:
+                st = cached if item.id == turn.id else ((item.continuation or {}).get("model_context") or {})
+                if head is None and "stable_head" in st:
+                    head = seen = st["stable_head"]
+                if "stable_seen" in st:
+                    seen = st["stable_seen"]
+            now = stable or ""
+            if head is None:
+                cached = {**cached, "stable_head": now, "stable_seen": now}
+                head = now
+                changed = True
+            elif now != seen:
+                text = ("笔记本来源已更新（以下为当前完整来源说明，取代此前的来源列表）：\n" + now) if now \
+                    else "笔记本当前没有启用的来源（此前列出的来源已移除或停用，不要再引用）。"
+                cached = {**cached, "stable_seen": now,
+                          "notes": [*(cached.get("notes") or []), [len(db_messages), text]]}
+                changed = True
+            stable = head or None
         self._frozen[turn.id] = cached
         if changed:
             updater = getattr(self.repository, "update_turn_continuation", None)
@@ -2150,6 +2193,15 @@ class AgentTurnRuntime:
                     logging.getLogger(__name__).warning("TURN_CONTEXT_PERSIST_FAILED turn=%s", turn.id)
         return {**cached, "_stable": stable}
 
+    def _thinking_choice(self, conversation_id: str) -> str:
+        """User-selected reasoning effort (dsh reasoningEffort), sticky per conversation."""
+        if self.notebook is None:
+            return "auto"
+        try:
+            return str(getattr(self.notebook.get_settings(conversation_id), "thinking", "auto") or "auto")
+        except Exception:
+            return "auto"
+
     def _guided_on(self, conversation_id: str) -> bool:
         if self.notebook is None:
             return False
@@ -2157,6 +2209,21 @@ class AgentTurnRuntime:
             return bool(self.notebook.get_settings(conversation_id).guided)
         except Exception:
             return False
+
+    def _wire_definitions(self, skill: Any, visible: frozenset[str], switched_skill: bool) -> list[Any]:
+        """Tool schemas sent to the model for one step (the agent kernel freezes these)."""
+        allowed_definitions = sorted(
+            (t for t in self.registry.all() if t.qualified_name in visible),
+            key=lambda t: t.name,
+        )
+        if not switched_skill and skill.id not in _FORCED_ONLY_SKILLS:
+            # Keep switch_skill last and always present so the tools array does not
+            # grow/shrink after a handoff within the same turn.
+            allowed_definitions = [
+                *allowed_definitions,
+                _switch_skill_definition(skill, list(self.skills.all())),
+            ]
+        return allowed_definitions
 
     def _visible_tools(self, turn: Any, skill: Any) -> frozenset[str]:
         # dsh #935 / #9190: cached prefix is system → tools → messages. Adding or removing
@@ -2328,6 +2395,28 @@ class AgentTurnRuntime:
             return bool(self.notebook.enabled_chunks(conversation_id))
         except Exception:
             return True
+
+    def _show_reasoning(self, turn_id: str) -> None:
+        """Stream this step's thinking to the UI (folded "thinking/process" block) and keep it
+        for the final message's meta. Display only: never part of the model history."""
+        text = (getattr(self.model, "last_reasoning", None) or "").strip()
+        try:
+            setattr(self.model, "last_reasoning", None)
+        except Exception:  # noqa: BLE001 - read-only wrapper
+            pass
+        if not isinstance(text, str) or not text:
+            return
+        text = text[:_REASONING_SHOW_CHARS]
+        log = self.__dict__.setdefault("_shown_reasoning", {})
+        log.setdefault(turn_id, []).append(text)
+        try:
+            turn = self.repository.get_turn(turn_id)
+            self.repository.append_event(
+                turn.conversation_id, ConversationEventType.MODEL_STATUS,
+                {"kind": "reasoning", "turn_id": turn_id, "text": text},
+            )
+        except Exception:  # noqa: BLE001 - display only
+            return
 
     def _keep_reasoning(self, turn_id: str, reply: AgentModelTurn) -> None:
         """Store a thinking step's reasoning under its first provider call id (DeepSeek

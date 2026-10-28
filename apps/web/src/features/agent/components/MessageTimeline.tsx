@@ -1,5 +1,5 @@
 import { TASK_STATUS_COPY } from '@/lib/uiCopy'
-import { Check, ChevronDown, Compass, Copy, Pin, RotateCcw, TriangleAlert, UserRound } from 'lucide-react'
+import { Brain, Check, ChevronDown, Compass, Copy, Pin, RotateCcw, TriangleAlert, UserRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -47,6 +47,12 @@ export interface MessageTimelineProps {
   onRegenerate?: (question: string) => void
   onDiscover?: (question: string) => void
   emptyState?: ReactNode
+  /** Live reasoning per turn from the stream (model.status kind=reasoning). */
+  reasoningByTurn?: Record<string, string[]>
+  /** Tool cards still streaming (not yet persisted), shown inside the active turn's process block. */
+  liveToolCards?: ToolCardModel[]
+  /** Turn currently running; its process block stays open until the answer starts. */
+  activeTurnId?: string | null
 }
 
 function HandoffMessage({
@@ -141,6 +147,157 @@ function buildTimeline(
 }
 
 type GroupedItem = TimelineItem | { kind: 'tools'; messages: ConversationMessage[] }
+
+interface ProcessItem {
+  kind: 'process'
+  turnId: string
+  steps: GroupedItem[]
+  reasoning: string[]
+  live: boolean
+}
+
+type FoldedItem = GroupedItem | ProcessItem
+
+function itemTurn(item: GroupedItem): string | null {
+  if (item.kind === 'draft') return item.turnId
+  if (item.kind === 'tools') return item.messages[0].turn_id
+  return item.message.turn_id
+}
+
+/**
+ * Fold each turn's thinking and tool-calling into one process block, so only the final answer
+ * stays visible. The final answer is the turn's last assistant message after its last tool call
+ * (or its streaming draft); earlier interim assistant notes are part of the process.
+ */
+function foldProcess(
+  grouped: GroupedItem[],
+  reasoningByTurn: Record<string, string[]>,
+  liveToolCards: ToolCardModel[],
+  activeTurnId: string | null | undefined,
+): FoldedItem[] {
+  const finalIndex = new Map<string, number>()
+  const lastToolIndex = new Map<string, number>()
+  grouped.forEach((item, index) => {
+    const turn = itemTurn(item)
+    if (!turn) return
+    if (item.kind === 'tools') lastToolIndex.set(turn, index)
+    if (item.kind === 'draft' || (item.kind === 'message' && item.message.role === 'assistant')) finalIndex.set(turn, index)
+  })
+  for (const [turn, index] of [...finalIndex]) {
+    if ((lastToolIndex.get(turn) ?? -1) > index) finalIndex.delete(turn)
+  }
+  const reasoningFor = (turn: string) => {
+    const final = finalIndex.has(turn) ? grouped[finalIndex.get(turn)!] : undefined
+    const persisted = final?.kind === 'message' ? final.message.meta?.reasoning ?? [] : []
+    return persisted.length > 0 ? persisted : reasoningByTurn[turn] ?? []
+  }
+  const out: FoldedItem[] = []
+  const blocks = new Map<string, ProcessItem>()
+  const block = (turn: string) => {
+    let current = blocks.get(turn)
+    if (!current) {
+      const live = turn === activeTurnId && !finalIndex.has(turn)
+      current = { kind: 'process', turnId: turn, steps: [], reasoning: reasoningFor(turn), live }
+      blocks.set(turn, current)
+      out.push(current)
+    }
+    return current
+  }
+  grouped.forEach((item, index) => {
+    const turn = itemTurn(item)
+    const isUser = item.kind === 'message' && item.message.role === 'user'
+    if (!turn || isUser) {
+      out.push(item)
+      return
+    }
+    if (finalIndex.get(turn) === index) {
+      if (reasoningFor(turn).length > 0) block(turn)
+      out.push(item)
+      return
+    }
+    if (item.kind === 'tools' || (item.kind === 'message' && item.message.role === 'assistant')) {
+      block(turn).steps.push(item)
+      return
+    }
+    out.push(item)
+  })
+  if (activeTurnId && !finalIndex.has(activeTurnId)) {
+    const live = liveToolCards.length > 0 || (reasoningByTurn[activeTurnId]?.length ?? 0) > 0
+    if (live || blocks.has(activeTurnId)) {
+      const current = block(activeTurnId)
+      // Keep the live block last so it sits right above the composer while the turn runs.
+      out.splice(out.indexOf(current), 1)
+      out.push(current)
+    }
+  }
+  return out
+}
+
+function processSummary(item: ProcessItem, models: ToolCardModel[]): string {
+  const running = models.find((model) => model.status === 'running' || model.status === 'proposed')
+  if (item.live) return running ? `正在调用 ${running.label}` : item.reasoning.length > 0 && models.length === 0 ? '正在思考' : '正在处理'
+  const parts: string[] = []
+  if (item.reasoning.length > 0) parts.push('已思考')
+  if (models.length > 0) parts.push(`调用 ${models.length} 项能力`)
+  return parts.length > 0 ? parts.join(' · ') : '处理过程'
+}
+
+function ProcessBlock({
+  item,
+  toolCardsById,
+  liveToolCards,
+  onChooseTask,
+  renderStep,
+}: {
+  item: ProcessItem
+  toolCardsById: Record<string, ToolCardModel>
+  liveToolCards: ToolCardModel[]
+  onChooseTask?: (choice: AgentToolChoice) => void
+  renderStep: (step: GroupedItem) => ReactNode
+}) {
+  const [toggled, setToggled] = useState<boolean | null>(null)
+  const persisted = item.steps.flatMap((step) => step.kind === 'tools' ? step.messages.map((message) => toolModel(message, toolCardsById)) : [])
+  const live = item.live ? liveToolCards : []
+  const models = [...persisted, ...live]
+  const attention = models.some((model) => model.status === 'failed' || model.status === 'waiting_user')
+  const creatingTask = models.some((model) => model.toolName === 'task_manage.create_task')
+  const choices = creatingTask ? [] : models.flatMap((model) => model.choices ?? [])
+  // Live while the turn runs; folds itself as soon as the answer starts. A manual toggle wins.
+  const open = toggled ?? (item.live || attention)
+  const bodyId = `process-${item.turnId}`
+  return (
+    <div className={`mo-process ${item.live ? 'is-live' : ''}`}>
+      <button
+        type="button"
+        className="mo-process-summary"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => setToggled(!open)}
+      >
+        <span className="mo-process-icon" aria-hidden="true">{item.live ? <i /> : <Brain />}</span>
+        <span className="mo-process-label">{processSummary(item, models)}</span>
+        <ChevronDown aria-hidden="true" className="mo-process-chevron" />
+      </button>
+      {open ? (
+        <div id={bodyId} className="mo-process-body">
+          {item.reasoning.map((text, index) => (
+            <div key={`r${index}`} className="mo-process-reasoning">
+              <p className="mo-process-step-label">思考{item.reasoning.length > 1 ? ` ${index + 1}` : ''}</p>
+              <p className="whitespace-pre-wrap break-words">{text}</p>
+            </div>
+          ))}
+          {item.steps.map((step) => (
+            <div key={step.kind === 'tools' ? `t:${step.messages[0].id}` : step.kind === 'message' ? `m:${step.message.id}` : `d:${step.turnId}`} className="mo-process-step">
+              {renderStep(step)}
+            </div>
+          ))}
+          {live.map((model) => <ToolCallCard key={model.id} model={model} />)}
+        </div>
+      ) : null}
+      {choices.length > 1 ? <TaskChoices choices={choices} onChoose={onChooseTask} /> : null}
+    </div>
+  )
+}
 
 /** Collapse runs of consecutive tool messages into one compact row so tool output never floods the thread. */
 function groupTools(items: TimelineItem[]): GroupedItem[] {
@@ -243,10 +400,12 @@ function ToolGroup({
   messages,
   toolCardsById,
   onChooseTask,
+  hideChoices = false,
 }: {
   messages: ConversationMessage[]
   toolCardsById: Record<string, ToolCardModel>
   onChooseTask?: (choice: AgentToolChoice) => void
+  hideChoices?: boolean
 }) {
   const models = messages.map((message) => toolModel(message, toolCardsById))
   // A lookup made while creating a new task (duplicate check) is not a request to pick one.
@@ -270,7 +429,7 @@ function ToolGroup({
           </div>
         </details>
       )}
-      {choices.length > 1 ? <TaskChoices choices={choices} onChoose={onChooseTask} /> : null}
+      {!hideChoices && choices.length > 1 ? <TaskChoices choices={choices} onChoose={onChooseTask} /> : null}
     </div>
   )
 }
@@ -425,6 +584,9 @@ export function MessageTimeline({
   emptyState,
   onRegenerate,
   onDiscover,
+  reasoningByTurn = {},
+  liveToolCards = [],
+  activeTurnId,
 }: MessageTimelineProps) {
   const items = buildTimeline(messages, draftByTurn)
   const ordered = [...messages].sort((left, right) => left.seq - right.seq)
@@ -433,7 +595,10 @@ export function MessageTimeline({
     ? [...ordered].reverse().find((message) => message.role === 'user' && message.seq < lastAssistant.seq)
     : undefined
 
-  if (items.length === 0 && !handoff) {
+  const folded = foldProcess(groupTools(items), reasoningByTurn, liveToolCards, activeTurnId)
+  const strayLive = folded.some((item) => item.kind === 'process' && item.live) ? [] : liveToolCards
+
+  if (items.length === 0 && !handoff && strayLive.length === 0) {
     if (emptyState) return <>{emptyState}</>
     return (
       <div className="px-4 py-12 text-center text-sm text-[var(--mo-ink-muted)]">
@@ -453,8 +618,22 @@ export function MessageTimeline({
           />
         </li>
       ) : null}
-      {groupTools(items).map((item) =>
-        item.kind === 'tools' ? (
+      {folded.map((item) =>
+        item.kind === 'process' ? (
+          <li key={`process:${item.turnId}`} className="min-w-0">
+            <ProcessBlock
+              item={item}
+              toolCardsById={toolCardsById}
+              liveToolCards={liveToolCards}
+              onChooseTask={onChooseTask}
+              renderStep={(step) => step.kind === 'tools'
+                ? <ToolGroup messages={step.messages} toolCardsById={toolCardsById} hideChoices />
+                : step.kind === 'message'
+                  ? <div className="mo-process-note"><SafeMarkdown markdown={safeAgentMarkdown(step.message.content, '')} className="mo-msg-prose" /></div>
+                  : null}
+            />
+          </li>
+        ) : item.kind === 'tools' ? (
           <li key={`tools:${item.messages[0].id}`} className="min-w-0">
             <ToolGroup messages={item.messages} toolCardsById={toolCardsById} onChooseTask={onChooseTask} />
           </li>
@@ -489,6 +668,11 @@ export function MessageTimeline({
           </li>
         ),
       )}
+      {strayLive.length > 0 ? (
+        <li key="live-tools" className="min-w-0 space-y-2">
+          {strayLive.map((model) => <ToolCallCard key={model.id} model={model} />)}
+        </li>
+      ) : null}
     </ol>
   )
 }

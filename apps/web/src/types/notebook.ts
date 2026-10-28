@@ -103,7 +103,11 @@ export interface NotebookSettings {
   guided?: boolean
   /** Present on reads. Omitted by a patch that does not change the lens. */
   lens?: Lens
+  /** dsh-style reasoning effort for agent turns; sticky per conversation. */
+  thinking?: ThinkingChoice
 }
+
+export type ThinkingChoice = 'auto' | 'off' | 'low' | 'high' | 'max'
 
 export interface NotebookSettingsResponse extends NotebookSettings {
   lens: Lens

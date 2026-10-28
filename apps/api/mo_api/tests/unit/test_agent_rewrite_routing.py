@@ -144,7 +144,9 @@ def test_tool_not_allowed_names_the_owning_skill_and_has_user_copy():
 
 
 @pytest.mark.asyncio
-async def test_switch_skill_handoff_exposes_the_new_tools_in_the_same_turn(engine) -> None:
+async def test_switch_skill_handoff_exposes_the_new_tools_in_the_same_turn(engine, monkeypatch) -> None:
+    # legacy skill-gated tool exposure; the kernel path freezes one union array instead (test_stable_prefix)
+    monkeypatch.setenv("MO_KERNEL_FROZEN_TOOLS", "off")
     from mo_api.models.agent import TurnStatus
     from mo_api.tests.unit.test_agent_guards import REWRITE, _ToolsModel
     from mo_api.tests.unit.test_agent_notebook_runtime import _Facade, _call, _runtime

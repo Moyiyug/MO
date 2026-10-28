@@ -100,7 +100,7 @@ describe('ProposalPanel', () => {
   it('does not re-scan when landscape already has items; auto-asks knowledge map instead', () => {
     const onAsk = renderPanel(base({
       stage: 'landscape',
-      landscape: [{ id: 'L1', family: '检索', title: 'Dense retrieval', summary: '', refs: [], label: null }],
+      landscape: [{ id: 'L1', family: '检索', title: 'Dense retrieval', summary: '', refs: [], representative: [], label: null }],
       scan: [{ id: 'P1', kind: 'paper', title: 'DPR', url: null, year: 2020, summary: '' }],
     }))
     expect(screen.queryByTestId('scan-landscape')).not.toBeInTheDocument()

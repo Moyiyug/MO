@@ -1,4 +1,4 @@
-import { Cpu, Database, Globe, GraduationCap, Info, KeyRound, Route, ShieldCheck, type LucideIcon } from 'lucide-react'
+import { Cpu, Database, Globe, GraduationCap, Info, KeyRound, Lock, Route, ShieldCheck, type LucideIcon } from 'lucide-react'
 
 export const SETTINGS_SECTIONS: Array<{ slug: string; label: string; icon: LucideIcon; hue: string }> = [
   { slug: 'learning', label: '学习偏好', icon: GraduationCap, hue: 'm3-hue-blue' },
@@ -7,6 +7,7 @@ export const SETTINGS_SECTIONS: Array<{ slug: string; label: string; icon: Lucid
   { slug: 'models', label: '模型', icon: Cpu, hue: 'm3-hue-violet' },
   { slug: 'routes', label: '模型分工', icon: Route, hue: 'm3-hue-amber' },
   { slug: 'permissions', label: '权限默认值', icon: ShieldCheck, hue: 'm3-hue-green' },
+  { slug: 'sandbox', label: '沙箱状态', icon: Lock, hue: 'm3-hue-amber' },
   { slug: 'data', label: '数据与存储', icon: Database, hue: 'm3-hue-rose' },
   { slug: 'about', label: '关于 MO', icon: Info, hue: 'm3-hue-code' },
 ]
