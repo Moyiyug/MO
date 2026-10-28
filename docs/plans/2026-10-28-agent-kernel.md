@@ -2,7 +2,13 @@
 
 - 日期：2026-10-28（Asia/Shanghai）
 - 分支：`feature/agent-kernel`（自 `master` e3b63ca）
-- 状态：计划稿，未改代码，未调用付费 API
+- 状态：已确认（2026-10-28 14:37），执行阶段 0–4
+
+## 已确认决策（2026-10-28）
+- 评测主模型：`deepseek-flash`（v4-pro 不作主线）。
+- 沙箱网络：白名单默认自动放行 —— GitHub、HuggingFace、PyPI 及其国内镜像（清华/阿里/中科大 PyPI、hf-mirror.com）；其余域名走 ask。
+- 无 Docker：自动降级为只读模式（read/grep/glob/todo 可用，bash/write/edit 拒绝并说明原因）。
+- dsh 基线固定为 commit `f3803c9`（2026-10-28 拉取），评测开始前再确认。
 - 参考：DeepSeek Harness（dsh，https://github.com/deepseek-ai/deepseek-harness ，MIT，TypeScript）。只借鉴架构与思路，**不复制代码**，全部用 Python 在 `apps/api/mo_api` 内重写。
 
 ## 0. 目标与非目标
@@ -122,7 +128,7 @@ mo_api/kernel/
 ### 2.8 Docker 沙箱（随项目打包，零配置）
 - 仓库内提供 `infra/sandbox/Dockerfile`（Python 3.11/3.12 + 常用构建工具 + git + ripgrep，国内镜像源可选）与 `docker-compose.yml` 中的 `sandbox-builder` 服务。
 - API 首次需要沙箱时自动检测 Docker：没有镜像则自动 `build`（显示进度事件）；Docker 不可用时降级为"无执行模式"（只允许 read/grep），并在 UI 给出一行说明，不报错。
-- 每会话一个容器：工作区目录挂载为 `/work`（读写）、其他只读；默认 `--network` 走白名单代理（pypi/镜像/HF/GitHub）；CPU/内存/时长限制；会话结束自动销毁。
+- 每会话一个容器：工作区目录挂载为 `/work`（读写）、其他只读；默认网络白名单自动放行（GitHub、HuggingFace/hf-mirror、PyPI 及国内镜像），其他域名 ask；CPU/内存/时长限制；会话结束自动销毁。
 - 用户不需要写任何配置；高级项（GPU、镜像源）放在现有网络设置页（`routers/network_settings.py`）。
 
 ### 2.9 事件钩子与遥测
@@ -169,7 +175,7 @@ subagents: []
 - 题单写入 `evals/kernel/tasks.yaml`，带种子与版本，之后不再改动。
 
 ### 4.2 基线与指标
-- 基线：dsh 本身（固定版本 commit），同模型（`deepseek-v4-pro`，必要时加 `deepseek-flash` 一组），同温度、同步数上限、同沙箱镜像。
+- 基线：dsh 本身（固定版本 commit），同模型（`deepseek-flash`），同温度、同步数上限、同沙箱镜像。
 - 指标：成功率（SWE-bench 用官方测试判定；SUPER 用其评测脚本）、平均步数、输入/输出/缓存命中 token、费用（按实际时段价计算）、墙钟、人工介入次数（应为 0）。
 - 每题跑 2 次取均值（降低随机性）；报告附置信区间。
 
@@ -282,9 +288,6 @@ DeepSeek 官方定价页（https://api-docs.deepseek.com/quick_start/pricing/ �
 | 前端事件格式变化影响现有页面 | KernelTurnAdapter 保持旧事件形状，新事件只追加 |
 
 ## 7. 待确认问题
-1. 评测主模型用 `deepseek-v4-pro` 还是 `deepseek-flash`，是否两者都跑？
-2. dsh 基线固定到哪个版本（建议评测开始当天的最新 release tag）？
-3. 沙箱默认是否允许联网到 GitHub/HF/PyPI 白名单，还是全部 ask？
-4. 用户本机无 Docker 时，是否接受"只读降级"，还是阻止执行类功能？
+1–4 已确认（见文首）。
 5. 旧路径保留多久后删除（建议全部开关 on 后两周）？
 6. 子智能体首批场景确认：仓库研究 + PaperQA 指标抽取。
