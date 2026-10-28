@@ -91,13 +91,19 @@ async def test_results_keep_call_order_with_parallel_reads():
 
 
 async def test_cancel_during_tool_closes_open_calls():
-    spec = ToolSpec("sleep", "sleep", SleepArgs, _sleep, effect="exec")
+    started = asyncio.Event()
+
+    async def _block(ctx, args):
+        started.set()
+        await asyncio.Event().wait()  # never finishes on its own
+
+    spec = ToolSpec("sleep", "sleep", SleepArgs, _block, effect="exec")
     provider = ScriptedProvider([ProviderReply(None, (call("sleep", "s1", seconds=5),))])
     session = _session(spec)
     control = TurnControl()
     loop = AgentLoop(provider, session, control=control)
     task = asyncio.create_task(loop.run("go"))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(started.wait(), 5)  # deterministic: cancel only once the tool runs
     assert not control.idle
     control.token.cancel("user")
     result = await asyncio.wait_for(task, 2)
