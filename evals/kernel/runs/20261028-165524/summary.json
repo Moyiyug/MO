@@ -1,0 +1,22 @@
+{
+ "spent_usd": 0.00972,
+ "spent_cny": 0.07,
+ "pricing": "deepseek-flash peak",
+ "aborted": null,
+ "metrics": {
+  "on": {
+   "cases": 4,
+   "tool_recall": 1.0,
+   "no_tool_precision": 1.0,
+   "tool_call_correctness": 1.0,
+   "success_rate": 1.0,
+   "cache_hit_rate": 0.685398433901428,
+   "avg_requests": 2.5,
+   "avg_tool_calls": 1.25,
+   "prompt_tokens": 34736,
+   "completion_tokens": 5248,
+   "crashes": 0
+  }
+ },
+ "work_dir": "/tmp/mo-eval-33zjz6hp"
+}

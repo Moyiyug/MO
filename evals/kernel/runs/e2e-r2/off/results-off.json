@@ -1,0 +1,190 @@
+[
+ {
+  "feature": "nav",
+  "ok": true,
+  "secs": 7.2,
+  "note": "7 routes",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream",
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream",
+   "404 http://127.0.0.1:8192/kernel/approvals"
+  ]
+ },
+ {
+  "feature": "settings",
+  "ok": true,
+  "secs": 11.4,
+  "note": "9 sections",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream",
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream",
+   "404 http://127.0.0.1:8192/kernel/approvals"
+  ]
+ },
+ {
+  "feature": "nb_create",
+  "ok": true,
+  "secs": 1.1,
+  "note": "847981f33a0a4fde82a94169d2f34d3b",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream"
+  ]
+ },
+ {
+  "feature": "nb_source",
+  "ok": true,
+  "secs": 3.0,
+  "note": "",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream",
+   "404 http://127.0.0.1:8192/kernel/approvals"
+  ]
+ },
+ {
+  "feature": "nb_chat",
+  "ok": true,
+  "secs": 5.1,
+  "note": "cited",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream",
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals"
+  ]
+ },
+ {
+  "feature": "nb_studio",
+  "ok": false,
+  "secs": 150.8,
+  "note": "TimeoutError: Page.wait_for_function: Timeout 150000ms exceeded.",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream",
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals"
+  ]
+ },
+ {
+  "feature": "nb_guided",
+  "ok": false,
+  "secs": 182.0,
+  "note": "TimeoutError: Locator.wait_for: Timeout 180000ms exceeded.",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream",
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals"
+  ]
+ },
+ {
+  "feature": "proposal",
+  "ok": true,
+  "secs": 14.7,
+  "note": "http://127.0.0.1:5392/agent/3b29a4c38e414b51b4a518924b7b6b00",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/approvals",
+   "404 http://127.0.0.1:8192/kernel/approvals/stream",
+   "404 http://127.0.0.1:8192/kernel/sandbox"
+  ]
+ },
+ {
+  "feature": "task_create",
+  "ok": false,
+  "secs": 482.8,
+  "note": "TimeoutError: Page.wait_for_function: Timeout 480000ms exceeded.",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/sandbox"
+  ]
+ },
+ {
+  "feature": "demo_pages",
+  "ok": true,
+  "secs": 17.6,
+  "note": "11 pages tid=demo_mo_task_001",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/sandbox",
+   "404 http://127.0.0.1:8192/kernel/sandbox",
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/plan",
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/repo-candidates",
+   "404 http://127.0.0.1:8192/kernel/sandbox"
+  ]
+ },
+ {
+  "feature": "task_list",
+  "ok": true,
+  "secs": 1.1,
+  "note": "rows≈7",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/sandbox"
+  ]
+ }
+]

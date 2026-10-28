@@ -1,0 +1,138 @@
+[
+ {
+  "feature": "nav",
+  "t0": 1793186213.86,
+  "t1": 1793186223.12,
+  "ok": true,
+  "secs": 9.3,
+  "note": "7 routes",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "settings",
+  "t0": 1793186223.12,
+  "t1": 1793186236.1,
+  "ok": true,
+  "secs": 13.0,
+  "note": "9 sections",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/kernel/sandbox"
+  ]
+ },
+ {
+  "feature": "nb_create",
+  "t0": 1793186236.1,
+  "t1": 1793186237.92,
+  "ok": true,
+  "secs": 1.8,
+  "note": "3641486ebb4d4c528bde2e3f542f32d0",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_source",
+  "t0": 1793186237.92,
+  "t1": 1793186241.35,
+  "ok": true,
+  "secs": 3.4,
+  "note": "",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat",
+  "t0": 1793186241.35,
+  "t1": 1793186248.2,
+  "ok": true,
+  "secs": 6.9,
+  "note": "cited",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat2",
+  "t0": 1793186248.2,
+  "t1": 1793186253.86,
+  "ok": true,
+  "secs": 5.7,
+  "note": "turns=2",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_studio",
+  "t0": 1793186253.86,
+  "t1": 1793186289.05,
+  "ok": true,
+  "secs": 35.2,
+  "note": "note ok, quality_warning=0",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_guided",
+  "t0": 1793186289.05,
+  "t1": 1793186304.72,
+  "ok": true,
+  "secs": 15.7,
+  "note": "rail steps=6",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "proposal",
+  "t0": 1793186304.72,
+  "t1": 1793186347.91,
+  "ok": true,
+  "secs": 43.2,
+  "note": "http://127.0.0.1:5392/agent/5ee7bd670d864ada940226747ea0fa72",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_create",
+  "t0": 1793186347.91,
+  "t1": 1793186384.98,
+  "ok": false,
+  "secs": 37.1,
+  "note": "TimeoutError: Locator.click: Timeout 30000ms exceeded.",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "demo_pages",
+  "t0": 1793186384.98,
+  "t1": 1793186389.21,
+  "ok": false,
+  "secs": 4.2,
+  "note": "AssertionError: /workflow: error text",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": [
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/plan",
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/repo-candidates",
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/repo-candidates",
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/plan",
+   "404 http://127.0.0.1:8192/api/tasks/demo_mo_task_001/plan"
+  ]
+ },
+ {
+  "feature": "task_list",
+  "t0": 1793186389.21,
+  "t1": 1793186390.11,
+  "ok": true,
+  "secs": 0.9,
+  "note": "rows≈5",
+  "console_errors": [],
+  "http_5xx": []
+ }
+]

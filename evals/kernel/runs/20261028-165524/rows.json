@@ -1,0 +1,99 @@
+[
+ {
+  "case": "list",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "task_manage.list_tasks"
+  ],
+  "error_codes": [],
+  "expected": [
+   "task_manage.find_tasks",
+   "task_manage.list_tasks"
+  ],
+  "recall_hit": true,
+  "calls": 1,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 7500,
+  "cache_hit": 6912,
+  "completion": 195,
+  "seconds": 4.3,
+  "answer": "你目前只有 1 个研究任务：**《【Demo】对比 LangChain 与 LlamaIndex 的工程成熟度与可复现性》**，状态是已完成。它关联了两个仓库（langchain-ai/langchain 与 run-llama/llama_index），使用 GitHub 仓库对比模板，输出语言为中文；权限上允许克隆仓库，但未开启联网搜索、冒烟测试和依赖安装，单次运行上限 30 分钟。需要我打开",
+  "repeat": 0
+ },
+ {
+  "case": "quality",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_quality",
+   "report_manage.get_report"
+  ],
+  "recall_hit": true,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 3,
+  "prompt": 12642,
+  "cache_hit": 7296,
+  "completion": 3136,
+  "seconds": 19.3,
+  "answer": "这份报告的质量属于「结构完整、引用链干净，但内容深度和多样性还欠一截」的状态：自动质量检查总分 85.42，安全门通过，没有阻断性问题，可以继续推进；但两个较弱维度明显拉低了分数。\n\n**得分分布（来自报告质量检查）**\n- 问题界定 100（4/4 字段齐）、论断与证据的关联 100（共核查 34 项，0 项无效）、实验可执行性 100（9/9 行动字段齐）。\n- 跨来源综合 75：只覆盖 2 ",
+  "repeat": 0
+ },
+ {
+  "case": "rewrite",
+  "path": "on",
+  "status": "waiting_user",
+  "error": null,
+  "tools": [
+   "report_manage.get_report",
+   "report_manage.rewrite_sentence"
+  ],
+  "error_codes": [],
+  "expected": [
+   "report_manage.get_report",
+   "report_manage.rewrite_sentence"
+  ],
+  "recall_hit": true,
+  "calls": 2,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 11540,
+  "cache_hit": 6912,
+  "completion": 1611,
+  "seconds": 9.8,
+  "answer": "",
+  "repeat": 0
+ },
+ {
+  "case": "hello",
+  "path": "on",
+  "status": "completed",
+  "error": null,
+  "tools": [],
+  "error_codes": [],
+  "expected": [],
+  "recall_hit": true,
+  "calls": 0,
+  "invalid_calls": 0,
+  "success": true,
+  "requests": 2,
+  "prompt": 3054,
+  "cache_hit": 2688,
+  "completion": 306,
+  "seconds": 3.8,
+  "answer": "你好！我是 MO 的研究笔记本助手，主要围绕你笔记本里的研究任务和资料来帮忙。现在这个笔记本还没有任何来源，所以暂时不能做引用式的检索或问答，但下面这些我可以直接做：\n\n1. **找任务、看进展**：按你描述的主题帮你定位某个研究任务，读它的报告和已有研究产物（研究简报、证据地图、方法评估、实验计划、决策备忘等）。\n2. **梳理证据**：列出某个任务已登记的证据条目，说明哪些结论有支撑、哪些还缺",
+  "repeat": 0
+ }
+]

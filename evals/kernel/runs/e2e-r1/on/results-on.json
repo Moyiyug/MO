@@ -1,0 +1,94 @@
+[
+ {
+  "feature": "nav",
+  "ok": true,
+  "secs": 5.1,
+  "note": "7 routes",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "settings",
+  "ok": true,
+  "secs": 9.4,
+  "note": "9 sections",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_create",
+  "ok": true,
+  "secs": 0.4,
+  "note": "f655a57968574114b54e3c155ff72301",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_source",
+  "ok": false,
+  "secs": 0.9,
+  "note": "Error: Locator.fill: Error: strict mode violation: get_by_label(\"粘贴文本\") resolved to 2 elements:",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat",
+  "ok": false,
+  "secs": 120.6,
+  "note": "TimeoutError: Page.wait_for_function: Timeout 120000ms exceeded.",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_studio",
+  "ok": false,
+  "secs": 30.3,
+  "note": "TimeoutError: Locator.click: Timeout 30000ms exceeded.",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_guided",
+  "ok": false,
+  "secs": 30.6,
+  "note": "TimeoutError: Locator.click: Timeout 30000ms exceeded.",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "proposal",
+  "ok": true,
+  "secs": 3.5,
+  "note": "http://127.0.0.1:5391/agent/c82656168d7e4f4cb8088dc08a7ffb32",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_create",
+  "ok": true,
+  "secs": 2.3,
+  "note": "http://127.0.0.1:5391/tasks/3a6b7b9caaf74f0487bcf3505046388f/plan",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "demo_pages",
+  "ok": true,
+  "secs": 16.5,
+  "note": "11 pages tid=demo_mo_task_001",
+  "console_errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_list",
+  "ok": true,
+  "secs": 0.8,
+  "note": "rows≈5",
+  "console_errors": [],
+  "http_5xx": []
+ }
+]
