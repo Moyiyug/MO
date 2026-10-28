@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Literal
 
-Flow = Literal["proposal", "guided", "report", "qa", "repo"]
+Flow = Literal["proposal", "guided", "report", "qa", "repo", "compaction"]
 
 _FLOW_ENV = {
     "proposal": "MO_KERNEL_PROPOSAL",
@@ -13,6 +13,8 @@ _FLOW_ENV = {
     "report": "MO_KERNEL_REPORT",
     "qa": "MO_KERNEL_QA",
     "repo": "MO_KERNEL_REPO",
+    # not a flow: business-turn summary compaction (replaces history_window_start)
+    "compaction": "MO_KERNEL_COMPACTION",
 }
 _ON = {"1", "on", "true", "yes"}
 _OFF = {"0", "off", "false", "no", ""}

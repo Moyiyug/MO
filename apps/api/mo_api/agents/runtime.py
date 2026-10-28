@@ -2009,9 +2009,9 @@ class AgentTurnRuntime:
             for item in turns
         }
         messages: list[dict[str, Any]] = []
-        start = history_window_start(db_messages, turn.user_message_id)
+        start, note = self._history_projection(db_messages, turn)
         if start:
-            messages.append({"role": "system", "content": history_projection_note(db_messages[:start])})
+            messages.append({"role": "system", "content": note})
             for anchor in [a for a in notes_at if a < start]:
                 notes_at.pop(anchor)
         for index, message in enumerate(db_messages):
@@ -2025,6 +2025,14 @@ class AgentTurnRuntime:
         for anchor in sorted(notes_at):
             messages.extend({"role": "system", "content": text} for text in notes_at[anchor])
         return [*prefix, *messages]
+
+    def _history_projection(self, db_messages: list[Any], turn: Any) -> tuple[int, str]:
+        """(first visible stored message, model-only note standing in for the rest).
+
+        Legacy: deterministic char-budget window + projection note. The agent kernel overrides
+        this with append-only summary compaction (kernel/adapter.py)."""
+        start = history_window_start(db_messages, turn.user_message_id)
+        return start, (history_projection_note(db_messages[:start]) if start else "")
 
     def _db_messages(self, conversation_id: str) -> list[Any]:
         """Every stored message, oldest first (P1-3: never only the oldest 200)."""

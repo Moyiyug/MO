@@ -52,6 +52,9 @@ class HookBus:
 
         return dispose
 
+    def handlers(self, event_type: str) -> list[Listener]:
+        return list(self._listeners.get(event_type, ()))
+
     async def emit(self, event: Event) -> list[Any]:
         results: list[Any] = []
         for listener in [*self._listeners.get(event.type, ()), *self._listeners.get("*", ())]:

@@ -112,12 +112,50 @@ class KernelTurnRuntime(AgentTurnRuntime):
         return {"profile": profile.id, "flow": profile.flow, "sandbox_preset": profile.sandbox_preset,
                 "approval_policy": profile.approval_policy, "model_hints": profile.model.model_dump()}
 
+    # ---- business-turn compaction (replaces history_window_start behind the flag) -------
+    def _history_compactor(self):
+        from .context.history import HistoryCompactor
+        from .session.store import SessionStore
+
+        if getattr(self, "_hc", None) is None:
+            logger = next((h for h in self.hooks.handlers("*") if hasattr(h, "store")), None) \
+                if hasattr(self.hooks, "handlers") else None
+            self._hc = HistoryCompactor(self.hooks, getattr(logger, "store", None) or SessionStore())
+        return self._hc
+
+    def _compaction_on(self) -> bool:
+        return self.kernel_active and flow_enabled("compaction")
+
+    def _history_projection(self, db_messages, turn):
+        if self._compaction_on():
+            projected = self._history_compactor().projection(turn.conversation_id, db_messages, turn.user_message_id)
+            if projected is not None:
+                return projected
+        return super()._history_projection(db_messages, turn)
+
+    async def _summarize(self, messages: list[dict[str, Any]]) -> str:
+        reply = await self.legacy_model.complete(messages, [], need_reasoning=False, long_context=True,
+                                                 tool_choice="none")
+        return getattr(reply, "content", None) or ""
+
+    async def _maybe_compact_history(self, turn_id: str) -> None:
+        if not self._compaction_on():
+            return
+        turn = self.repository.get_turn(turn_id)
+        try:
+            db = self._db_messages(turn.conversation_id)
+        except Exception:  # noqa: BLE001 - repository without paging (fakes): nothing to compact
+            return
+        await self._history_compactor().maybe_compact(turn.conversation_id, db, turn.user_message_id,
+                                                      self._summarize)
+
     async def run(self, turn_id: str):
         self._activate(turn_id)
         if self.kernel_active:
             await self.hooks.emit(Event("session/start", {"turn_id": turn_id, "mode": "run",
                                                           **self._profile_info(turn_id)},
                                         self.current_session_id))
+            await self._maybe_compact_history(turn_id)
         try:
             outcome = await super().run(turn_id)
         finally:
