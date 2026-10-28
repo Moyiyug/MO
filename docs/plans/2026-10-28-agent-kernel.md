@@ -304,3 +304,11 @@ DeepSeek 官方定价页（https://api-docs.deepseek.com/quick_start/pricing/ �
 | 会话存储 | JSONL 与现有 DB 双写，DB 仍为前端权威 | 现有前端与恢复逻辑依赖 DB |
 | Windows 后端 | 仅做受限令牌的尽力而为实现并报告 partial | 开发/CI 均为 Linux，无法实测 |
 | Landlock | 只做探测并报告，实际约束由 bwrap 只读绑定完成 | Python 无现成 Landlock 绑定，bwrap 已覆盖文件效果 |
+| 网络白名单 | 解析命令中的 URL / git 远端 / scp 风格主机，白名单（GitHub、HF、hf-mirror、PyPI 及国内镜像）自动放行，其余走审批；报告为 advisory，不做包过滤 | dsh 的沙箱词汇只覆盖文件效果；原生后端在无 root 下做不了按域名的出网过滤 |
+| bwrap /tmp | workspace-write 下 /tmp 绑定到每会话私有目录（先绑 /tmp 再绑工作区，工作区在 /tmp 下也可写）；read-only 下 /tmp 跟随只读根 | dsh 由各平台 seam 决定临时目录；这里保证写 /tmp 永远不落到宿主 /tmp |
+| 压缩度量 | token 估算用字符启发式（CJK 1 字≈1 token，ASCII 4 字≈1 token），不走 tokenizer；headroom 默认 16384（dsh 为 65536，针对 1M 窗口） | 离线、零依赖；MO 主力窗口 128k |
+| 压缩作用范围 | 引擎作用于内核 `AgentLoop` 会话；业务回合仍沿用 `history_window_start`（已有特征测试）直到阶段 5 下沉 | 业务历史在 DB 中，由 runtime 拼装，直接替换会改变缓存前缀与现有评测基线 |
+| 压缩事务 | `compaction/end` 携带压缩后完整 surface，回放直接取用 | dsh 用 shadowed seq 重建；Python 侧先选更简单、可精确回放的方式 |
+| Profile | YAML 由 `scripts/kernel/gen_profiles.py` 从 `build_skill_catalog()` 生成，等价性测试守护；运行时仍用原 catalog，Profile 提供 flow 映射与 session/start 元数据 | 保证开关关闭/开启两条路径的技能定义字节一致 |
+| 业务工具审计 | 内核路径下用代理包装业务 registry，只发 tool/before、tool/after 日志事件，不在内核层二次拦截 | 业务审批（high risk 暂停）已在 runtime 内，避免双重审批 |
+| R4 基线 | `ProposalPanel.test.tsx` 的 TS2741 在 master 上已存在，gate 只对新增 TS 错误判失败（`scripts/kernel/baseline_tsc.txt`） | 非本分支引入，不在本任务范围内修复 |
