@@ -139,7 +139,7 @@ async def test_windows_restricted_real(tmp_path):  # pragma: no cover - Windows
     ws.mkdir()
     outside.mkdir()  # a place this user can normally write, but outside the workspace
     target = outside / "mo-probe.txt"
-    res = await run_confined(["cmd", "/c", f"echo x > \"{target}\""],
+    res = await run_confined([sys.executable, "-c", f"open(r'{target}', 'w').write('x')"],
                              SandboxPolicy("workspace-write", str(ws)), SandboxProvider([WindowsRestrictedBackend()]))
     assert res.outcome == "denied" and res.enforcement == "partial" and not target.exists()
 
@@ -197,3 +197,69 @@ def test_windows_backend_unavailable_when_self_probe_fails(monkeypatch):
     assert WB.WindowsRestrictedBackend().available() is False
     monkeypatch.setattr(WB, "_probe", (True, "exit 0"))
     assert WB.WindowsRestrictedBackend().available() is True
+
+
+def _fake_icacls(calls, fail=()):
+    import types
+
+    def run(argv, capture_output=True):
+        calls.append(list(argv))
+        if "/save" in argv and "/save" not in fail:
+            with open(argv[argv.index("/save") + 1], "w") as fh:
+                fh.write("acl")
+        rc = 1 if any(f in argv for f in fail) else 0
+        return types.SimpleNamespace(returncode=rc, stdout=b"", stderr=b"")
+    return run
+
+
+def test_win_launch_acl_save_restore_roundtrip(tmp_path, monkeypatch):
+    import os
+
+    from mo_api.kernel.sandbox import win_launch as WL
+
+    root = str(tmp_path / "工作 区")
+    calls: list = []
+    monkeypatch.setattr(WL.subprocess, "run", _fake_icacls(calls))
+    saved = WL._save_acls([root])
+    tmp = saved[root]
+    assert tmp and os.path.exists(tmp)
+    assert calls[0][:3] == ["icacls", os.path.normpath(root), "/save"] and "/T" not in calls[0]
+    assert WL._restore_acls(saved, {root: False}) == []
+    assert calls[-1][:4] == ["icacls", os.path.dirname(os.path.normpath(root)), "/restore", tmp]
+    assert not os.path.exists(tmp)  # temp snapshot cleaned up
+
+
+def test_win_launch_restore_fallbacks(tmp_path, monkeypatch):
+    import os
+
+    from mo_api.kernel.sandbox import win_launch as WL
+
+    root = str(tmp_path / "ws")
+    calls: list = []
+    monkeypatch.setattr(WL.subprocess, "run", _fake_icacls(calls, fail=("/save",)))
+    saved = WL._save_acls([root])
+    assert saved == {root: None}
+    assert not [f for f in os.listdir(tmp_path) if f.startswith("mo-acl-")]
+    assert WL._restore_acls(saved, {root: False}) == [] and "/remove:g" in calls[-1]
+    calls.clear()
+    assert WL._restore_acls({root: None}, {root: True}) == [] and calls[-1][2] == "/setintegritylevel"
+    # restore itself fails -> falls back to removing the label; all failing -> reported
+    calls.clear()
+    monkeypatch.setattr(WL.subprocess, "run", _fake_icacls(calls, fail=("/restore", "/remove:g",
+                                                                        "/setintegritylevel")))
+    snap = tmp_path / "snap.txt"
+    snap.write_text("acl")
+    assert WL._restore_acls({root: str(snap)}, {root: False}) == [root] and not snap.exists()
+
+
+def test_win_launch_had_label_detection(monkeypatch):
+    import types
+
+    from mo_api.kernel.sandbox import win_launch as WL
+
+    def fake(out):
+        return lambda a, capture_output=True: types.SimpleNamespace(returncode=0, stdout=out, stderr=b"")
+    monkeypatch.setattr(WL.subprocess, "run", fake(b"C:\\ws Users:(F)\r\n  Mandatory Label\\Low Mandatory Level:(NW)"))
+    assert WL._had_label("C:\\ws")
+    monkeypatch.setattr(WL.subprocess, "run", fake(b"C:\\ws Users:(F)"))
+    assert not WL._had_label("C:\\ws")

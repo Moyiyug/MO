@@ -14,6 +14,7 @@ Fatal lines start ``mo-lowbox:`` and exit 125 without running the child.
 from __future__ import annotations
 
 import ctypes
+import os
 import subprocess
 import sys
 from ctypes import wintypes as W
@@ -108,6 +109,73 @@ def _label(roots: list[str], level: str) -> str | None:
     return None
 
 
+def _rm(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _save_acls(roots: list[str]) -> dict[str, str | None]:
+    """Snapshot each root's own ACL (non-recursive) so a failed launch can restore it exactly.
+
+    Maps root -> temp file written by ``icacls <root> /save``, or None when the snapshot failed.
+    """
+    import tempfile
+
+    saved: dict[str, str | None] = {}
+    for root in roots:
+        fd, tmp = tempfile.mkstemp(prefix="mo-acl-", suffix=".txt")
+        os.close(fd)
+        r = subprocess.run(["icacls", os.path.normpath(root), "/save", tmp, "/C", "/Q"], capture_output=True)
+        if r.returncode == 0:
+            saved[root] = tmp
+        else:
+            _rm(tmp)
+            saved[root] = None
+    return saved
+
+
+def _had_label(root: str) -> bool:
+    """True when the root's ACL already carries an explicit mandatory label."""
+    r = subprocess.run(["icacls", os.path.normpath(root)], capture_output=True)
+    raw = r.stdout or b""
+    out = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    if isinstance(raw, bytes) and "Mandatory" not in out:
+        out += raw.decode("gbk", "replace")
+    return "Mandatory Label" in out or "强制标签" in out
+
+
+def _restore_acls(saved: dict[str, str | None], had_label: dict[str, bool]) -> list[str]:
+    """Undo labelling: restore the saved ACL, else drop/reset the label. Returns roots left unrestored."""
+    failed: list[str] = []
+    for root, tmp in saved.items():
+        norm = os.path.normpath(root)
+        parent = os.path.dirname(norm.rstrip("\\/")) or norm
+        ok = False
+        if tmp:
+            ok = subprocess.run(["icacls", parent, "/restore", tmp, "/C", "/Q"], capture_output=True).returncode == 0
+            _rm(tmp)
+        if not ok:
+            if had_label.get(root, False):
+                cmd = ["icacls", norm, "/setintegritylevel", "(OI)(CI)medium"]
+            else:  # no label originally: remove the Low label we added
+                cmd = ["icacls", norm, "/remove:g", "*S-1-16-4096"]
+            ok = subprocess.run(cmd, capture_output=True).returncode == 0
+            if not ok and not had_label.get(root, False):
+                ok = subprocess.run(["icacls", norm, "/setintegritylevel", "(OI)(CI)medium"],
+                                    capture_output=True).returncode == 0
+        if not ok:
+            failed.append(root)
+    return failed
+
+
+def _discard(saved: dict[str, str | None]) -> None:
+    for tmp in saved.values():
+        if tmp:
+            _rm(tmp)
+
+
 def main() -> int:  # pragma: no cover - Windows only
     import msvcrt
 
@@ -141,10 +209,14 @@ def main() -> int:  # pragma: no cover - Windows only
 
     # Label roots only now that the token is ready, so a failed launch does not leave ACL changes.
     labelled = mode == "workspace-write"
+    saved: dict[str, str | None] = {}
+    had: dict[str, bool] = {}
     if labelled:
+        had = {r: _had_label(r) for r in roots}
+        saved = _save_acls(roots)
         bad = _label(roots, "low")
         if bad:
-            _label(roots, "medium")
+            _restore_acls(saved, had)
             return _fatal(f"cannot label {bad} low-integrity")
 
     si = STARTUPINFOW()
@@ -158,8 +230,9 @@ def main() -> int:  # pragma: no cover - Windows only
                                     ctypes.byref(si), ctypes.byref(pi)):  # SUSPENDED | UNICODE_ENV
         err = ctypes.get_last_error()
         if labelled:
-            _label(roots, "medium")  # roll back (medium == the default, unlabeled behaviour)
+            _restore_acls(saved, had)  # roll back to the exact pre-launch ACL
         return _fatal(f"CreateProcessAsUser {err}")
+    _discard(saved)
     if job_ok and not k32.AssignProcessToJobObject(job, pi.hProcess):
         print(f"mo-lowbox-note: AssignProcessToJobObject {ctypes.get_last_error()}", file=sys.stderr, flush=True)
     k32.ResumeThread(pi.hThread)
