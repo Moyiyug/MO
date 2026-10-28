@@ -1,0 +1,152 @@
+[
+ {
+  "feature": "nav",
+  "t0": 1793186641.34,
+  "t1": 1793186649.08,
+  "ok": true,
+  "secs": 7.7,
+  "note": "7 routes",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "settings",
+  "t0": 1793186649.08,
+  "t1": 1793186661.14,
+  "ok": true,
+  "secs": 12.1,
+  "note": "9 sections",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_create",
+  "t0": 1793186661.14,
+  "t1": 1793186662.05,
+  "ok": true,
+  "secs": 0.9,
+  "note": "eb8397b784ae43d4ac5b51c227240f16",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_source",
+  "t0": 1793186662.05,
+  "t1": 1793186664.97,
+  "ok": true,
+  "secs": 2.9,
+  "note": "",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat",
+  "t0": 1793186664.97,
+  "t1": 1793186670.65,
+  "ok": true,
+  "secs": 5.7,
+  "note": "cited",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat2",
+  "t0": 1793186670.65,
+  "t1": 1793186675.96,
+  "ok": true,
+  "secs": 5.3,
+  "note": "turns=2",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_studio",
+  "t0": 1793186675.96,
+  "t1": 1793186717.82,
+  "ok": true,
+  "secs": 41.9,
+  "note": "note ok, quality_warning=1",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_guided",
+  "t0": 1793186717.82,
+  "t1": 1793186727.29,
+  "ok": true,
+  "secs": 9.5,
+  "note": "rail steps=6",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "proposal",
+  "t0": 1793186727.29,
+  "t1": 1793186774.65,
+  "ok": true,
+  "secs": 47.4,
+  "note": "http://127.0.0.1:5392/agent/165804f3879a465b87f34bf116f1ac28",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_create",
+  "t0": 1793186774.65,
+  "t1": 1793186784.33,
+  "ok": true,
+  "secs": 9.7,
+  "note": "http://127.0.0.1:5392/tasks/ad65a231e558440f8c51a7e8e9933083/workflow",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "demo_pages",
+  "t0": 1793186784.34,
+  "t1": 1793186785.15,
+  "ok": false,
+  "secs": 0.8,
+  "note": "HTTPError: HTTP Error 500: Internal Server Error",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_list",
+  "t0": 1793186785.15,
+  "t1": 1793186786.16,
+  "ok": true,
+  "secs": 1.0,
+  "note": "rows≈4",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "cache_nb",
+  "t0": 1793186786.16,
+  "t1": 1793186823.5,
+  "ok": true,
+  "secs": 37.3,
+  "note": "len=16173",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "cache_studio",
+  "t0": 1793186823.5,
+  "t1": 1793186946.98,
+  "ok": true,
+  "secs": 123.5,
+  "note": "",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "cache_guided",
+  "t0": 1793186946.98,
+  "t1": 1793187471.02,
+  "ok": true,
+  "secs": 524.0,
+  "note": "2 steps",
+  "console_errors": [],
+  "http_5xx": []
+ }
+]

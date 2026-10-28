@@ -1,0 +1,152 @@
+[
+ {
+  "feature": "nav",
+  "t0": 1793187586.91,
+  "t1": 1793187594.05,
+  "ok": true,
+  "secs": 7.1,
+  "note": "7 routes",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "settings",
+  "t0": 1793187594.05,
+  "t1": 1793187605.59,
+  "ok": true,
+  "secs": 11.5,
+  "note": "9 sections",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_create",
+  "t0": 1793187605.59,
+  "t1": 1793187606.27,
+  "ok": true,
+  "secs": 0.7,
+  "note": "a141968b25514d05a44157897ae16260",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_source",
+  "t0": 1793187606.27,
+  "t1": 1793187608.99,
+  "ok": true,
+  "secs": 2.7,
+  "note": "",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat",
+  "t0": 1793187608.99,
+  "t1": 1793187614.12,
+  "ok": true,
+  "secs": 5.1,
+  "note": "cited",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_chat2",
+  "t0": 1793187614.12,
+  "t1": 1793187618.4,
+  "ok": true,
+  "secs": 4.3,
+  "note": "turns=2",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_studio",
+  "t0": 1793187618.4,
+  "t1": 1793187655.22,
+  "ok": true,
+  "secs": 36.8,
+  "note": "note ok, quality_warning=1",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "nb_guided",
+  "t0": 1793187655.22,
+  "t1": 1793187668.49,
+  "ok": true,
+  "secs": 13.3,
+  "note": "rail steps=6",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "proposal",
+  "t0": 1793187668.49,
+  "t1": 1793187712.05,
+  "ok": true,
+  "secs": 43.6,
+  "note": "http://localhost:5391/agent/be3d58a3189d4d6f84795fe97b17c961",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_create",
+  "t0": 1793187712.05,
+  "t1": 1793187721.13,
+  "ok": true,
+  "secs": 9.1,
+  "note": "http://localhost:5391/tasks/6cdf841ed4dd4b8e816c5becbc9ade64/workflow",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "demo_pages",
+  "t0": 1793187721.13,
+  "t1": 1793187735.57,
+  "ok": true,
+  "secs": 14.4,
+  "note": "11 pages tid=demo_mo_task_001",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "task_list",
+  "t0": 1793187735.57,
+  "t1": 1793187736.47,
+  "ok": true,
+  "secs": 0.9,
+  "note": "rows≈4",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "cache_nb",
+  "t0": 1793187736.47,
+  "t1": 1793187773.19,
+  "ok": true,
+  "secs": 36.7,
+  "note": "len=16173",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "cache_studio",
+  "t0": 1793187773.19,
+  "t1": 1793187865.18,
+  "ok": true,
+  "secs": 92.0,
+  "note": "",
+  "console_errors": [],
+  "http_5xx": []
+ },
+ {
+  "feature": "cache_guided",
+  "t0": 1793187865.18,
+  "t1": 1793188554.28,
+  "ok": true,
+  "secs": 689.1,
+  "note": "2 steps",
+  "console_errors": [],
+  "http_5xx": []
+ }
+]
