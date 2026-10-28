@@ -112,7 +112,8 @@ async def extract_paper_metrics(manager: SubagentManager, papers: Mapping[str, A
         got = r.structured or {k: None for k in keys}
         out[name] = {"metrics": got, "parsed": r.structured is not None,
                      "unverified": [k for k, v in got.items() if not value_supported(v, log)],
-                     "stop": r.stop, "child_id": r.child_id, "cost_usd": r.cost_usd}
+                     "stop": r.stop, "child_id": r.child_id, "cost_usd": r.cost_usd,
+                     "evidence_chunks": len(log)}
     return out
 
 

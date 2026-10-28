@@ -42,11 +42,11 @@ async def main() -> int:
                                              task_id=f"kernel-eval-{pid}", limits=Limits(max_steps=12, max_cost_usd=0.05)))[pid]
             vals = r["metrics"]
             correct = {k: str(vals.get(k) or "").lower().find(v.lower()) >= 0 for k, v in spec["gold"].items()}
-            tools = [getattr(e, "tool", None) or (e.get("tool") if isinstance(e, dict) else None) for e in ev]
+            tools = [e.payload.get("tool") for e in ev if e.type == "tool/before"]
             out["runs"][f"{pid}/{mode}"] = {"seconds": round(time.monotonic() - t0, 1), "values": vals,
                                            "accuracy": sum(correct.values()) / len(correct), "correct": correct,
                                            "unverified": r["unverified"], "stop": r["stop"], "child_cost_usd": r["cost_usd"],
-                                           "tool_calls": [t for t in tools if t]}
+                                           "tool_calls": [t for t in tools if t], "evidence_chunks": r.get("evidence_chunks")}
             print(pid, mode, json.dumps(out["runs"][f"{pid}/{mode}"], ensure_ascii=False, default=str), flush=True)
     out["embedding"] = qa.last_embedding_name
     d = Path(__file__).parent / "runs" / ("paperqa-" + time.strftime("%Y%m%d-%H%M%S")); d.mkdir(parents=True, exist_ok=True)
