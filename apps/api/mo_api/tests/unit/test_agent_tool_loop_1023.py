@@ -54,7 +54,7 @@ async def test_non_thinking_request_drops_reasoning_content() -> None:
     seen: list[list[dict]] = []
 
     class _Gateway:
-        async def complete_recipe_with_tools(self, recipe_id, messages, *, tools, retry_ambiguous):
+        async def complete_recipe_with_tools(self, recipe_id, messages, *, tools, retry_ambiguous, tool_choice="auto"):
             seen.append(messages)
             return ModelAssistantTurn(content='{"content":"好的","response_kind":"navigation","claims":[]}')
 
