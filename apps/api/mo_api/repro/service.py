@@ -175,6 +175,8 @@ class ReproRun:
     _call_names: dict = field(default_factory=dict)
     _repeat: dict = field(default_factory=dict)
     _model_retries: int = 0
+    _scale_asked: bool = False
+    _need_scale_card: bool = False
 
     # ---- tool callbacks ------------------------------------------------------------
     def on_stage(self, stage: str, note: str) -> None:

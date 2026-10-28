@@ -186,3 +186,36 @@ def test_run_and_verify_anchors_leading_cd_at_repo_root(tmp_path, monkeypatch):
     assert seen[-1] == "cd 'sub' && python x.py" and any("相对路径" in n for n in out["notes"])
     with pytest.raises(ToolError):
         asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="python x.py", cwd="nope")))
+
+
+def test_long_run_requires_scale_card(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import pytest
+
+    from mo_api.kernel.tools.schema import ToolError
+    from mo_api.repro import tools as T
+
+    outcome = {"v": "timeout"}
+
+    async def fake_bash(ctx, args):
+        return {"outcome": outcome["v"], "exit_code": 124 if outcome["v"] == "timeout" else 0, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(T, "bash_handler", fake_bash)
+    run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="experiment", record=lambda e: None),
+                          begin_step=lambda *a: {}, end_step=lambda *a, **k: None, ask=lambda cards: None,
+                          _scale_asked=False, _need_scale_card=False)
+    ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c", session_id="s")
+    rv = lambda **k: asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="python train.py", **k)))
+    with pytest.raises(ToolError) as e:  # estimate over the per-call limit: ask first
+        rv(timeout_s=1800, estimated_s=6000)
+    assert e.value.code == "ASK_SCALE_FIRST"
+    rv(timeout_s=1800)  # no estimate: allowed, but it times out ...
+    assert run._need_scale_card
+    with pytest.raises(ToolError):  # ... so the next long run must ask first
+        rv(timeout_s=1800)
+    asyncio.run(T._ask_user(ctx, T.AskArgs(cards=[T.Card(id="q", kind="scale", topic="scale_down", question="?",
+                                                          options=[{"value": "a", "label": "A"}])])))
+    outcome["v"] = "ok"
+    rv(timeout_s=1800, estimated_s=6000)  # user chose: no more blocking

@@ -1,6 +1,7 @@
 # skill: scale-down
 本机没有可用 GPU（或显存不足）时，用“缩小规模验证”代替完整复现：
 - 先定规模：README 已给出明确的 CPU/小规模配置就直接用，不问；否则在动手缩小前用 ask_user 发一张 kind=scale、topic=scale_down 的卡，给 2~3 个方案（例如“冒烟级：1 epoch 子集，约 X 分钟”/“小规模：N epoch，约 Y 分钟”/“只诊断不训练”），每个方案写清预计耗时和可比性。
+- 估时：冒烟时记下每 epoch/step 的耗时，正式实验调用 run_and_verify 时填 estimated_s（每 epoch 秒数 × epoch 数）。估计超过单次上限（约 1500s）就先发 scale 卡，不要硬跑到超时；工具也会拒绝。
 - 优先级：减少 epoch/step（1 个 epoch 或 50~200 step）→ 子集数据（几百条样本）→ 更小的模型变体（-tiny/-small）→ 更小的输入尺寸/序列长度。
 - 必须保留：真实代码路径、真实数据格式、真实评测脚本；不允许伪造数值。
 - 每个缩小改动用 fix_log 记录（改了什么、为何、如何恢复全量）。

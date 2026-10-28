@@ -161,6 +161,8 @@ class RunVerifyArgs(BaseModel):
     env_refs: dict[str, str] = Field(default_factory=dict,
                                      description="env var -> credential reference, e.g. {'HF_TOKEN':'cred:hf_token'}")
     purpose: str = Field("", description="one line: what this run proves")
+    estimated_s: float | None = Field(None, description="estimated wall time of this run in seconds (from smoke timing, "
+                                                         "e.g. s/epoch x epochs). Required for full experiment runs")
 
 
 def _metrics(text: str, names: list[str]) -> dict[str, float]:
@@ -193,6 +195,14 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
                 raise ToolError("CREDENTIAL_MISSING", f"{ref} 未保存", resolution="用 ask_user 的 secret 卡片向用户索取")
             env[var] = val
         ctx.services["exec_env_once"] = (ctx.call_id, env)
+    if not getattr(run, "_scale_asked", False):
+        too_long = a.estimated_s is not None and a.estimated_s > a.timeout_s * 0.9
+        if too_long or getattr(run, "_need_scale_card", False):
+            why = (f"预计耗时 {a.estimated_s:.0f}s 超过单次上限 {a.timeout_s:.0f}s" if too_long
+                   else "上一次实验已超时")
+            raise ToolError("ASK_SCALE_FIRST", f"{why}，跑满会撞上限、白白耗时。",
+                            resolution="先用 ask_user 发 kind=scale、topic=scale_down 的卡，给 2~3 个规模方案（写清预计耗时与可比性），"
+                                       "按用户选择再跑。")
     notes: list[str] = []
     if _LEADING_CD.match(a.cmd) and a.cwd not in (".", "", "./"):
         # cwd + a leading `cd` stack up (runs/x/runs/x...): anchor at the repo root and let the cmd's cd decide.
@@ -238,6 +248,9 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     for key in ("network_blocked", "escalation", "escalated_from", "detail"):
         if key in result:
             payload[key] = result[key]
+    if result.get("outcome") == "timeout" and not getattr(run, "_scale_asked", False):
+        run._need_scale_card = True
+        notes.append("超时：下一次长跑前必须先用 ask_user 问用户缩小规模方案")
     if not verified and rel != "." and _REL_PATH_ERR.search(out_text):
         notes.append("报错是相对路径找不到：多数仓库按 README 从根目录运行，去掉 cwd 再试")
     if notes:
@@ -411,6 +424,8 @@ class AskArgs(BaseModel):
 
 async def _ask_user(ctx: ToolContext, a: AskArgs) -> dict:
     run = _run(ctx)
+    if any(c.kind == "scale" or c.topic == "scale_down" for c in a.cards):
+        run._scale_asked, run._need_scale_card = True, False
     run.ask([c.model_dump() for c in a.cards])
     token = ctx.services.get("cancel_token")
     if token is not None:
