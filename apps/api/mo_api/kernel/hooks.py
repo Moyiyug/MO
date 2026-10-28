@@ -21,7 +21,7 @@ EVENT_TYPES = frozenset({
     "request/usage", "tool/before", "tool/after", "tool/spill", "compaction/start",
     "compaction/summary", "compaction/end", "approval/asked", "approval/decided",
     "sandbox/result", "loop/cancel", "loop/interject", "loop/limit", "subagent/start",
-    "subagent/end", "hook/error", "todo/update",
+    "subagent/end", "hook/error", "todo/update", "sandbox/configured",
 })
 
 

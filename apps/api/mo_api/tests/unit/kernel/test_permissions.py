@@ -105,7 +105,7 @@ def test_tiers_deny_beats_ask():
 async def test_gate_asks_for_unlisted_host_and_fails_closed():
     bus, _ = _bus()
     gate = PermissionGate(ApprovalService(bus))
-    session = AgentSession("s", ToolSet.of([BASH_TOOL]))
+    session = AgentSession(system_prompt="sys", toolset=ToolSet.of([BASH_TOOL]))
     call = ToolCall("c", "bash", {"command": "curl https://example.org"})
     err = await gate(session, BASH_TOOL, BashArgs(command="curl https://example.org"), call)
     assert err is not None and err.code == "APPROVAL_UNAVAILABLE"
