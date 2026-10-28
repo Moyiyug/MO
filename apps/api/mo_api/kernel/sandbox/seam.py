@@ -89,12 +89,13 @@ def default_provider() -> SandboxProvider:
     import sys
 
     from .bwrap import BwrapBackend
+    from .landlock import LandlockBackend
     from .docker import DockerBackend
     from .seatbelt import SeatbeltBackend
     from .windows import WindowsRestrictedBackend
 
     if sys.platform.startswith("linux"):
-        chain: list[Backend] = [BwrapBackend(), DockerBackend()]
+        chain: list[Backend] = [BwrapBackend(), LandlockBackend(), DockerBackend()]
     elif sys.platform == "darwin":
         chain = [SeatbeltBackend(), DockerBackend()]
     elif sys.platform.startswith("win"):

@@ -32,6 +32,7 @@ def landlock_supported() -> bool:
 
 class BwrapBackend:
     name = "bwrap"
+    enforcement = "full"
 
     def __init__(self, binary: str | None = None) -> None:
         self.binary = binary or shutil.which("bwrap")

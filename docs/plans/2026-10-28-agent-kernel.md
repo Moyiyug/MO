@@ -135,6 +135,28 @@ mo_api/kernel/
 - 每会话一个容器：工作区目录挂载为 `/work`（读写）、其他只读；默认网络白名单自动放行（GitHub、HuggingFace/hf-mirror、PyPI 及国内镜像），其他域名 ask；CPU/内存/时长限制；会话结束自动销毁。
 - 用户不需要写任何配置；高级项（GPU、镜像源）放在现有网络设置页（`routers/network_settings.py`）。
 
+#### 2.8.1 分平台矩阵（按 dsh 每平台设计；`kernel/sandbox/platform.py` 统一探测）
+启动时（`MO_AGENT_KERNEL` 开启）在 lifespan 中运行 `capability_report()` 写日志，并新增 `GET /kernel/sandbox`（关闭时不注册路由）。UI 展示尚未做。
+
+| 项 | Linux | macOS | Windows |
+|---|---|---|---|
+| 首选后端 | bwrap（只读根 + 可写根 bind，`/tmp` 先绑会话临时目录） | Seatbelt `sandbox-exec` SBPL：默认允许、拒绝 file-write*、放行根/临时目录（realpath，处理 `/private` 前缀） | 受限令牌 + Low 完整性级别 + icacls 低标签 + Job 对象（`win_launch.py`） |
+| 次选 | Landlock（ABI 探测：≥3 为 full；<3 为 partial，打印 NOTICE；<2 无 REFER） | Docker（可选） | Docker（可选） |
+| 无后端 | 只读模式（无执行），fail closed | 同左 | 同左 |
+| enforcement | full / Landlock<3 partial | full（仅文件写） | **partial**（网络、读不受限） |
+| 启动器失败判定 | bwrap 签名；Landlock `mo-landlock:` 且退出码 125 才算 runner_failure（dsh 复盘 0004） | `sandbox-exec:` 签名 | `mo-lowbox:` 且退出码 125 |
+| Shell | `bash -lc`，退回 `sh -c` | 同左 | pwsh → powershell，`-NoProfile -NonInteractive -Command`，前置 UTF-8 OutputEncoding；不默认 Git Bash |
+| 路径语义 | 区分大小写 | 按 POSIX 比较（realpath 规范化） | 盘符大写化后 casefold、`/`→`\`、去 `\\?\`/`\\?\UNC\` 前缀、UNC、>240 字符加长路径前缀；包含判断防前缀误判 |
+| 符号链接/联接点 | 绑定前 realpath | realpath | 按 realpath 解析；联接点逃逸**未验证** |
+| 临时目录 | 每会话目录 → `TMPDIR` | 同左 | `TEMP`/`TMP` |
+| 进程树终止 | 新进程组 + `killpg` | 同左 | `CREATE_NEW_PROCESS_GROUP` + `taskkill /T /F`；启动器内 Job 对象 KILL_ON_JOB_CLOSE |
+| 编码/换行 | UTF-8，CRLF→LF | 同左 | 先 UTF-8，失败退回 ANSI 代码页（如 GBK），CRLF→LF；设 `PYTHONIOENCODING=utf-8` |
+| 环境变量 | 白名单 + 去除含 KEY/TOKEN/SECRET/PASSWORD/CREDENTIAL/COOKIE 的变量 | 同左 | 同左，名称大小写不敏感（`Path`/`SystemRoot`） |
+
+测试：纯逻辑测试（路径、shell 选择、解码、环境、Landlock 访问位、通知行分类、能力报告结构、端点开关）在 Linux 运行；真实 Landlock 测试在本机（内核 6.12，ABI 6）通过；Seatbelt / Windows 真实测试带平台标记，Linux 上跳过。
+
+**未验证**：Windows 启动器（受限令牌/低完整性/Job 对象/icacls）从未在真机运行；macOS Seatbelt profile 未在真机运行；Landlock ABI<3 的 partial 路径仅单测覆盖；Windows 联接点与长路径的实际行为未验证。
+
 ### 2.9 事件钩子与遥测
 - `HookBus`：`on_session_start, before_request, after_response, before_tool, after_tool, on_compaction, on_approval, on_usage, on_end`；钩子可观察、可修改（如 before_tool 拒绝）、可追加提示。
 - 内置订阅者：SSE 推送（接 `services/conversation_event_bus.py`/`event_bus.py`）、缓存遥测（接 `cache_telemetry.py`）、JSONL 写入、费用累计。
@@ -312,3 +334,4 @@ DeepSeek 官方定价页（https://api-docs.deepseek.com/quick_start/pricing/ �
 | Profile | YAML 由 `scripts/kernel/gen_profiles.py` 从 `build_skill_catalog()` 生成，等价性测试守护；运行时仍用原 catalog，Profile 提供 flow 映射与 session/start 元数据 | 保证开关关闭/开启两条路径的技能定义字节一致 |
 | 业务工具审计 | 内核路径下用代理包装业务 registry，只发 tool/before、tool/after 日志事件，不在内核层二次拦截 | 业务审批（high risk 暂停）已在 runtime 内，避免双重审批 |
 | R4 基线 | `ProposalPanel.test.tsx` 的 TS2741 在 master 上已存在，gate 只对新增 TS 错误判失败（`scripts/kernel/baseline_tsc.txt`） | 非本分支引入，不在本任务范围内修复 |
+- **分平台沙箱**：dsh 在 Linux 只用 bwrap；本项目增加 Landlock 作为无 bwrap 时的次选（ABI<3 报告 partial）。Landlock 启动器通过 `python -c` + runpy 引导（子进程环境已清洗、无 PYTHONPATH）。Windows 后端为自研受限令牌 + Low IL 实现，按 dsh 的 ACL runner 惯例报告 partial。能力探测端点仅在内核开启时注册。

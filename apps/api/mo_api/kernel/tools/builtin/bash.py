@@ -13,6 +13,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from ...permissions.approvals import ApprovalRequest
+from ...sandbox.platform import current_os, select_shell, shell_argv
 from ...sandbox.policy import MODES, SessionSandboxState
 from ...sandbox.runner import ExecResult, run_confined
 from ...sandbox.seam import SandboxProvider
@@ -20,7 +21,8 @@ from ..schema import ToolContext, ToolError, ToolSpec
 
 
 class BashArgs(BaseModel):
-    command: str = Field(description="Shell command, run with bash -lc in the workspace")
+    command: str = Field(description="Shell command run in the workspace: bash on Linux/macOS, "
+                                     "PowerShell on Windows")
     timeout_s: float = Field(120, ge=1, le=1800, description="Wall-clock limit in seconds")
 
 
@@ -46,7 +48,10 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
         raise ToolError("SANDBOX_UNAVAILABLE",
                         "No usable sandbox backend on this machine; commands cannot run (read-only mode)",
                         resolution="Use read/grep/glob instead, or ask the user to enable a sandbox")
-    argv = ["bash", "-lc", args.command]
+    shell = select_shell(current_os())
+    if shell is None:
+        raise ToolError("SHELL_UNAVAILABLE", "No supported shell (bash/sh, or pwsh/powershell on Windows)")
+    argv = shell_argv(shell, args.command)
     res = await run_confined(argv, policy, provider, timeout_s=args.timeout_s, token=token)
     if res.outcome == "runner_failure":
         raise ToolError("SANDBOX_RUNNER_FAILED", f"Sandbox runner failed before the command ran: {res.detail}",

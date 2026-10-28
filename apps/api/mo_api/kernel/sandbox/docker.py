@@ -23,6 +23,7 @@ DOCKERFILE = Path(__file__).resolve().parents[5] / "infra" / "sandbox" / "Docker
 
 class DockerBackend:
     name = "docker"
+    enforcement = "full"
 
     def __init__(self, binary: str | None = None) -> None:
         self.binary = binary or shutil.which("docker")

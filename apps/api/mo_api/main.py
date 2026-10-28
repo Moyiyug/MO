@@ -86,6 +86,14 @@ async def lifespan(app: FastAPI):
             await DemoService(session).seed_demo_task()
     await app.state.execution_service.reconcile_startup()
     await app.state.conversation_service.reconcile_startup()
+    from .kernel.flags import kernel_enabled
+
+    if kernel_enabled():
+        from .kernel.sandbox.platform import capability_report
+
+        cap = capability_report()
+        app.state.sandbox_capability = cap
+        logger.info("agent kernel sandbox capability: %s", cap.to_dict())
     yield
 
 
@@ -172,6 +180,16 @@ def create_app() -> FastAPI:
     @app.get("/health", tags=["meta"])
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    from .kernel.flags import kernel_enabled
+
+    if kernel_enabled():  # MO_AGENT_KERNEL off => no new routes (legacy surface unchanged)
+
+        @app.get("/kernel/sandbox", tags=["meta"])
+        def kernel_sandbox() -> dict:
+            from .kernel.sandbox.platform import capability_report
+
+            return capability_report().to_dict()
 
     app.include_router(tasks.router)
     app.include_router(conversations.router)

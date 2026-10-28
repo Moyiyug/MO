@@ -31,6 +31,7 @@ def profile_for(policy: SandboxPolicy) -> str:
 
 class SeatbeltBackend:
     name = "seatbelt"
+    enforcement = "full"
 
     def available(self) -> bool:
         return sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
