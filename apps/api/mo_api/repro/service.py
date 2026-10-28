@@ -94,6 +94,19 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
     inner = spec.handler
 
     async def handler(ctx, args):
+        if spec.name == "run_and_verify":
+            # A run that keeps failing with the exact same command/cwd is a doom loop too.
+            key = "rv" + json.dumps(args.model_dump(), sort_keys=True, ensure_ascii=False, default=str)
+            if run._repeat.get(key, 0) >= 2:
+                raise ToolError("REPEATED_CALL", "这条命令已用相同参数失败 %d 次。" % run._repeat[key],
+                                resolution="先用 classify_error / bash 查清原因（注意 cwd 参数与命令里的 cd 不要叠加），"
+                                           "改命令后再跑，或调用 repro_report / ask_user。")
+            out = await inner(ctx, args)
+            ok = bool(out.get("verified")) if isinstance(out, dict) else '"verified": true' in str(out)
+            for k in [k for k in run._repeat if not k.startswith("rv")]:
+                del run._repeat[k]
+            run._repeat[key] = 0 if ok else run._repeat.get(key, 0) + 1
+            return out
         if spec.name in _MUTATING:
             run._repeat.clear()
         else:

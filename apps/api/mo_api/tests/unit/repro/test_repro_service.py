@@ -176,3 +176,29 @@ def test_repeat_guard_refuses_third_identical_read():
         asyncio.run(g.handler(None, A(q="x")))
     asyncio.run(w.handler(None, A(q="y")))  # a write resets
     asyncio.run(g.handler(None, A(q="x")))
+
+
+def test_repeat_guard_stops_identical_failing_runs():
+    import asyncio
+
+    import pytest
+    from pydantic import BaseModel
+
+    from mo_api.kernel.tools.schema import ToolError, ToolSpec
+    from mo_api.repro.service import ReproRun, _guard_repeats
+
+    class A(BaseModel):
+        cmd: str
+
+    async def h(ctx, a):
+        return {"verified": a.cmd == "good"}
+
+    run = ReproRun.__new__(ReproRun)
+    run._repeat = {}
+    rv = _guard_repeats(ToolSpec("run_and_verify", "d", A, h), run)
+    asyncio.run(rv.handler(None, A(cmd="bad")))
+    asyncio.run(rv.handler(None, A(cmd="bad")))
+    with pytest.raises(ToolError):
+        asyncio.run(rv.handler(None, A(cmd="bad")))
+    for _ in range(3):
+        asyncio.run(rv.handler(None, A(cmd="good")))  # successful reruns are fine
