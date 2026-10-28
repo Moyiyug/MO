@@ -381,25 +381,19 @@ class ReproRun:
             log.debug("repro persist failed", exc_info=True)
 
     def _db_memory(self, item: dict) -> None:
-        """Store a remembered answer as a long-term memory item (project fact / user preference) + audit row."""
-        import uuid
-
-        from ..storage.repro_memory_tables import MemoryAuditTable, MemoryItemTable
+        """Remembered answer → long-term memory (project fact / user preference), deduped + audited."""
+        from ..memory.service import get_memory_service
 
         scope = item.get("scope") or "project"
         content = str(item.get("content") or "").strip()
         if not content:
             return
-
-        def fn(s):
-            mid = uuid.uuid4().hex[:12]
-            row = MemoryItemTable(id=mid, scope=scope, scope_id=self.project_id if scope == "project" else None,
-                                  kind="preference" if scope == "user" else "fact", content=content[:2000],
-                                  source_ref=f"repro_run:{self.id}")
-            s.add(row)
-            s.add(MemoryAuditTable(id=uuid.uuid4().hex[:12], item_id=mid, action="create", actor="user",
-                                   after={"scope": scope, "content": content[:2000]}))
-        self._db(fn)
+        try:
+            get_memory_service().remember(content, scope="user" if scope == "user" else "project",
+                                          scope_id=self.project_id, kind="preference" if scope == "user" else "fact",
+                                          actor="user", source_ref=f"repro_run:{self.id}")
+        except Exception:  # noqa: BLE001 - secrets/empty are refused; never breaks the run
+            log.debug("memory write skipped", exc_info=True)
 
     def _db_project(self, **fields_) -> None:
         from datetime import datetime, timezone

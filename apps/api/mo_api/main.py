@@ -31,6 +31,7 @@ from fastapi.responses import JSONResponse
 from .config import get_settings
 from .models.problem import ProblemError
 from .adapters.model_gateway.gateway import ModelCallError, ModelConfigError
+from .routers import memory as memory_router
 from .routers import (
     artifacts,
     comparison,
@@ -346,6 +347,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_router.router)
     app.include_router(learning_preferences.router)
     app.include_router(network_settings.router)
+    app.include_router(memory_router.router)
     app.include_router(repos_evidence.router)
     app.include_router(report.router)
     app.include_router(decisions.router)
