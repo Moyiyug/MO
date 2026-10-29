@@ -52,11 +52,32 @@ def default_windows_root(env: dict | None = None) -> Path:
     return Path(base) / "MO" / "kernel-workspaces"
 
 
+REPO_ENV = Path(__file__).resolve().parents[4] / ".env"
+
+
+def dotenv_root(path: Path = REPO_ENV) -> str | None:
+    """MO_KERNEL_WORKSPACE_ROOT from the repo .env (only this key is read). The API loads .env
+    at startup; tools run directly (`python -m ...capability_report`) do not, which made their
+    root differ from the server's (Windows retest2 item 6)."""
+    try:
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            k, sep, v = line.strip().partition("=")
+            if sep and k.strip().removeprefix("export ").strip() == "MO_KERNEL_WORKSPACE_ROOT":
+                return v.split(" #")[0].strip().strip("'\"") or None
+    except OSError:
+        pass
+    return None
+
+
 def resolve(*, windows: bool | None = None, labelable=None, env: dict | None = None) -> RootInfo:
-    """Cached per (configured value, platform). ``labelable(path) -> (ok, detail)`` is injectable for tests."""
+    """Cached per (configured value, platform). ``labelable(path) -> (ok, detail)`` is injectable for tests.
+    Process env wins; with no value there (and env not injected) the repo .env is consulted."""
+    injected = env is not None
     env = os.environ if env is None else env
     windows = _is_windows() if windows is None else windows
     raw = (env.get("MO_KERNEL_WORKSPACE_ROOT") or "").strip() or None
+    if raw is None and not injected and "MO_KERNEL_WORKSPACE_ROOT" not in env:
+        raw = dotenv_root()
     ck = (raw, "win" if windows else "posix")
     with _lock:
         if ck in _cache:
