@@ -276,3 +276,13 @@ async def test_reminder_chain_resets_on_a_different_call():
     session = _session(_echo())
     await AgentLoop(provider, session).run("go")
     assert not any("[reminder]" in m.content for m in session.messages if m.role == "tool")
+
+
+def test_call_key_ignores_description():
+    from mo_api.kernel.loop import _call_key
+    from mo_api.kernel.tools.builtin.bash import BashArgs
+
+    a = BashArgs(command="ls", description="List files")
+    b = BashArgs(command="ls", description="Show the directory")
+    assert _call_key("bash", a) == _call_key("bash", b)
+    assert _call_key("bash", a) != _call_key("bash", BashArgs(command="ls -a"))

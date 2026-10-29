@@ -160,6 +160,8 @@ export function fmtDuration(s?: number | null): string {
 export function argSummary(name: string, args: string): string {
   try {
     const a = JSON.parse(args) as Record<string, unknown>
+    const d = typeof a.description === 'string' ? a.description.trim() : ''
+    if (d) return d.length > 120 ? `${d.slice(0, 120)}…` : d
     const v = a.cmd ?? a.command ?? a.stage ?? a.name ?? a.path ?? a.url ?? a.pattern ?? a.change
     if (typeof v === 'string') return v.length > 120 ? `${v.slice(0, 120)}…` : v
     if (name === 'ask_user' && Array.isArray(a.cards)) return `${a.cards.length} 个问题`
@@ -188,3 +190,20 @@ export function toolMix(calls: { name: string }[]): { name: string; count: numbe
   for (const c of calls) m.set(c.name, (m.get(c.name) ?? 0) + 1)
   return [...m].map(([name, count]) => ({ name, count }))
 }
+
+/** dsh-style first error line for a failed call row: the kernel error message, else the first non-empty stderr line. */
+export function callError(result?: string): string {
+  if (!result) return ''
+  const clip = (t: string) => { const l = t.split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? ''; return l.length > 160 ? `${l.slice(0, 160)}…` : l }
+  try {
+    const o = JSON.parse(result) as Record<string, unknown>
+    const e = o.error as { code?: string; message?: string } | undefined
+    if (e && (e.message || e.code)) return clip([e.code, e.message].filter(Boolean).join(': '))
+    if (typeof o.stderr === 'string' && o.stderr.trim()) return clip(o.stderr)
+    if (typeof o.detail === 'string' && o.detail.trim()) return clip(o.detail)
+  } catch { /* plain text result */ }
+  const m = /(?:^|\n)\s*(?:error|错误)[^\n]*/i.exec(result)
+  return m ? clip(m[0]) : ''
+}
+
+export const OUTCOME_ZH: Record<'running' | 'ok' | 'failed', string> = { running: '运行中', ok: '已完成', failed: '失败' }

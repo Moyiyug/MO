@@ -167,10 +167,10 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
         if prev >= 2:
             _refused(run)
             e = _repeated_error(prev, errs[key])
-            _failed_step(run, spec.name, cmd, e.code, e.message, getattr(args, "purpose", ""))
+            _failed_step(run, spec.name, cmd, e.code, e.message, (getattr(args, "purpose", "") or getattr(args, "description", "")))
             return e.to_payload()
         _failed_step(run, spec.name, cmd, str(err.get("code")), str(err.get("message") or ""),
-                     getattr(args, "purpose", ""))
+                     (getattr(args, "purpose", "") or getattr(args, "description", "")))
         return None
 
     async def handler(ctx, args):
@@ -185,7 +185,7 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
             if prev >= 2:
                 _refused(run)
                 e = _repeated_error(prev, errs.get(key, ""))
-                _failed_step(run, spec.name, cmd, e.code, e.message, getattr(args, "purpose", ""))
+                _failed_step(run, spec.name, cmd, e.code, e.message, (getattr(args, "purpose", "") or getattr(args, "description", "")))
                 raise e
             for k in [k for k in run._repeat if not k.startswith("rv")]:
                 del run._repeat[k]
@@ -204,7 +204,7 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
 
                         msg = getattr(exc, "message", None) or (infra_error(exc).message if isinstance(exc, Exception)
                                                                  else type(exc).__name__)
-                        _failed_step(run, "bash", cmd, code or type(exc).__name__, msg)
+                        _failed_step(run, "bash", cmd, code or type(exc).__name__, msg, getattr(args, "description", ""))
                 raise
             if spec.name == "bash":  # identical successful reads still refuse on the 3rd call
                 run._repeat[key] = prev + 1

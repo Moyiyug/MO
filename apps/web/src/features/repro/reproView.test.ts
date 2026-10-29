@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ReproQuestion, ReproTimelineItem } from '@/api/repro'
 
-import { argSummary, buildLog, collapseSteps, initialAnswer, stageStates, stepError, stepsByStage } from './reproView'
+import { argSummary, buildLog, callError, collapseSteps, initialAnswer, stageStates, stepError, stepsByStage } from './reproView'
 
 describe('repro view helpers', () => {
   it('folds reasoning and tool calls, keeps final text open', () => {
@@ -110,5 +110,17 @@ describe('callOutcome / toolMix', () => {
     expect(callOutcome('exit_code: 2\nboom')).toBe('failed')
     expect(callOutcome('exit_code: 0')).toBe('ok')
     expect(toolMix([{ name: 'bash' }, { name: 'read' }, { name: 'bash' }])).toEqual([{ name: 'bash', count: 2 }, { name: 'read', count: 1 }])
+  })
+})
+
+describe('P3/P5 call rows', () => {
+  it('prefers the model description as the label', () => {
+    expect(argSummary('bash', JSON.stringify({ description: 'List files', command: 'Get-ChildItem' }))).toBe('List files')
+    expect(argSummary('bash', JSON.stringify({ command: 'ls' }))).toBe('ls')
+  })
+  it('extracts the first error line', () => {
+    expect(callError(JSON.stringify({ error: { code: 'INFRA_BROKEN', message: 'boom\nmore' } }))).toBe('INFRA_BROKEN: boom')
+    expect(callError(JSON.stringify({ exit_code: 1, stderr: '\n  Traceback x\nline2' }))).toBe('Traceback x')
+    expect(callError(undefined)).toBe('')
   })
 })

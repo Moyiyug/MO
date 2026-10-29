@@ -202,3 +202,7 @@
 .repro-live strong { font-weight: 500; flex: none; }
 .repro-live .repro-muted { color: inherit; opacity: .8; font-size: 12.5px; }
 .repro-live .repro-call-arg { color: inherit; }
+
+/* dsh-style failed-row first error line + visually hidden run-state label */
+.repro-call-err { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--mo-error, #b3261e); }
+.mo-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

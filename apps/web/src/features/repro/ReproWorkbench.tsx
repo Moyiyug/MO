@@ -14,7 +14,7 @@ import { useInlineApprovalSession } from '@/features/kernel/inlineApprovals'
 
 import { QuestionForm } from './QuestionCard'
 import {
-  argSummary, buildLog, callOutcome, CATEGORY_ZH, collapseSteps, fmtDuration, STAGE_ZH, STAGES, stageStates, STATUS_ZH, stepsByStage, TOOL_ZH, toolMix, VERDICT_ZH,
+  argSummary, buildLog, callError, callOutcome, OUTCOME_ZH, CATEGORY_ZH, collapseSteps, fmtDuration, STAGE_ZH, STAGES, stageStates, STATUS_ZH, stepsByStage, TOOL_ZH, toolMix, VERDICT_ZH,
 } from './reproView'
 
 function statusBadge(status: string) {
@@ -68,14 +68,17 @@ function ToolCall({ call }: { call: { id: string; name: string; args: string; re
   const isCmd = call.name === 'run_and_verify' || call.name === 'bash'
   const summary = argSummary(call.name, call.args)
   const outcome = callOutcome(call.result)
+  const err = outcome === 'failed' ? callError(call.result) : ''
   return (
     <details className="repro-call" data-tool={call.name} data-outcome={outcome}>
       <summary>
         {isCmd ? <TerminalSquare aria-hidden /> : <Wrench aria-hidden />}
         <span className="repro-call-name">{TOOL_ZH[call.name] ?? call.name}</span>
         {summary ? <code className="repro-call-arg">{summary}</code> : null}
-        <span className="repro-call-state">
-          {outcome === 'running' ? <Loader2 className="repro-spin" aria-label="运行中" /> : outcome === 'failed' ? <X aria-label="失败" /> : <Check aria-label="完成" />}
+        {err ? <span className="repro-call-err" title={err}>{err}</span> : null}
+        <span className="mo-sr-only">{OUTCOME_ZH[outcome]}</span>
+        <span className="repro-call-state" aria-hidden>
+          {outcome === 'running' ? <Loader2 className="repro-spin" /> : outcome === 'failed' ? <X /> : <Check />}
         </span>
       </summary>
       <pre className="repro-term">{call.result ?? '…'}</pre>

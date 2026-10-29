@@ -21,6 +21,9 @@ from ..schema import ToolContext, ToolError, ToolSpec
 
 
 class BashArgs(BaseModel):
+    description: str = Field("", max_length=200,
+                             description="Optional. Short active-voice summary of what the command does "
+                                         "(shown to the user as the step label); write it before `command`")
     command: str = Field(description="Shell command run in the workspace: bash on Linux/macOS, "
                                      "PowerShell on Windows")
     timeout_s: float = Field(120, ge=1, le=1800, description="Wall-clock limit in seconds")

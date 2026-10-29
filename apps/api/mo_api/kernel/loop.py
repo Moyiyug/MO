@@ -286,6 +286,9 @@ def _call_key(name: str, args: Any) -> str:
         data = args.model_dump()
     except Exception:  # noqa: BLE001
         data = args
+    if isinstance(data, dict) and "description" in data:
+        # display metadata only (dsh): rewording it must not split a repeat chain
+        data = {k: v for k, v in data.items() if k != "description"}
     return name + json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
 
 
