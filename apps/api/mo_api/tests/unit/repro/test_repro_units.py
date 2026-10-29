@@ -225,3 +225,27 @@ def test_long_run_requires_scale_card(tmp_path, monkeypatch):
                                                           options=[{"value": "a", "label": "A"}])])))
     outcome["v"] = "ok"
     rv(timeout_s=1800, estimated_s=6000)  # user chose: no more blocking
+
+
+def test_relative_path_hint_for_unquoted_error_and_cmd_cd(tmp_path, monkeypatch):
+    """pyGAT e2e #2: `cd runs/smoke && python ../../train.py` with no cwd failed with an unquoted
+    "FileNotFoundError: ./data/cora/cora.content not found." and got no hint; the agent then
+    blamed the sandbox and stopped."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from mo_api.repro import tools as T
+
+    async def fake_bash(ctx, args):
+        return {"outcome": "failed", "exit_code": 1, "stdout": "",
+                "stderr": "FileNotFoundError: ./data/cora/cora.content not found."}
+
+    monkeypatch.setattr(T, "bash_handler", fake_bash)
+    run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="smoke", record=lambda e: None),
+                          begin_step=lambda *a: {}, end_step=lambda *a, **k: None)
+    ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c1", session_id="s")
+    (tmp_path / "runs" / "smoke").mkdir(parents=True)
+    out = asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="cd runs/smoke && python ../../train.py")))
+    assert any("相对路径" in n and "不是沙箱问题" in n for n in out["notes"])
+    assert T._REL_PATH_ERR.search("FileNotFoundError: ./data/x not found.")
+    assert not T._REL_PATH_ERR.search("FileNotFoundError: /abs/data/x not found.")

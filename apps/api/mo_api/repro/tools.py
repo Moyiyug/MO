@@ -178,7 +178,7 @@ def _metrics(text: str, names: list[str]) -> dict[str, float]:
 
 LONG_RUN_S = float(os.environ.get("MO_REPRO_LONG_RUN_S") or 900)
 _LEADING_CD = re.compile(r"^\s*(cd|pushd|Set-Location|sl)\s", re.I)
-_REL_PATH_ERR = re.compile(r"(No such file or directory|FileNotFoundError|cannot find the path)[^\n]*['\"]\.{1,2}[/\\]", re.I)
+_REL_PATH_ERR = re.compile(r"(No such file or directory|FileNotFoundError|cannot find the path)[^\n]*(?:^|[\s'\"(:=])\.{1,2}[/\\]", re.I)
 
 
 async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
@@ -257,8 +257,11 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     if result.get("outcome") == "timeout" and not getattr(run, "_scale_asked", False):
         run._need_scale_card = True
         notes.append("超时：下一次长跑前必须先用 ask_user 问用户缩小规模方案")
-    if not verified and rel != "." and _REL_PATH_ERR.search(out_text):
-        notes.append("报错是相对路径找不到：多数仓库按 README 从根目录运行，去掉 cwd 再试")
+    # pyGAT e2e #2: `cd runs/smoke && python ../../train.py` + "FileNotFoundError: ./data/cora/..." (no quote)
+    # got no hint and the agent blamed the sandbox; relative data paths resolve against the process cwd.
+    if not verified and (rel != "." or _LEADING_CD.match(a.cmd)) and _REL_PATH_ERR.search(out_text):
+        notes.append("报错是相对路径找不到：脚本按进程当前目录解析 ./data 等路径（不是沙箱问题）。"
+                     "多数仓库按 README 从根目录运行：去掉 cwd/开头的 cd，用参数或重定向把输出写到 runs/ 下")
     if notes:
         payload["notes"] = notes
     if not verified:
