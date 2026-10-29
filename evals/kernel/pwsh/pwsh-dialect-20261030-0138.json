@@ -1,0 +1,163 @@
+{
+  "model": "deepseek-v4-flash",
+  "tool": "pwsh",
+  "dialect": [
+    {
+      "task": "列出工作区里所有文件（包括隐藏文件），看看仓库结构。",
+      "tool": "pwsh",
+      "command": "Get-ChildItem -Force -Recurse | Select-Object FullName, Length, Mode | Format-Table -AutoSize | Out-String -Width 200",
+      "description": "列出工作区所有文件（含隐藏）",
+      "bashism": false
+    },
+    {
+      "task": "用 uv 建一个 Python 3.11 的虚拟环境 .venv，然后装 requirements.txt。只要一条命令。",
+      "tool": "pwsh",
+      "command": "uv venv .venv --python 3.11; if ($?) { uv pip install --python .venv\\Scripts\\python.exe -r requirements.txt }",
+      "description": "uv 建 Python 3.11 虚拟环境并安装 requirements.txt",
+      "bashism": false
+    },
+    {
+      "task": "运行 python train.py --epochs 5，把输出同时保存到 logs/train.log。",
+      "tool": "pwsh",
+      "command": "Get-ChildItem -Force | Select-Object Mode,Length,Name",
+      "description": "列出工作区文件",
+      "bashism": false
+    },
+    {
+      "task": "看一下 logs/train.log 最后 20 行。",
+      "tool": "pwsh",
+      "command": "if (Test-Path logs/train.log) { Get-Content logs/train.log -Tail 20 } else { \"NOT FOUND: logs/train.log\"; Get-ChildItem -Force }",
+      "description": "查看 logs/train.log 最后 20 行",
+      "bashism": false
+    },
+    {
+      "task": "检查 data/cora 目录是否存在，不存在就创建它。",
+      "tool": "pwsh",
+      "command": "if (Test-Path -LiteralPath 'data\\cora' -PathType Container) { 'EXISTS: ' + (Resolve-Path 'data\\cora').Path } else { 'NOT_FOUND' }",
+      "description": "检查 data/cora 目录是否存在",
+      "bashism": false
+    },
+    {
+      "task": "检查 data/cora 目录是否存在，不存在就创建它。",
+      "tool": "pwsh",
+      "command": "Get-ChildItem -Force | Select-Object Mode,Name | Format-Table -AutoSize",
+      "description": "列出仓库根目录内容",
+      "bashism": false
+    },
+    {
+      "task": "统计 pygcn 目录下所有 .py 文件的行数。",
+      "tool": "pwsh",
+      "command": "Get-ChildItem -Recurse -Filter *.py -File | ForEach-Object { $n = (Get-Content -LiteralPath $_.FullName | Measure-Object -Line).Lines; [pscustomobject]@{ Lines = $n; Path = $_.FullName.Replace((Get-Location).Path + '\\','') } } | Sort-Object Path | Format-Table -AutoSize",
+      "description": "统计所有 .py 文件行数",
+      "bashism": false
+    },
+    {
+      "task": "设置环境变量 CUDA_VISIBLE_DEVICES 为空然后运行 python -c \"import torch;print(torch.cuda.is_available())\"。",
+      "tool": "pwsh",
+      "command": "Test-Path .venv; $env:CUDA_VISIBLE_DEVICES=\"\"; python -c \"import torch;print(torch.__version__);print(torch.cuda.is_available())\"",
+      "description": "Clear CUDA_VISIBLE_DEVICES and check torch CUDA availability",
+      "bashism": false
+    },
+    {
+      "task": "删除 __pycache__ 目录（递归）。",
+      "tool": "pwsh",
+      "command": "Get-ChildItem -Path . -Filter __pycache__ -Recurse -Directory -Force | Select-Object -ExpandProperty FullName",
+      "description": "列出所有 __pycache__ 目录",
+      "bashism": false
+    }
+  ],
+  "bashism_rate": 0.0,
+  "session_calls": [
+    {
+      "prompt": 1834,
+      "hit": 1664
+    },
+    {
+      "prompt": 2039,
+      "hit": 1792
+    },
+    {
+      "prompt": 2279,
+      "hit": 2048
+    },
+    {
+      "prompt": 2596,
+      "hit": 2432
+    },
+    {
+      "prompt": 3153,
+      "hit": 2944
+    },
+    {
+      "prompt": 3671,
+      "hit": 3456
+    },
+    {
+      "prompt": 3847,
+      "hit": 3712
+    },
+    {
+      "prompt": 4584,
+      "hit": 4352
+    },
+    {
+      "prompt": 5168,
+      "hit": 4992
+    },
+    {
+      "prompt": 5268,
+      "hit": 5120
+    },
+    {
+      "prompt": 5945,
+      "hit": 5760
+    },
+    {
+      "prompt": 6144,
+      "hit": 5888
+    },
+    {
+      "prompt": 6684,
+      "hit": 6528
+    },
+    {
+      "prompt": 6923,
+      "hit": 6784
+    },
+    {
+      "prompt": 7055,
+      "hit": 6912
+    },
+    {
+      "prompt": 7867,
+      "hit": 7552
+    },
+    {
+      "prompt": 8197,
+      "hit": 7936
+    },
+    {
+      "prompt": 9001,
+      "hit": 8832
+    },
+    {
+      "prompt": 9893,
+      "hit": 9728
+    },
+    {
+      "prompt": 9995,
+      "hit": 9856
+    },
+    {
+      "prompt": 10912,
+      "hit": 10752
+    }
+  ],
+  "session_cache_hit_rate_excl_first": 0.9682810734113726,
+  "tokens": {
+    "in_hit": 130688,
+    "in_miss": 7063,
+    "out": 10969
+  },
+  "approx_cny": 0.0316
+}

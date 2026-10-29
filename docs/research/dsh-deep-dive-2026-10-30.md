@@ -76,3 +76,18 @@
   - 前端 `ToolRow` 优先显示它。
 - **P4：前台调用超时后转为后台 job（影响中，风险中）。** 对应 dsh 的 `promoteOnTimeout`，长时间训练不必被硬杀。
 - **P5：失败时在行摘要显示结果的首行错误，并加隐藏的 a11y 状态标签（影响低，风险低）。**
+
+## 第二轮实现（2026-10-30 01:27 之后）
+
+| 提案 | 提交 | 内容 |
+|---|---|---|
+| P3+P5 | cfbd7386 | bash/pwsh 增加可选的 `description`（放在 command 之前），用作步骤和行的标签。kernel `_call_key` 和 repro 重复键都不含它。失败行显示第一行报错（`callError`），并加了隐藏状态文字 `.mo-sr-only`（运行中/已完成/失败）。图标改为 aria-hidden。 |
+| P2 | cd6e7209 | Windows 上暴露原生 `pwsh` 工具（`shell_tool()`）。优先 PowerShell 7：PATH 里的版本，或 `%ProgramFiles%\PowerShell\7\pwsh.exe`（参照 dsh 的查找顺序）；没有就用 5.1。描述按版本写方言要点（5.1：`&&`、`>` 写出 UTF-16、curl/ls 别名）。POSIX 上 `bash` 不变（Linux 的工具 schema 和缓存前缀完全不变）。`ps_rewrite` 留在底下兜底。拒绝/询问规则也覆盖 pwsh，另加了 Format-Volume 拒绝、RunAs 询问。repro 的重复拦截和失败步骤都认 pwsh。 |
+| P1 | 053ab24f | `kernel/sandbox/win_acl_repair.py` + `POST /repro/workspace-root/repair`。dry_run 返回将执行的命令；必须带 `confirm:true`，路径也必须等于已配置的根。流程：拒绝 reparse 点 → `icacls /save` 备份到 `%LOCALAPPDATA%\MO\acl-backups` → `/grant *<SID>:(OI)(CI)F`（只改根目录本身）→ 按沙箱的方式打标签验证 → 失败时 `/restore` 回滚。成功后清空 root 和探针缓存，新的复现回到原目录；修复成功之前一直用回退目录。复现首页提示里有「修复原目录权限…」，分两步：先看清单，再确认。 |
+
+**缓存前缀：** 只有 Windows 会话的前缀变了（工具名、描述、system prompt 里的 "Use pwsh only"）。P3 给 bash 的 schema 多加了一个可选字段，Linux 的前缀也跟着变了一次，之后保持稳定。
+
+**DeepSeek flash 校验**（`scripts/kernel/eval_pwsh_dialect.py`，结果在 `evals/kernel/pwsh/pwsh-dialect-20261030-0138.json`）：
+- 模拟 Windows PowerShell 5.1 的环境，8 个任务产生 9 条命令，**bash 写法占比 0%**。用的都是 Get-ChildItem -Force、`; if ($?) {...}`、Get-Content -Tail、Test-Path、`$env:` 这类原生写法，每条都带 description。
+- 8 轮正常多轮会话共 21 次调用，除第一次外的缓存命中率 **96.8%**。
+- 共 13.8 万输入 token（其中命中 13.07 万）、1.1 万输出 token，约 ¥0.03。
