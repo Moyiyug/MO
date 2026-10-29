@@ -25,7 +25,9 @@ export const TOOL_ZH: Record<string, string> = {
   bash: '执行命令', read: '读取文件', write: '写入文件', edit: '修改文件', grep: '搜索内容', glob: '列出文件',
 }
 
-export type StageState = 'done' | 'failed' | 'active' | 'todo' | 'skipped'
+export type StageState = 'done' | 'failed' | 'warn' | 'active' | 'todo' | 'skipped'
+
+const COMMAND_STAGES: string[] = ['setup', 'smoke', 'experiment']
 
 /** A stage whose steps all failed (none verified) is not "done", however the run moved on
  * (Windows 11 run: 装环境 showed a green check over 28 failed `create venv` steps). */
@@ -37,7 +39,12 @@ export function stageFailed(steps: ReproStep[] = []): boolean {
 export function stageStates(run: Pick<ReproRun, 'stage' | 'visited' | 'status' | 'mode'> & { steps?: ReproStep[] }): Record<string, StageState> {
   const byStage = stepsByStage(run.steps)
   const raw = stageStatesRaw(run)
-  for (const s of STAGES) if (raw[s] === 'done' && stageFailed(byStage[s])) raw[s] = 'failed'
+  for (const s of STAGES) {
+    if (raw[s] !== 'done') continue
+    if (stageFailed(byStage[s])) raw[s] = 'failed'
+    // Command stages count as done only with a verified step; visited without one is a warning.
+    else if (COMMAND_STAGES.includes(s) && !(byStage[s] ?? []).some((x) => x.status === 'verified')) raw[s] = 'warn'
+  }
   return raw
 }
 
@@ -65,7 +72,8 @@ export function stepError(step: ReproStep): string {
   if (step.status !== 'failed') return ''
   const lines = (step.tail ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
   const hit = lines.find((l) => /error|denied|拒绝|失败|not found|cannot|can't|failed|exception|traceback/i.test(l))
-  const line = hit ?? lines[lines.length - 1] ?? (step.exit_code != null ? `exit ${step.exit_code}` : '')
+  const code = step.outcome && step.outcome !== 'failed' ? step.outcome : step.exit_code != null ? `exit ${step.exit_code}` : ''
+  const line = hit ?? lines[lines.length - 1] ?? code
   return line.length > 160 ? line.slice(0, 157) + '…' : line
 }
 

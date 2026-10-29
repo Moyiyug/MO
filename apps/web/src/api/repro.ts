@@ -29,6 +29,7 @@ export interface ReproStep {
   purpose?: string
   status: 'running' | 'verified' | 'failed'
   exit_code?: number | null
+  outcome?: string | null
   verified?: boolean
   checks?: Record<string, boolean>
   metrics?: Record<string, number>

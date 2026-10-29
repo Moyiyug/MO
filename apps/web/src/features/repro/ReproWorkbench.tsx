@@ -38,7 +38,7 @@ function Timeline({ run }: { run: ReproRun }) {
           <li key={s} className="repro-tl-stage" data-state={states[s]} data-testid={`repro-stage-${s}`}>
             <div className="repro-tl-head">
               <span className="repro-tl-dot" aria-hidden>
-                {states[s] === 'done' ? <Check /> : states[s] === 'failed' ? <X aria-label="失败" /> : states[s] === 'active' && ACTIVE.includes(run.status) ? <Loader2 className="repro-spin" /> : <CircleDashed />}
+                {states[s] === 'done' ? <Check /> : states[s] === 'failed' ? <X aria-label="失败" /> : states[s] === 'warn' ? <AlertTriangle aria-label="未验证" /> : states[s] === 'active' && ACTIVE.includes(run.status) ? <Loader2 className="repro-spin" /> : <CircleDashed />}
               </span>
               <span className="repro-tl-name">{STAGE_ZH[s]}</span>
               {steps[s]?.length ? <span className="repro-tl-count">{steps[s].length}</span> : null}

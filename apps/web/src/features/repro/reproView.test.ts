@@ -26,7 +26,7 @@ describe('repro view helpers', () => {
     expect(s.setup).toBe('active')
     expect(s.report).toBe('todo')
     const f = stageStates({ stage: 'experiment', visited: ['experiment'], status: 'done', mode: 'reproduce' })
-    expect(f.experiment).toBe('done') // a finished run never keeps a spinner
+    expect(f.experiment).toBe('warn') // finished: never a spinner; no verified step -> not a green check
   })
 
   it('groups steps and summarizes args', () => {
@@ -63,5 +63,18 @@ describe('windows failure display', () => {
     expect(g.map((x) => x.count)).toEqual([3, 1, 1])
     expect(g[0].error).toContain('Access is denied')
     expect(stepError(st('9', 'verified', 'error'))).toBe('')
+  })
+})
+
+describe('stage warn state', () => {
+  it('command stage visited without a verified step is warn; outcome code shown when tail empty', () => {
+    const run = { stage: 'experiment', visited: ['intake', 'plan', 'probe', 'setup', 'smoke'], status: 'running', mode: 'repro',
+      steps: [{ id: 'a', seq: 0, stage: 'setup', kind: 'command', command: 'x', status: 'verified', started: 0 }] }
+    const s = stageStates(run as never)
+    expect(s.setup).toBe('done')
+    expect(s.smoke).toBe('warn')
+    expect(s.probe).toBe('done')
+    expect(stepError({ id: 'b', seq: 0, stage: 'setup', kind: 'command', command: 'x', status: 'failed', started: 0,
+      outcome: 'SANDBOX_RUNNER_FAILED' } as never)).toBe('SANDBOX_RUNNER_FAILED')
   })
 })
