@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ReproQuestion, ReproTimelineItem } from '@/api/repro'
 
-import { argSummary, buildLog, initialAnswer, stageStates, stepsByStage } from './reproView'
+import { argSummary, buildLog, collapseSteps, initialAnswer, stageStates, stepError, stepsByStage } from './reproView'
 
 describe('repro view helpers', () => {
   it('folds reasoning and tool calls, keeps final text open', () => {
@@ -42,5 +42,26 @@ describe('repro view helpers', () => {
     expect(initialAnswer({ ...base, kind: 'confirm' } as ReproQuestion)).toBe('yes')
     expect(initialAnswer({ ...base, kind: 'secret' } as ReproQuestion)).toBe('')
     expect(initialAnswer({ ...base, kind: 'scale', default: 'b' } as ReproQuestion)).toBe('b')
+  })
+})
+
+describe('windows failure display', () => {
+  const st = (id: string, status: 'failed' | 'verified', tail = '', command = 'uv venv .venv -p 3.11', stage = 'setup') =>
+    ({ id, seq: 0, stage, kind: 'command', command, status, tail, started: 0 })
+  it('stage with only failed steps is failed, not done', () => {
+    const run = { stage: 'smoke', visited: ['intake', 'plan', 'setup'], status: 'running', mode: 'repro',
+      steps: [st('a', 'failed', 'x'), st('b', 'failed', 'x'), st('c', 'verified', '', 'ls', 'plan')] }
+    const s = stageStates(run as never)
+    expect(s.setup).toBe('failed')
+    expect(s.plan).toBe('done')
+    expect(s.intake).toBe('done')
+  })
+  it('collapses identical failing steps and surfaces the error line', () => {
+    const tail = 'Using CPython\nerror: Failed to create temp dir: Access is denied. (os error 5)\n'
+    const g = collapseSteps([st('1', 'failed', tail), st('2', 'failed', tail), st('3', 'failed', tail),
+      st('4', 'failed', 'other'), st('5', 'verified', '', 'python -m venv .venv')])
+    expect(g.map((x) => x.count)).toEqual([3, 1, 1])
+    expect(g[0].error).toContain('Access is denied')
+    expect(stepError(st('9', 'verified', 'error'))).toBe('')
   })
 })

@@ -14,7 +14,7 @@ import { useInlineApprovalSession } from '@/features/kernel/inlineApprovals'
 
 import { QuestionForm } from './QuestionCard'
 import {
-  argSummary, buildLog, CATEGORY_ZH, fmtDuration, STAGE_ZH, STAGES, stageStates, STATUS_ZH, stepsByStage, TOOL_ZH, VERDICT_ZH,
+  argSummary, buildLog, CATEGORY_ZH, collapseSteps, fmtDuration, STAGE_ZH, STAGES, stageStates, STATUS_ZH, stepsByStage, TOOL_ZH, VERDICT_ZH,
 } from './reproView'
 
 function statusBadge(status: string) {
@@ -38,17 +38,21 @@ function Timeline({ run }: { run: ReproRun }) {
           <li key={s} className="repro-tl-stage" data-state={states[s]} data-testid={`repro-stage-${s}`}>
             <div className="repro-tl-head">
               <span className="repro-tl-dot" aria-hidden>
-                {states[s] === 'done' ? <Check /> : states[s] === 'active' && ACTIVE.includes(run.status) ? <Loader2 className="repro-spin" /> : <CircleDashed />}
+                {states[s] === 'done' ? <Check /> : states[s] === 'failed' ? <X aria-label="失败" /> : states[s] === 'active' && ACTIVE.includes(run.status) ? <Loader2 className="repro-spin" /> : <CircleDashed />}
               </span>
               <span className="repro-tl-name">{STAGE_ZH[s]}</span>
               {steps[s]?.length ? <span className="repro-tl-count">{steps[s].length}</span> : null}
             </div>
             {steps[s]?.length ? (
               <ul className="repro-tl-steps">
-                {steps[s].map((st) => (
+                {collapseSteps(steps[s]).map(({ step: st, count, error }) => (
                   <li key={st.id} data-status={st.status} title={st.command}>
                     <StepIcon step={st} />
-                    <span>{st.purpose || st.command}</span>
+                    <span>
+                      {st.purpose || st.command}
+                      {count > 1 ? <span className="repro-tl-repeat" data-testid="repro-step-repeat"> ×{count}</span> : null}
+                      {error ? <span className="repro-tl-err" data-testid="repro-step-error">{error}</span> : null}
+                    </span>
                   </li>
                 ))}
               </ul>

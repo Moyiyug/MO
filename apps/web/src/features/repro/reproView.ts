@@ -25,9 +25,23 @@ export const TOOL_ZH: Record<string, string> = {
   bash: '执行命令', read: '读取文件', write: '写入文件', edit: '修改文件', grep: '搜索内容', glob: '列出文件',
 }
 
-export type StageState = 'done' | 'active' | 'todo' | 'skipped'
+export type StageState = 'done' | 'failed' | 'active' | 'todo' | 'skipped'
 
-export function stageStates(run: Pick<ReproRun, 'stage' | 'visited' | 'status' | 'mode'>): Record<string, StageState> {
+/** A stage whose steps all failed (none verified) is not "done", however the run moved on
+ * (Windows 11 run: 装环境 showed a green check over 28 failed `create venv` steps). */
+export function stageFailed(steps: ReproStep[] = []): boolean {
+  const finished = steps.filter((s) => s.status !== 'running')
+  return finished.length > 0 && !finished.some((s) => s.status === 'verified')
+}
+
+export function stageStates(run: Pick<ReproRun, 'stage' | 'visited' | 'status' | 'mode'> & { steps?: ReproStep[] }): Record<string, StageState> {
+  const byStage = stepsByStage(run.steps)
+  const raw = stageStatesRaw(run)
+  for (const s of STAGES) if (raw[s] === 'done' && stageFailed(byStage[s])) raw[s] = 'failed'
+  return raw
+}
+
+function stageStatesRaw(run: Pick<ReproRun, 'stage' | 'visited' | 'status' | 'mode'>): Record<string, StageState> {
   const visited = new Set(run.visited ?? [])
   const cur = STAGES.indexOf(run.stage as (typeof STAGES)[number])
   const finished = ['done', 'failed', 'cancelled', 'stale'].includes(run.status)
@@ -43,6 +57,30 @@ export function stageStates(run: Pick<ReproRun, 'stage' | 'visited' | 'status' |
 export function stepsByStage(steps: ReproStep[] = []): Record<string, ReproStep[]> {
   const out: Record<string, ReproStep[]> = {}
   for (const s of steps) (out[s.stage] ??= []).push(s)
+  return out
+}
+
+/** First meaningful error line of a failed step: shown under the step instead of just a red X. */
+export function stepError(step: ReproStep): string {
+  if (step.status !== 'failed') return ''
+  const lines = (step.tail ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
+  const hit = lines.find((l) => /error|denied|拒绝|失败|not found|cannot|can't|failed|exception|traceback/i.test(l))
+  const line = hit ?? lines[lines.length - 1] ?? (step.exit_code != null ? `exit ${step.exit_code}` : '')
+  return line.length > 160 ? line.slice(0, 157) + '…' : line
+}
+
+/** Collapse consecutive steps with the same command and the same outcome/error into one row with a count. */
+export type StepGroup = { step: ReproStep; count: number; error: string }
+export function collapseSteps(steps: ReproStep[] = []): StepGroup[] {
+  const out: StepGroup[] = []
+  for (const st of steps) {
+    const error = stepError(st)
+    const last = out[out.length - 1]
+    if (last && last.step.command.trim() === st.command.trim() && last.step.status === st.status && last.error === error) {
+      last.count += 1
+      last.step = st
+    } else out.push({ step: st, count: 1, error })
+  }
   return out
 }
 
