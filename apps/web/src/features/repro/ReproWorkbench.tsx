@@ -14,7 +14,7 @@ import { useInlineApprovalSession } from '@/features/kernel/inlineApprovals'
 
 import { QuestionForm } from './QuestionCard'
 import {
-  argSummary, buildLog, CATEGORY_ZH, collapseSteps, fmtDuration, STAGE_ZH, STAGES, stageStates, STATUS_ZH, stepsByStage, TOOL_ZH, VERDICT_ZH,
+  argSummary, buildLog, callOutcome, CATEGORY_ZH, collapseSteps, fmtDuration, STAGE_ZH, STAGES, stageStates, STATUS_ZH, stepsByStage, TOOL_ZH, toolMix, VERDICT_ZH,
 } from './reproView'
 
 function statusBadge(status: string) {
@@ -67,13 +67,16 @@ function Timeline({ run }: { run: ReproRun }) {
 function ToolCall({ call }: { call: { id: string; name: string; args: string; result?: string } }) {
   const isCmd = call.name === 'run_and_verify' || call.name === 'bash'
   const summary = argSummary(call.name, call.args)
+  const outcome = callOutcome(call.result)
   return (
-    <details className="repro-call" data-tool={call.name}>
+    <details className="repro-call" data-tool={call.name} data-outcome={outcome}>
       <summary>
         {isCmd ? <TerminalSquare aria-hidden /> : <Wrench aria-hidden />}
         <span className="repro-call-name">{TOOL_ZH[call.name] ?? call.name}</span>
         {summary ? <code className="repro-call-arg">{summary}</code> : null}
-        {call.result === undefined ? <Loader2 className="repro-spin ml-auto" aria-label="运行中" /> : null}
+        <span className="repro-call-state">
+          {outcome === 'running' ? <Loader2 className="repro-spin" aria-label="运行中" /> : outcome === 'failed' ? <X aria-label="失败" /> : <Check aria-label="完成" />}
+        </span>
       </summary>
       <pre className="repro-term">{call.result ?? '…'}</pre>
     </details>
@@ -103,7 +106,11 @@ function LogPane({ run }: { run: ReproRun }) {
         return (
           <details key={i} className="repro-proc" open={open || undefined}>
             <summary>
-              <span>{open ? '正在处理' : '已处理'} · {b.calls.length} 次工具调用{b.reasoning.length ? ' · 含思考' : ''}</span>
+              <span className="repro-proc-title">{open ? '正在处理' : '已处理'} · {b.calls.length} 次工具调用{b.reasoning.length ? ' · 含思考' : ''}</span>
+              <span className="repro-proc-mix" aria-hidden>
+                {toolMix(b.calls).map((m) => <span key={m.name} className="repro-mix-chip">{TOOL_ZH[m.name] ?? m.name}{m.count > 1 ? ` ×${m.count}` : ''}</span>)}
+                {b.calls.some((c) => callOutcome(c.result) === 'failed') ? <span className="repro-mix-chip repro-mix-chip--bad">{b.calls.filter((c) => callOutcome(c.result) === 'failed').length} 失败</span> : null}
+              </span>
             </summary>
             <div className="repro-proc-body">
               {b.reasoning.map((r, j) => <p key={j} className="repro-think">{r}</p>)}
@@ -112,12 +119,25 @@ function LogPane({ run }: { run: ReproRun }) {
           </details>
         )
       })}
+      {ACTIVE.includes(run.status) ? <LiveLine run={run} /> : null}
       {run.report_md ? (
         <section className="repro-report mo-markdown" data-testid="repro-report">
           <h2><FileText aria-hidden />复现报告</h2>
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{run.report_md}</ReactMarkdown>
         </section>
       ) : null}
+    </div>
+  )
+}
+
+function LiveLine({ run }: { run: ReproRun }) {
+  const cur = [...(run.steps ?? [])].reverse().find((st) => st.status === 'running')
+  return (
+    <div className="repro-live" data-testid="repro-live" role="status">
+      <Loader2 className="repro-spin" aria-hidden />
+      <strong>{run.stage_zh ?? STAGE_ZH[run.stage]}</strong>
+      {cur ? <code className="repro-call-arg">{cur.purpose || cur.command}</code> : <span className="repro-muted">思考中…</span>}
+      <span className="repro-muted ml-auto">{fmtDuration(run.active_s)}</span>
     </div>
   )
 }

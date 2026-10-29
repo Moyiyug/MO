@@ -100,3 +100,15 @@ describe('windows retest 2: stage states after a blocked run', () => {
     expect(stageStates(run as never).probe).toBe('done')
   })
 })
+
+describe('callOutcome / toolMix', () => {
+  it('classifies results', async () => {
+    const { callOutcome, toolMix } = await import('./reproView')
+    expect(callOutcome(undefined)).toBe('running')
+    expect(callOutcome('data\nREADME.md')).toBe('ok')
+    expect(callOutcome('{"ok": false, "code": "INFRA_BROKEN"}')).toBe('failed')
+    expect(callOutcome('exit_code: 2\nboom')).toBe('failed')
+    expect(callOutcome('exit_code: 0')).toBe('ok')
+    expect(toolMix([{ name: 'bash' }, { name: 'read' }, { name: 'bash' }])).toEqual([{ name: 'bash', count: 2 }, { name: 'read', count: 1 }])
+  })
+})

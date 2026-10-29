@@ -186,3 +186,19 @@
 .repro-env { gap: 6px 12px; }
 .repro-cmp th { font-weight: 500; color: var(--m3-on-surface-variant); }
 .repro-qopt { border-radius: var(--m3-r-sm); min-height: 40px; }
+
+/* dsh-style run presentation: one-line tool rows with outcome, tool mix on folded blocks, live status line */
+.repro-proc > summary { flex-wrap: wrap; row-gap: 6px; }
+.repro-proc-title { margin-right: 4px; }
+.repro-proc-mix { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.repro-mix-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--m3-r-full); background: var(--m3-surface-container-high); color: var(--m3-on-surface-variant); font-size: 11.5px; font-weight: 500; }
+.repro-mix-chip--bad { background: var(--m3-st-bad-c); color: var(--m3-st-bad-o); }
+.repro-call-state { margin-left: auto; display: inline-grid; place-items: center; flex: none; }
+.repro-call[data-outcome='ok'] .repro-call-state svg { color: var(--m3-ok); }
+.repro-call[data-outcome='failed'] .repro-call-state svg { color: var(--m3-error); }
+.repro-call[data-outcome='failed'] { border-color: var(--m3-st-bad-c); }
+.repro-live { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 14px; border-radius: var(--m3-r-full); background: var(--m3-primary-container); color: var(--m3-on-primary-container); font-size: 13px; box-shadow: var(--m3-el-1); }
+.repro-live svg { width: 16px; height: 16px; flex: none; }
+.repro-live strong { font-weight: 500; flex: none; }
+.repro-live .repro-muted { color: inherit; opacity: .8; font-size: 12.5px; }
+.repro-live .repro-call-arg { color: inherit; }

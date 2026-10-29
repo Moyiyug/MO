@@ -173,3 +173,18 @@ export function initialAnswer(q: ReproQuestion): string {
   if (q.kind === 'confirm') return 'yes'
   return ''
 }
+
+/** dsh-style call outcome for the one-line tool row: running until a result arrives; failed when the result carries a kernel error code or a non-zero exit. */
+export function callOutcome(result?: string): 'running' | 'ok' | 'failed' {
+  if (result === undefined) return 'running'
+  const head = result.slice(0, 400)
+  if (/^\s*(error|错误)\b|INFRA_BROKEN|REPEATED_(FAILING_)?CALL|"ok"\s*:\s*false|exit(_code| code)?["\s:=]+[1-9]/i.test(head)) return 'failed'
+  return 'ok'
+}
+
+/** "执行命令 ×3 · 读文件" — tool mix for a folded process block. */
+export function toolMix(calls: { name: string }[]): { name: string; count: number }[] {
+  const m = new Map<string, number>()
+  for (const c of calls) m.set(c.name, (m.get(c.name) ?? 0) + 1)
+  return [...m].map(([name, count]) => ({ name, count }))
+}
