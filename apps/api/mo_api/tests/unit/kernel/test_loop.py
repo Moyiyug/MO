@@ -255,3 +255,24 @@ async def test_infra_broken_keeps_original_text_and_calls_skipped_hook():
     assert msgs[2]["code"] == "INFRA_BROKEN"
     assert "repro-078fd0ac7354" in msgs[2]["message"] and "#" not in msgs[2]["message"]
     assert seen == [("c2", "2", "INFRA_BROKEN")]
+
+
+async def test_consecutive_identical_successful_calls_get_soft_reminders():
+    provider = ScriptedProvider([ProviderReply(None, (call("echo", f"r{i}", text="same"),)) for i in range(8)]
+                                + [ProviderReply("done")])
+    session = _session(_echo())
+    result = await AgentLoop(provider, session).run("go")
+    assert result.text == "done"
+    tool_msgs = [m.content for m in session.messages if m.role == "tool"]
+    flagged = [i + 1 for i, t in enumerate(tool_msgs) if "[reminder]" in t]
+    assert flagged == [3, 5, 8]
+    assert "consecutive_calls" not in tool_msgs[2] and "consecutive_calls: 5" in tool_msgs[4]
+
+
+async def test_reminder_chain_resets_on_a_different_call():
+    texts = ["a", "a", "b", "a", "a"]
+    provider = ScriptedProvider([ProviderReply(None, (call("echo", f"r{i}", text=t),)) for i, t in enumerate(texts)]
+                                + [ProviderReply("done")])
+    session = _session(_echo())
+    await AgentLoop(provider, session).run("go")
+    assert not any("[reminder]" in m.content for m in session.messages if m.role == "tool")

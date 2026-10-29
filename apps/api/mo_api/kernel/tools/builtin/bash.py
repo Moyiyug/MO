@@ -154,5 +154,9 @@ _MODE_ZH = {"read-only": "只读", "workspace-write": "工作区可写", "danger
 BASH_TOOL = ToolSpec(
     "bash",
     "Run a shell command in the workspace sandbox. Writes outside the workspace are blocked; "
-    "a blocked command may be retried once with wider access after the user approves.",
+    "a blocked command may be retried once with wider access after the user approves. "
+    "Each call is a fresh process. On Windows the shell is PowerShell (5.1 or 7): use native "
+    "paths (C:\\...), read variables with $env:NAME, never assign automatic variables such as "
+    "$HOME; a force-killed or timed-out command reports exit code 1, which means interrupted, "
+    "not a command failure. A sandbox denial is policy: do not retry the same effect another way.",
     BashArgs, bash_handler, effect="exec", timeout_s=1900, spill_chars=12_000)

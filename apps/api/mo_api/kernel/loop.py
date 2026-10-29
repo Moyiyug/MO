@@ -55,6 +55,8 @@ class AgentLoop:
         self.thinking = thinking
         # dsh-style doom-loop detection: (tool, canonical args) -> (consecutive failures, last error)
         self._failing: dict[str, tuple[int, str]] = {}
+        self._run_key: str | None = None  # consecutive identical-call chain (dsh repeat-tool-reminder)
+        self._run_len = 0
         self._infra, self._infra_msg = 0, ""
 
     async def _emit(self, type_: str, **payload: Any) -> None:
@@ -127,10 +129,11 @@ class AgentLoop:
                     group.append(calls[index + len(group)])
                 outputs = await asyncio.gather(*(self._execute(c) for c in group))
                 for call, text in zip(group, outputs):
+                    text = self._remind_repeat(call, text)
                     await self._append(Message("tool", text, tool_call_id=call.id), "tool/after")
                 index += len(group)
             else:
-                text = await self._execute(calls[index])
+                text = self._remind_repeat(calls[index], await self._execute(calls[index]))
                 await self._append(Message("tool", text, tool_call_id=calls[index].id), "tool/after")
                 index += 1
             self.control.token.raise_if_cancelled()
@@ -190,6 +193,33 @@ class AgentLoop:
             await self._emit("tool/spill", call_id=call.id, path=path, chars=len(text))
         return model_text
 
+    def _remind_repeat(self, call: ToolCall, text: str) -> str:
+        """Soft, non-vetoing nudge when the model issues the same call (name + canonical
+        arguments) several times in a row, success or not. Gentle at the first threshold,
+        detailed after. Appended to the tool result, so the cached prefix is untouched."""
+        if call.name in REPEAT_TRANSPARENT:
+            return text
+        key = _call_key(call.name, call.arguments)
+        if key == self._run_key:
+            self._run_len += 1
+        else:
+            self._run_key, self._run_len = key, 1
+        n = self._run_len
+        # failures already have the hard REPEATED_FAILING_CALL guard; nudge successful loops only
+        if n not in REPEAT_REMIND_AT or _failure_signature(text) is not None:
+            return text
+        if n == REPEAT_REMIND_AT[0]:
+            note = ("[reminder] You have made this exact tool call several times in a row. If the result "
+                    "is not changing, try a different approach instead of repeating it.")
+        else:
+            args = key[len(call.name):]
+            if len(args) > 400:
+                args = args[:400] + f"…(+{len(args) - 400} chars)"
+            note = (f"[reminder] Repeated identical call — tool: {call.name}; consecutive_calls: {n}; "
+                    f"arguments: {args}. Repeating it again will give the same result. Change the "
+                    "arguments, use another tool, or ask the user.")
+        return f"{text}\n\n{note}"
+
     def _skipped(self, spec: ToolSpec, ctx: ToolContext, args: Any, payload: dict) -> str:
         """A refusal that never reached the handler: let the spec's wrapper count/record it
         (repro: REPEATED_CALL + a failed left-side step) or replace the payload."""
@@ -243,6 +273,10 @@ def infra_error(exc: BaseException) -> ToolError:
                      + (f" at {where}" if where else ""),
                      resolution="This is an infrastructure error, not a problem with your command: do not retry; "
                                 "report it to the user.", retryable=False)
+
+
+REPEAT_REMIND_AT = (3, 5, 8)
+REPEAT_TRANSPARENT = frozenset({"todo", "todo_write", "ask_user"})
 
 
 def _call_key(name: str, args: Any) -> str:
