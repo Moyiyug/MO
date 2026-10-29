@@ -221,6 +221,9 @@ def test_gaps(res):
         proposed = [m for m in mems if m["status"] == "proposed"]
         auto = [m for m in mems if m["status"] == "active"]
         st["extracted"] = [{"op": m["op"], "scope": m["scope"], "status": m["status"], "content": m["content"]} for m in mems]
+        st["no_ephemeral"] = not [m for m in mems if "青松" in m["content"] or "口令" in m["content"]]
+        ram = [m for m in mems if "16" in m["content"] and ("内存" in m["content"] or "GB" in m["content"])]
+        st["laptop_is_user_scope"] = bool(ram) and all(m["scope"] == "user" for m in ram)
         pg.wait_for_selector(".mo-mem-chips", timeout=30000); scroll_to(".mo-mem-chips")
         shot("10-chat-proposals")
         st["proposal_card_ui"] = pg.locator(".mo-mem-propose").count()
@@ -334,6 +337,7 @@ def test_gaps(res):
         "proposal_card": st.get("proposal_card_ui", 0) > 0 and st.get("global_not_active_before_confirm", False),
         "confirm": st.get("confirmed", False), "reject": st.get("rejected", False),
         "chip_revert": st.get("reverted", False) and st.get("reverted_gone_from_memory", False),
+        "no_ephemeral": st.get("no_ephemeral", False), "laptop_user_scope": st.get("laptop_is_user_scope", False),
         "no_repropose": st.get("no_repropose_after_veto", False),
         "delta_refresh": d.get("delta_in_prompt", False) and d.get("says_pyg", False),
         "manual_compact": mc.get("manual", False) and all((mc.get("sections") or {}).values()),
