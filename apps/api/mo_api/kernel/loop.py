@@ -154,8 +154,9 @@ class AgentLoop:
             denied = await self.gate(self.session, spec, args, call)
             if denied is not None:
                 return render(denied.to_payload())
+        ctx = ToolContext(self.session.id, call.id, self.session.workspace, self.session.services)
         if spec.effect == "exec" and self._infra >= 2:
-            return render(ToolError(
+            return self._skipped(spec, ctx, args, ToolError(
                 "INFRA_BROKEN", f"The last {self._infra} command tools failed inside the runtime before any "
                 f"process started ({self._infra_msg}); further commands will fail the same way and were not run.",
                 resolution="Stop running commands. Tell the user the execution environment is broken, quoting "
@@ -164,13 +165,12 @@ class AgentLoop:
         n, last = self._failing.get(key, (0, ""))
         if n >= REPEAT_FAIL_LIMIT:
             await self._emit("tool/repeat_refused", call_id=call.id, tool=call.name, failures=n)
-            return render(ToolError(
+            return self._skipped(spec, ctx, args, ToolError(
                 "REPEATED_FAILING_CALL",
                 f"{call.name} was already called {n} times with these exact arguments and failed the same way"
                 + (f" (last error: {last})" if last else "") + "; it was not run again.",
                 resolution="Change approach: read the error, change the command/arguments or use another tool, "
                            "or ask the user. Do not repeat the identical call.").to_payload())
-        ctx = ToolContext(self.session.id, call.id, self.session.workspace, self.session.services)
         try:
             result = await self.control.token.race(asyncio.wait_for(spec.handler(ctx, args), spec.timeout_s))
             text = render(result)
@@ -190,11 +190,22 @@ class AgentLoop:
             await self._emit("tool/spill", call_id=call.id, path=path, chars=len(text))
         return model_text
 
+    def _skipped(self, spec: ToolSpec, ctx: ToolContext, args: Any, payload: dict) -> str:
+        """A refusal that never reached the handler: let the spec's wrapper count/record it
+        (repro: REPEATED_CALL + a failed left-side step) or replace the payload."""
+        if spec.skipped is not None:
+            try:
+                payload = spec.skipped(ctx, args, payload) or payload
+            except Exception:  # noqa: BLE001 - bookkeeping must never break the loop
+                pass
+        return render(payload)
+
     def _track(self, key: str, spec: ToolSpec, text: str) -> None:
         err = _failure_signature(text)
         if err and err.startswith(INFRA_CODES):
             self._infra += 1
-            self._infra_msg = err[:200]
+            # display text keeps the original (paths/ids intact); only the key is masked
+            self._infra_msg = (_failure_text(text) or err)[:300]
             self._failing[key] = (REPEAT_FAIL_LIMIT, err)  # never retry an infra failure verbatim
             return
         if spec.effect == "exec":
@@ -242,6 +253,19 @@ def _call_key(name: str, args: Any) -> str:
     except Exception:  # noqa: BLE001
         data = args
     return name + json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _failure_text(text: str) -> str | None:
+    """Unmasked ``code: message`` of a failed result, for messages shown to the model/user."""
+    import json
+
+    try:
+        data = json.loads(text)
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(data, dict) and data.get("ok") is False and isinstance(data.get("error"), dict):
+        return f"{data['error'].get('code')}: {data['error'].get('message')}".strip()
+    return None
 
 
 def _failure_signature(text: str) -> str | None:

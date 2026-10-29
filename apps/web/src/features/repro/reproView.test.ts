@@ -78,3 +78,25 @@ describe('stage warn state', () => {
       outcome: 'SANDBOX_RUNNER_FAILED' } as never)).toBe('SANDBOX_RUNNER_FAILED')
   })
 })
+
+describe('windows retest 2: stage states after a blocked run', () => {
+  const st = (stage: string, status: 'failed' | 'verified', kind = 'bash') =>
+    ({ id: stage + status, seq: 0, stage, kind, command: 'ls', status, tail: 'SANDBOX_RUNNER_FAILED: x', started: 0 })
+  it('plan with only failed bash steps is red', () => {
+    const run = { stage: 'setup', visited: ['intake', 'plan', 'setup'], status: 'running', mode: 'reproduce',
+      steps: [st('plan', 'failed'), st('plan', 'failed')] }
+    expect(stageStates(run as never).plan).toBe('failed')
+  })
+  it('blocked run stopping at probe with every command failed: probe is warn, not done', () => {
+    const run = { stage: 'probe', visited: ['intake', 'plan', 'probe'], status: 'done', verdict: 'blocked', mode: 'reproduce',
+      steps: [st('plan', 'failed', 'command')] }
+    const s = stageStates(run as never)
+    expect(s.probe).toBe('warn')
+    expect(s.plan).toBe('failed')
+  })
+  it('a reproduced run keeps its last stage green', () => {
+    const run = { stage: 'probe', visited: ['intake', 'plan', 'probe'], status: 'done', verdict: 'reproduced', mode: 'reproduce',
+      steps: [] }
+    expect(stageStates(run as never).probe).toBe('done')
+  })
+})

@@ -50,6 +50,11 @@ class ToolSpec:
     spill_chars: int = 8_000
     # Read-only tools may run concurrently within one batch (dsh tool pipeline).
     concurrent: bool | None = None
+    # Called when the loop refuses the call without running the handler (INFRA_BROKEN,
+    # REPEATED_FAILING_CALL): ``skipped(ctx, args, payload) -> payload | None``. Lets a wrapper
+    # (repro repeat guard / step log) still count and record the call, or replace the refusal.
+    # Not part of the provider schema, so it never changes the cached prefix.
+    skipped: Callable[["ToolContext", Any, dict], dict | None] | None = field(default=None, compare=False)
 
     @property
     def parallel_safe(self) -> bool:

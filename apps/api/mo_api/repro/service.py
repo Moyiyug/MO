@@ -97,30 +97,83 @@ def _refused(run: "ReproRun") -> None:
         run.control.token.cancel("doom_loop")
 
 
+_CMD_TOOLS = ("run_and_verify", "bash")
+_NOT_COUNTED = ("ASK_SCALE_FIRST", "BACKGROUND_UNSUPPORTED", "CREDENTIAL_MISSING")
+
+
+def _cmd_key(name: str, args) -> tuple[str, str]:
+    """(key, display command) for a command tool. Keyed on what actually runs (cmd + cwd),
+    not purpose/timeout wording the model rephrases."""
+    if name == "bash":
+        cmd = getattr(args, "command", "") or ""
+        return "bash" + json.dumps(" ".join(cmd.split()), ensure_ascii=False), cmd
+    cwd = (getattr(args, "cwd", ".") or ".").strip().replace("\\", "/").rstrip("/") or "."
+    return "rv" + json.dumps([" ".join(args.cmd.split()), "." if cwd in ("", "./") else cwd],
+                             ensure_ascii=False), args.cmd
+
+
+def _repeated_error(prev: int, last: str) -> ToolError:
+    if not last:
+        return ToolError("REPEATED_CALL", "这次调用与之前完全相同（已第 %d 次），结果不会变化。" % (prev + 1),
+                         resolution="换一种做法、进入下一阶段，或直接调用 repro_report / ask_user。")
+    return ToolError("REPEATED_CALL", "这条命令已用相同参数失败 %d 次，再跑结果不会变。%s" % (
+        prev, ("上次报错：" + last) if last else ""),
+        resolution="换一种做法：先读上次的 stderr / 用 classify_error 查原因，改命令（换参数、换工具，"
+                   "例如 Windows 上 uv 失败可试 `uv python find 3.11`、`uv venv .venv -p <已装 python 路径>`、"
+                   "`python -m venv .venv`），或用 ask_user 问用户；注意 cwd 参数与命令里的 cd 不要叠加。")
+
+
+def _failed_step(run: "ReproRun", name: str, cmd: str, code: str, message: str, purpose: str = "") -> None:
+    """A command that never produced a process still belongs on the left-side step list, so the
+    UI shows the reason / ×N and the stage turns red (Windows retest: 0 steps, stage green)."""
+    if "steps" not in run.__dict__:  # bare runs in unit tests
+        return
+    step = run.begin_step("command" if name == "run_and_verify" else "bash", cmd, purpose)
+    run.end_step(step, exit_code=None, verified=False, outcome=code, checks={}, metrics={},
+                 tail=f"{code}: {message}"[-1500:], diagnosis=None)
+
+
 def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
     """Refuse the 3rd identical call (same tool + args) with no state change in between (doom loop)."""
     inner = spec.handler
 
+    def skipped(ctx, args, payload: dict) -> dict | None:
+        """The kernel refused without running the handler (INFRA_BROKEN / REPEATED_FAILING_CALL).
+        Still count it, record a failed step, and on the 3rd identical call answer REPEATED_CALL
+        with the *original* last error (Windows retest: three `uv venv -p 3.99` were all
+        INFRA_BROKEN, no REPEATED_CALL, no steps)."""
+        if spec.name not in _CMD_TOOLS:
+            return None
+        key, cmd = _cmd_key(spec.name, args)
+        err = payload.get("error") or {}
+        errs = run.__dict__.setdefault("_repeat_err", {})
+        prev = run._repeat.get(key, 0)
+        last = errs.get(key) or f"{err.get('code')}: {err.get('message')}"
+        run._repeat[key] = prev + 1
+        errs.setdefault(key, last[-300:])
+        if prev >= 2:
+            _refused(run)
+            e = _repeated_error(prev, errs[key])
+            _failed_step(run, spec.name, cmd, e.code, e.message, getattr(args, "purpose", ""))
+            return e.to_payload()
+        _failed_step(run, spec.name, cmd, str(err.get("code")), str(err.get("message") or ""),
+                     getattr(args, "purpose", ""))
+        return None
+
     async def handler(ctx, args):
-        if spec.name == "run_and_verify":
-            # A run that keeps failing with the exact same command/cwd is a doom loop too. Key on
-            # what actually runs (cmd + cwd), not purpose/timeout wording the model rephrases, and
-            # count raised failures (sandbox runner errors, denials) as well as returned ones:
-            # Windows 11 pygcn run looped `uv venv .venv -p 3.11` 10x because only returned
-            # payloads were counted.
-            cwd = (getattr(args, "cwd", ".") or ".").strip().replace("\\", "/").rstrip("/") or "."
-            key = "rv" + json.dumps([" ".join(args.cmd.split()), "." if cwd in ("", "./") else cwd],
-                                    ensure_ascii=False)
+        if spec.name in _CMD_TOOLS:
+            # A run that keeps failing with the exact same command/cwd is a doom loop too. Count
+            # raised failures (sandbox runner errors, denials) as well as returned ones: Windows
+            # 11 pygcn run looped `uv venv .venv -p 3.11` 10x because only returned payloads were
+            # counted. bash only counts raised errors (a non-zero grep is not a doom loop).
+            key, cmd = _cmd_key(spec.name, args)
             errs = run.__dict__.setdefault("_repeat_err", {})
             prev = run._repeat.get(key, 0)
             if prev >= 2:
                 _refused(run)
-                last = errs.get(key, "")
-                raise ToolError("REPEATED_CALL", "这条命令已用相同参数失败 %d 次，再跑结果不会变。%s" % (
-                    prev, ("上次报错：" + last) if last else ""),
-                    resolution="换一种做法：先读上次的 stderr / 用 classify_error 查原因，改命令（换参数、换工具，"
-                               "例如 Windows 上 uv 失败可试 `uv python find 3.11`、`uv venv .venv -p <已装 python 路径>`、"
-                               "`python -m venv .venv`），或用 ask_user 问用户；注意 cwd 参数与命令里的 cd 不要叠加。")
+                e = _repeated_error(prev, errs.get(key, ""))
+                _failed_step(run, spec.name, cmd, e.code, e.message, getattr(args, "purpose", ""))
+                raise e
             for k in [k for k in run._repeat if not k.startswith("rv")]:
                 del run._repeat[k]
             try:
@@ -129,12 +182,21 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
                 raise
             except BaseException as exc:  # ToolError *and* crashes (NotImplementedError on Windows) count
                 code = getattr(exc, "code", None)
-                if code not in ("ASK_SCALE_FIRST", "BACKGROUND_UNSUPPORTED", "CREDENTIAL_MISSING") and \
-                        type(exc).__name__ != "Cancelled":
+                if code not in _NOT_COUNTED and type(exc).__name__ != "Cancelled":
                     run._repeat[key] = prev + 1
                     errs[key] = (f"{code}: {getattr(exc, 'message', exc)}" if code
                                  else f"{type(exc).__name__}: {exc}")[-300:]
+                    if spec.name == "bash":  # run_and_verify closes its own step
+                        from ..kernel.loop import infra_error
+
+                        msg = getattr(exc, "message", None) or (infra_error(exc).message if isinstance(exc, Exception)
+                                                                 else type(exc).__name__)
+                        _failed_step(run, "bash", cmd, code or type(exc).__name__, msg)
                 raise
+            if spec.name == "bash":  # identical successful reads still refuse on the 3rd call
+                run._repeat[key] = prev + 1
+                errs.pop(key, None)
+                return out
             ok = bool(out.get("verified")) if isinstance(out, dict) else '"verified": true' in str(out)
             run._repeat[key] = 0 if ok else prev + 1
             if not ok and isinstance(out, dict):
@@ -152,7 +214,7 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
                                 resolution="换一种做法、进入下一阶段，或直接调用 repro_report / ask_user。")
         return await inner(ctx, args)
 
-    return replace(spec, handler=handler)
+    return replace(spec, handler=handler, skipped=skipped)
 
 
 @dataclass

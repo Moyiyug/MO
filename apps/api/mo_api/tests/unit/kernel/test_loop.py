@@ -227,3 +227,31 @@ async def test_infra_exception_is_described_and_stops_command_tools():
     assert "NotImplementedError" in msgs[0]["message"] and "process not started" in msgs[0]["message"]
     assert "crash" in msgs[0]["message"] and msgs[0]["retryable"] is False
     assert len(ran) == 2 and [m["code"] for m in msgs[2:]] == ["INFRA_BROKEN", "INFRA_BROKEN"]
+
+
+async def test_infra_broken_keeps_original_text_and_calls_skipped_hook():
+    """Windows retest 2: INFRA_BROKEN quoted `repro-#fd#ac#` (masked key text) and the repro
+    repeat guard never saw short-circuited calls."""
+    import json
+
+    from mo_api.kernel.tools.schema import ToolError
+
+    async def boom(ctx, args):
+        raise ToolError("SANDBOX_RUNNER_FAILED", r"mo-lowbox: cannot label D:\ws\repro-078fd0ac7354 low-integrity")
+
+    seen = []
+
+    def skipped(ctx, args, payload):
+        seen.append((ctx.call_id, args.text, payload["error"]["code"]))
+        return None
+
+    from dataclasses import replace
+    spec = replace(ToolSpec("x", "x", EchoArgs, boom, effect="exec"), skipped=skipped)
+    provider = ScriptedProvider([ProviderReply(None, (call("x", f"c{i}", text=str(i)),)) for i in range(3)]
+                                + [ProviderReply("stop")])
+    session = _session(spec)
+    await AgentLoop(provider, session).run("go")
+    msgs = [json.loads(m.content)["error"] for m in session.messages if m.role == "tool"]
+    assert msgs[2]["code"] == "INFRA_BROKEN"
+    assert "repro-078fd0ac7354" in msgs[2]["message"] and "#" not in msgs[2]["message"]
+    assert seen == [("c2", "2", "INFRA_BROKEN")]

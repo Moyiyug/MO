@@ -332,3 +332,57 @@ def test_repeat_guard_counts_crashes_too():
     with pytest.raises(ToolError) as e:
         asyncio.run(rv.handler(None, A(cmd="dir")))
     assert e.value.code == "REPEATED_CALL" and "NotImplementedError" in e.value.message
+
+
+def test_short_circuited_command_calls_are_counted_recorded_and_refused():
+    """Kernel INFRA_BROKEN short-circuit -> repro guard still counts, records a failed step per
+    call, and the 3rd identical call becomes REPEATED_CALL quoting the original error."""
+    from pydantic import BaseModel
+
+    from mo_api.kernel.tools.schema import ToolSpec
+    from mo_api.repro.service import ReproRun, _guard_repeats
+
+    class A(BaseModel):
+        cmd: str
+        cwd: str = "."
+        purpose: str = ""
+
+    async def h(ctx, a):
+        raise AssertionError("handler must not run")
+
+    run = ReproRun("r", "p", "t", "u", None, "", __import__("pathlib").Path("."))
+    run._db_step = lambda step: None
+    rv = _guard_repeats(ToolSpec("run_and_verify", "d", A, h, effect="exec"), run)
+    infra = {"ok": False, "error": {"code": "INFRA_BROKEN", "message": "(SANDBOX_RUNNER_FAILED: cannot label X)"}}
+    out = [rv.skipped(None, A(cmd="uv venv .venv -p 3.99"), infra) for _ in range(3)]
+    assert out[0] is None and out[1] is None
+    assert out[2]["error"]["code"] == "REPEATED_CALL" and "cannot label X" in out[2]["error"]["message"]
+    assert len(run.steps) == 3 and all(s["status"] == "failed" for s in run.steps)
+    assert run.steps[0]["outcome"] == "INFRA_BROKEN" and "cannot label X" in run.steps[0]["tail"]
+    assert run.steps[2]["outcome"] == "REPEATED_CALL"
+
+
+def test_bash_runner_failure_is_recorded_as_failed_step():
+    import pytest
+    from pydantic import BaseModel
+
+    from mo_api.kernel.tools.schema import ToolError, ToolSpec
+    from mo_api.repro.service import ReproRun, _guard_repeats
+
+    class B(BaseModel):
+        command: str
+
+    async def h(ctx, a):
+        raise ToolError("SANDBOX_RUNNER_FAILED", "mo-lowbox: cannot label W low-integrity")
+
+    run = ReproRun("r", "p", "t", "u", None, "", __import__("pathlib").Path("."))
+    run._db_step = lambda step: None
+    b = _guard_repeats(ToolSpec("bash", "d", B, h, effect="exec"), run)
+    for _ in range(2):
+        with pytest.raises(ToolError):
+            asyncio.run(b.handler(None, B(command="ls")))
+    with pytest.raises(ToolError) as e:
+        asyncio.run(b.handler(None, B(command="ls")))
+    assert e.value.code == "REPEATED_CALL" and "cannot label W" in e.value.message
+    assert [s["kind"] for s in run.steps] == ["bash"] * 3
+    assert run.steps[0]["outcome"] == "SANDBOX_RUNNER_FAILED" and run.steps[0]["status"] == "failed"

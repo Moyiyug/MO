@@ -36,14 +36,28 @@ export function stageFailed(steps: ReproStep[] = []): boolean {
   return finished.length > 0 && !finished.some((s) => s.status === 'verified')
 }
 
-export function stageStates(run: Pick<ReproRun, 'stage' | 'visited' | 'status' | 'mode'> & { steps?: ReproStep[] }): Record<string, StageState> {
+const GOOD_VERDICTS = ['reproduced', 'partially_reproduced', 'diagnosed']
+
+export function stageStates(
+  run: Pick<ReproRun, 'stage' | 'visited' | 'status' | 'mode'> & { steps?: ReproStep[]; verdict?: string | null },
+): Record<string, StageState> {
   const byStage = stepsByStage(run.steps)
   const raw = stageStatesRaw(run)
+  // A run that ended blocked / not reproduced did not "finish" the stage it stopped in, and a
+  // run where every command failed did not get past anything (Windows retest: 探测环境 green
+  // while all commands failed in the sandbox).
+  const finished = ['done', 'failed', 'cancelled', 'stale'].includes(run.status)
+  const badEnd = finished && (run.status === 'failed' || (!!run.verdict && !GOOD_VERDICTS.includes(run.verdict)))
+  const all = (run.steps ?? []).filter((x) => x.status !== 'running')
+  const nothingRan = all.length > 0 && !all.some((x) => x.status === 'verified')
   for (const s of STAGES) {
     if (raw[s] !== 'done') continue
-    if (stageFailed(byStage[s])) raw[s] = 'failed'
+    const mine = byStage[s] ?? []
+    const verified = mine.some((x) => x.status === 'verified')
+    if (stageFailed(mine)) raw[s] = 'failed'
     // Command stages count as done only with a verified step; visited without one is a warning.
-    else if (COMMAND_STAGES.includes(s) && !(byStage[s] ?? []).some((x) => x.status === 'verified')) raw[s] = 'warn'
+    else if (COMMAND_STAGES.includes(s) && !verified) raw[s] = 'warn'
+    else if (s === run.stage && s !== 'report' && badEnd && !verified && (nothingRan || mine.length === 0)) raw[s] = 'warn'
   }
   return raw
 }
