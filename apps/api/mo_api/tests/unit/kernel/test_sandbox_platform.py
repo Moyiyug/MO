@@ -308,3 +308,44 @@ def test_windows_self_probe_runs_real_shell_writing_a_file(monkeypatch):
     monkeypatch.setattr(Wn, "_probe", None)
     assert Wn.self_probe(run=good, shell=None)[0]
     monkeypatch.setattr(Wn, "_probe", None)
+
+
+def test_runner_works_on_selector_loop_via_threads(tmp_path, monkeypatch):
+    """Windows uvicorn --reload runs a SelectorEventLoop: create_subprocess_exec raises
+    NotImplementedError there. The thread path must work on any loop, with timeout + kill."""
+    import asyncio
+    import time
+
+    from mo_api.kernel.control import CancelToken
+    from mo_api.kernel.sandbox import runner as R
+
+    monkeypatch.setenv("MO_SUBPROCESS_THREADS", "1")
+    pol = SandboxPolicy("danger-full-access", str(tmp_path))
+    prov = SandboxProvider([])
+
+    async def boom(*a, **k):
+        raise NotImplementedError
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", boom)  # as on the Windows selector loop
+
+    async def scenario():
+        ok = await run_confined(["bash", "-c", "echo hi; echo err >&2; exit 3"], pol, prov)
+        assert (ok.exit_code, ok.stdout.strip(), ok.stderr.strip(), ok.outcome) == (3, "hi", "err", "failed")
+        t = time.monotonic()
+        to = await run_confined(["bash", "-c", "sleep 30"], pol, prov, timeout_s=1)
+        assert to.outcome == "timeout" and time.monotonic() - t < 10
+        tok = CancelToken()
+        task = asyncio.ensure_future(run_confined(["bash", "-c", "sleep 30"], pol, prov, token=tok))
+        await asyncio.sleep(0.5)
+        tok.cancel("user")
+        with pytest.raises(BaseException):
+            await task
+        assert time.monotonic() - t < 15
+        with pytest.raises(RuntimeError, match="process not started"):
+            await run_confined(["/nonexistent/bin"], pol, prov)
+
+    loop = asyncio.SelectorEventLoop()
+    try:
+        loop.run_until_complete(scenario())
+    finally:
+        loop.close()
