@@ -5,29 +5,29 @@ Trigger: user's Windows 11 (no GPU, uv installed) pygcn run. Evidence (screensho
 - 读仓库定计划: `list workspace files` and `test shell` both failed — i.e. *every* sandboxed command failed.
 - Stages showed a green check although every step under them failed.
 
-Everything below was verified on Linux with Windows mocked. Items marked **needs Windows** must be
+Fixes were verified on Linux with Windows mocked. The root cause was confirmed on a real Windows box. Items marked **needs Windows** must be
 confirmed on a real Windows box (see `grok-windows-repro-prompt.md`).
 
-## Root cause (best evidence without a Windows box)
+## Root cause (confirmed on a real Windows 11 box)
 
-1. **Guard bypass (confirmed by test).** The repro repeat guard (`repro/service.py::_guard_repeats`)
-   only counted failures *returned* by `run_and_verify`. When the sandbox runner *raises*
-   (`SANDBOX_RUNNER_FAILED`, denial, etc.) the counter never moved, and the key was the full args JSON,
-   so a reworded `purpose` (“create venv with python 3.11” → “create venv”) reset it. Result: unlimited
-   identical retries (10 / 28).
-2. **Runner-failure misclassification (confirmed by test).** `windows.py` RUNNER_RULES treated any
-   exit-1/2 stderr line containing `can't open file` as “launcher failed”. uv exits 2 on errors and
-   Python prints `can't open file '…train.py'` for the child's own mistakes → real command errors became
-   `SANDBOX_RUNNER_FAILED` ToolErrors whose message contained only one line (stderr hidden from model/UI).
-3. **Every command failing (needs Windows).** The old self-probe ran `cmd /c exit 0` *read-only*, so the
-   backend reported “available” while real calls (PowerShell, workspace-write labelled root) could fail
-   before running. Most likely concrete causes, in order:
-   a. `pwsh` resolved to a `…\WindowsApps\pwsh.exe` app-execution alias (Store/winget install), which
-      CreateProcessAsUser with the restricted Low-IL token cannot launch (error 1920/5);
-   b. Low-integrity child cannot write `%TEMP%` (profile is Medium IL) — uv/pip temp dirs → os error 5;
-   c. `icacls /setintegritylevel` on the workspace failing (`mo-lowbox: cannot label …`).
-   Now the probe runs the selected shell in workspace-write mode writing a file and keeps stderr, so a
-   broken host reports “no sandbox: <reason>” instead of failing every step.
+Real-machine investigation (Grok, read-only, at 80491b6, Windows 11, Windows PowerShell 5.1, no pwsh):
+
+1. **Primary: every sandboxed command crashed before starting.** The API runs under `uvicorn --reload`.
+   On Windows, uvicorn with reload uses `_WindowsSelectorEventLoop` (`uvicorn/loops/asyncio.py`,
+   `config.py use_subprocess=reload`) and ignores the Proactor policy set in `main.py`. On a selector
+   loop `asyncio.create_subprocess_exec` (`kernel/sandbox/runner.py`) raises a bare
+   `NotImplementedError`, so `list workspace files`, `test shell` and `uv venv` all failed the same way.
+   The sandbox itself works: under a Proactor loop `dir`, `echo`, `uv --version` succeed, and `uv venv`
+   succeeds when `UV_CACHE_DIR` points into the workspace.
+2. **Secondary:** without a workspace `UV_CACHE_DIR`, `uv venv` fails with os error 5 on
+   `%LOCALAPPDATA%\uv\cache` because the Low-integrity child can't write the profile.
+3. **Why it looked like a black box and looped 10–28×:**
+   - `str(NotImplementedError())` is `''`, so the model and the UI got an empty error.
+   - The repro repeat guard counted only *returned* failures, not raised ones, and keyed on the full args (`purpose` was reworded every time).
+   - The kernel had no generic doom-loop detection.
+4. **Why stages showed green:** the UI marked every visited stage `done` regardless of how its steps ended.
+
+My earlier hypotheses are kept below as findings 6–8. They were fixed defensively, but they are **not** the cause: the shell was Windows PowerShell 5.1, not a WindowsApps pwsh alias.
 
 ## Findings
 
@@ -54,6 +54,14 @@ confirmed on a real Windows box (see `grok-windows-repro-prompt.md`).
 | 19 | venv paths | planner/probe use `.venv\Scripts\python.exe`; PATH prepends Scripts | — | OK |
 | 20 | symlinks | `UV_LINK_MODE=copy`; junction escape covered by realpath containment | Low | OK |
 | 21 | integrity labels | label rollback via SDDL verified only by mocks | Medium | **needs Windows** |
+| 23 | runner | `create_subprocess_exec` on Windows selector loop (uvicorn --reload) → NotImplementedError | **Critical (root cause)** | **Fixed**: Popen in a worker thread on Windows / selector loops; timeout + cancel kill tree; spawn errors → `process not started` (tested on an explicit SelectorEventLoop with create_subprocess_exec patched to raise) |
+| 24 | kernel | crash text empty (`NotImplementedError()`), retryable-looking | High | **Fixed**: type + message + 3-frame traceback + `[process not started / runtime error]`, non-retryable; after 2 consecutive infra failures command tools are refused (`INFRA_BROKEN`) |
+| 25 | repro guard | crashes (non-ToolError) not counted | High | **Fixed**: counted for any exception except cancellation |
+| 26 | UI | stage done without a verified step | High | **Fixed**: setup/smoke/experiment need a verified step; otherwise `warn` (amber ⚠); all-failed → `failed`; failed rows show outcome code when no tail |
+| 27 | probe | `shell` hard-coded `pwsh` | Medium | **Fixed**: actual `select_shell()` kind |
+| 28 | caches | UV/pip caches only set by the repro service | High | **Fixed**: `run_confined` defaults UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR, PIP_CACHE_DIR (+ Windows TEMP/TMP, UV_TOOL_DIR, UV_PYTHON_BIN_DIR) into the workspace for every entry point; caller env wins |
+| 29 | network | uv python downloads now hit `releases.astral.sh` first (uv ≥ Mar 2026), then github.com → *.githubusercontent.com | Medium | **Fixed**: `releases.astral.sh` whitelisted |
+| 30 | shell | Windows PowerShell 5.1 has no `&&`/`\|\|` | High | **Fixed**: quote/brace-aware rewrite to `a; if ($?) { b }` only for 5.1 (pwsh untouched); item 13 superseded |
 | 22 | backend stage status | server Flow has no per-stage failed state (UI derives it) | Low | Unfixed (UI fix suffices) |
 
 ## Tests added
