@@ -91,13 +91,21 @@ def _memory_gb() -> float | None:
     return None
 
 
+def _shell_kind(is_win: bool) -> str | None:
+    """The shell commands really run in (Windows: often Windows PowerShell 5.1, no `&&`)."""
+    from ..kernel.sandbox.platform import select_shell
+
+    spec = select_shell("windows" if is_win else "linux")
+    return spec.kind if spec else None
+
+
 def probe(workspace: str | None, checks: list[str] | None = None, which=shutil.which) -> dict:
     want = set(checks or ALL_CHECKS)
     out: dict = {}
     is_win = os.name == "nt"
     if "os" in want:
         out["os"] = {"system": platform.system().lower(), "release": platform.release(), "arch": platform.machine(),
-                     "shell": "pwsh" if is_win else "bash",
+                     "shell": _shell_kind(is_win),
                      "venv_bin": "Scripts" if is_win else "bin",
                      "venv_python": r".venv\Scripts\python.exe" if is_win else ".venv/bin/python",
                      "cpu_count": os.cpu_count()}
