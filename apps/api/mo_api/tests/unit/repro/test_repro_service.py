@@ -296,3 +296,12 @@ def test_repeat_guard_does_not_count_scale_card_refusals():
         with pytest.raises(ToolError) as e:
             asyncio.run(rv.handler(None, A(cmd="python train.py")))
         assert e.value.code == "ASK_SCALE_FIRST"
+
+
+def test_background_regex_catches_powershell_jobs_not_call_operator():
+    from mo_api.repro.tools import _BACKGROUND
+
+    assert _BACKGROUND.search("Start-Process python -ArgumentList train.py")
+    assert _BACKGROUND.search("start-job { python train.py }")
+    assert not _BACKGROUND.search("& .venv\\Scripts\\python.exe train.py")
+    assert not _BACKGROUND.search("python train.py 2>&1 | Tee-Object log.txt")

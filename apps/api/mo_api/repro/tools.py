@@ -178,7 +178,7 @@ def _metrics(text: str, names: list[str]) -> dict[str, float]:
 
 LONG_RUN_S = float(os.environ.get("MO_REPRO_LONG_RUN_S") or 900)
 # a lone `&` (not &&, 2>&1, &>, >&) ending a command, or nohup/setsid/disown
-_BACKGROUND = re.compile(r"(?<![&>|])&(?![&>])\s*(?:$|\n|;)|\b(?:nohup|setsid|disown)\b")
+_BACKGROUND = re.compile(r"(?<![&>|])&(?![&>])\s*(?:$|\n|;)|\b(?:nohup|setsid|disown)\b|\b(?:Start-Job|Start-Process|Start-ThreadJob)\b", re.I)
 _LEADING_CD = re.compile(r"^\s*(cd|pushd|Set-Location|sl)\s", re.I)
 _REL_PATH_ERR = re.compile(r"(No such file or directory|FileNotFoundError|cannot find the path)[^\n]*(?:^|[\s'\"(:=])\.{1,2}[/\\]", re.I)
 
@@ -277,6 +277,8 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     if not verified and (rel != "." or _LEADING_CD.match(a.cmd)) and _REL_PATH_ERR.search(out_text):
         notes.append("报错是相对路径找不到：脚本按进程当前目录解析 ./data 等路径（不是沙箱问题）。"
                      "多数仓库按 README 从根目录运行：去掉 cwd/开头的 cd，用参数或重定向把输出写到 runs/ 下")
+    if not verified and run.flow.os_name == "windows" and "&&" in a.cmd and "token '&&'" in out_text.replace('"', "'"):
+        notes.append("Windows PowerShell 5.1 不支持 `&&`：改用 `;` 分隔，或 `cmd1; if ($?) { cmd2 }`")
     if not verified and _UV_VENV.search(a.cmd):
         notes.append(_UV_VENV_HINT_WIN if run.flow.os_name == "windows" else _UV_VENV_HINT)
     if notes:
