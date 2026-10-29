@@ -26,7 +26,11 @@ DENIALS = ("access is denied", "access denied", "permission denied", "permission
 RUNNER_RULES = (
     RunnerFailureRule(fatal_signatures=("mo-lowbox:",), allowed_exit_codes=(125,)),
     # The launcher itself could not start/import: the command never ran.
-    RunnerFailureRule(fatal_signatures=("win_launch.py", "can't open file", "No module named 'mo_api"),
+    # Only lines naming the launcher itself: a bare "can't open file" also matches the *child's*
+    # own errors (python script.py, uv exits 2), which turned ordinary command failures into
+    # SANDBOX_RUNNER_FAILED ToolErrors that hid stderr and bypassed the repeat guard.
+    RunnerFailureRule(fatal_signatures=("win_launch.py': [errno", "win_launch.py\": [errno",
+                                        "No module named 'mo_api"),
                       allowed_exit_codes=(1, 2)),
 )
 
@@ -37,15 +41,35 @@ def launcher_argv(mode: str, roots: Sequence[str], argv: Sequence[str]) -> list[
     return [sys.executable, "-I", LAUNCHER, mode, *roots, "--", *argv]
 
 
-def self_probe(timeout_s: float = 20.0) -> tuple[bool, str]:
-    """Run the launcher once (read-only, trivial child) and cache the verdict."""
+def probe_argv(root: str, shell_argv_prefix: Sequence[str] | None) -> list[str]:
+    """What the real tool does: the selected shell, workspace-write, writing one file. The old
+    probe ran ``cmd /c exit 0`` read-only, which passed on hosts where every real (PowerShell,
+    labelled-root) command then failed (Windows 11 pygcn run: even `test shell` failed)."""
+    if shell_argv_prefix:
+        *head, prelude = shell_argv_prefix
+        child = [*head, prelude + "Set-Content -LiteralPath probe.txt -Value ok; exit 0"]
+    else:
+        child = ["cmd", "/c", "echo ok> probe.txt"]
+    return launcher_argv("workspace-write", [root], child)
+
+
+def self_probe(timeout_s: float = 30.0, run=subprocess.run, shell=None) -> tuple[bool, str]:
+    """Run the launcher once like a real call and cache the verdict (with stderr for the UI)."""
     global _probe
     if _probe is None:
+        import tempfile
+
+        if shell is None:
+            from .platform import select_shell
+            spec = select_shell("windows")
+            shell = spec.argv_prefix if spec else None
         try:
-            r = subprocess.run(launcher_argv("read-only", [os.getcwd()], ["cmd", "/c", "exit", "0"]),
-                               capture_output=True, timeout=timeout_s)
-            err = r.stderr.decode("utf-8", "replace").strip()
-            _probe = (r.returncode == 0, err or f"exit {r.returncode}")
+            with tempfile.TemporaryDirectory(prefix="mo-probe-") as root:
+                r = run(probe_argv(root, shell), capture_output=True, timeout=timeout_s, cwd=root)
+                err = (r.stderr or b"").decode("utf-8", "replace").strip()
+                wrote = os.path.exists(os.path.join(root, "probe.txt"))
+                ok = r.returncode == 0 and wrote
+                _probe = (ok, err or (f"exit {r.returncode}" + ("" if wrote else ", probe file not written")))
         except Exception as exc:  # noqa: BLE001
             _probe = (False, f"{type(exc).__name__}: {exc}")
     return _probe

@@ -182,6 +182,13 @@ _BACKGROUND = re.compile(r"(?<![&>|])&(?![&>])\s*(?:$|\n|;)|\b(?:nohup|setsid|di
 _LEADING_CD = re.compile(r"^\s*(cd|pushd|Set-Location|sl)\s", re.I)
 _REL_PATH_ERR = re.compile(r"(No such file or directory|FileNotFoundError|cannot find the path)[^\n]*(?:^|[\s'\"(:=])\.{1,2}[/\\]", re.I)
 
+_UV_VENV = re.compile(r"\buv\s+venv\b", re.I)
+_UV_VENV_HINT = ("uv venv 失败：不要原样重跑。先 `uv python find <版本>` / `uv python list` 看本机有哪些解释器，"
+                 "改用 `uv venv .venv -p <已装 python 的路径>`，或 `python3 -m venv .venv`；需要下载 python 时看 network_blocked。")
+_UV_VENV_HINT_WIN = ("uv venv 失败（Windows）：不要原样重跑。先 `uv python find 3.11` / `uv python list` / `py -0p` 看已装解释器，"
+                     "改用 `uv venv .venv -p <python.exe 完整路径>`，或 `python -m venv .venv`；venv 里解释器是 "
+                     ".venv\\Scripts\\python.exe；若需下载 python 而网络被拦，看 network_blocked 或 ask_user。")
+
 
 async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     run = _run(ctx)
@@ -232,7 +239,8 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         result = await bash_handler(ctx, BashArgs(command=command, timeout_s=a.timeout_s))
     except BaseException as exc:  # denied approval / sandbox error / cancel: close the step, never leave it spinning
         run.end_step(step, exit_code=None, verified=False, outcome=getattr(exc, "code", type(exc).__name__),
-                     checks={}, metrics={}, tail=str(exc)[-600:], diagnosis=None)
+                     checks={}, metrics={}, tail=f"{getattr(exc, 'code', type(exc).__name__)}: {exc}"[-1500:],
+                     diagnosis=None)
         raise
     out_text = (result.get("stdout") or "") + "\n" + (result.get("stderr") or "")
     checks: dict[str, Any] = {}
@@ -269,6 +277,8 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     if not verified and (rel != "." or _LEADING_CD.match(a.cmd)) and _REL_PATH_ERR.search(out_text):
         notes.append("报错是相对路径找不到：脚本按进程当前目录解析 ./data 等路径（不是沙箱问题）。"
                      "多数仓库按 README 从根目录运行：去掉 cwd/开头的 cd，用参数或重定向把输出写到 runs/ 下")
+    if not verified and _UV_VENV.search(a.cmd):
+        notes.append(_UV_VENV_HINT_WIN if run.flow.os_name == "windows" else _UV_VENV_HINT)
     if notes:
         payload["notes"] = notes
     if not verified:

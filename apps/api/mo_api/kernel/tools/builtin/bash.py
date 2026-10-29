@@ -103,8 +103,11 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
             payload["network_blocked"] = blocked
         return payload
     if res.outcome == "runner_failure":
-        raise ToolError("SANDBOX_RUNNER_FAILED", f"Sandbox runner failed before the command ran: {res.detail}",
-                        resolution="This is an infrastructure problem, not a command error")
+        tail = (res.stderr or "").strip()[-1500:]
+        raise ToolError("SANDBOX_RUNNER_FAILED", f"Sandbox runner failed before the command ran: {res.detail}"
+                        + (f"\nstderr:\n{tail}" if tail and tail != (res.detail or "").strip() else ""),
+                        resolution="This is an infrastructure problem, not a command error: retrying the same "
+                                   "command will fail the same way; tell the user (ask_user) instead")
     if res.outcome != "denied":
         return _payload(res)
     wider = MODES[min(MODES.index(policy.mode) + 1, len(MODES) - 1)]

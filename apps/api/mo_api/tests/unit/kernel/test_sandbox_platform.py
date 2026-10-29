@@ -262,3 +262,49 @@ def test_win_launch_sddl_to_icacls():
     assert WL._sddl_to_icacls("S:(ML;OICI;NW;;;LW)") == "(OI)(CI)low"
     assert WL._sddl_to_icacls("S:(ML;;NW;;;ME)") == "medium"
     assert WL._sddl_to_icacls("") == "medium"
+
+
+def test_windows_runner_rule_only_matches_the_launcher_itself():
+    """A child's own `can't open file` / uv exit 2 is a command failure with visible stderr,
+    not SANDBOX_RUNNER_FAILED (which hid stderr and bypassed the repro repeat guard)."""
+    w = ConfinedArgv(["x"], "partial", ("access is denied",), WIN_RULES)
+    child = "C:\\py\\python.exe: can't open file 'C:\\ws\\train.py': [Errno 2] No such file or directory"
+    assert classify(2, child, w)[0] == "failed"
+    assert classify(2, "error: No interpreter found for Python 3.11 in managed installations", w)[0] == "failed"
+    launcher = ("C:\\py\\python.exe: can't open file 'C:\\mo\\kernel\\sandbox\\win_launch.py': "
+                "[Errno 2] No such file or directory")
+    assert classify(2, launcher, w)[0] == "runner_failure"
+
+
+def test_windows_shell_skips_windowsapps_alias(monkeypatch):
+    paths = {"pwsh": "C:\\Users\\k\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe",
+             "powershell": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}
+    spec = P.select_shell("windows", which=paths.get)
+    assert spec.kind == "powershell" and "WindowsApps" not in spec.argv_prefix[0]
+    assert P.is_app_alias(paths["pwsh"]) and not P.is_app_alias(paths["powershell"])
+
+
+def test_windows_self_probe_runs_real_shell_writing_a_file(monkeypatch):
+    import os
+    import types
+
+    from mo_api.kernel.sandbox import windows as Wn
+
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen["argv"] = argv
+        return types.SimpleNamespace(returncode=1, stderr=b"mo-lowbox: CreateProcessAsUser 1920")
+
+    monkeypatch.setattr(Wn, "_probe", None)
+    ok, why = Wn.self_probe(run=fake_run, shell=("pwsh.exe", "-Command", "PRE;"))
+    assert not ok and "1920" in why
+    assert seen["argv"][3] == "workspace-write" and "Set-Content" in seen["argv"][-1]
+
+    def good(argv, **kw):
+        open(os.path.join(kw["cwd"], "probe.txt"), "w").close()
+        return types.SimpleNamespace(returncode=0, stderr=b"")
+
+    monkeypatch.setattr(Wn, "_probe", None)
+    assert Wn.self_probe(run=good, shell=None)[0]
+    monkeypatch.setattr(Wn, "_probe", None)

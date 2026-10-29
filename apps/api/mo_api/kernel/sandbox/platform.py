@@ -95,6 +95,15 @@ def select_shell(os_name: OS, which=shutil.which) -> ShellSpec | None:
     if os_name == "windows":
         for exe, kind in (("pwsh", "pwsh"), ("powershell", "powershell")):
             path = which(exe)
+            if path and is_app_alias(path):
+                # Store/winget pwsh is a WindowsApps app-execution alias (0-byte reparse point):
+                # CreateProcessAsUser with the restricted Low-integrity token cannot launch it,
+                # so every confined command would fail before running.
+                path = None
+            if path is None and kind == "powershell":
+                root = os.environ.get("SYSTEMROOT") or os.environ.get("SystemRoot") or "C:\\Windows"
+                cand = ntpath.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+                path = cand if os.path.exists(cand) else None
             if path:
                 # UTF-8 output regardless of the console code page (often 936/GBK on zh-CN).
                 prelude = ("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
@@ -107,6 +116,11 @@ def select_shell(os_name: OS, which=shutil.which) -> ShellSpec | None:
         if path:
             return ShellSpec(kind, (path, "-c") if kind == "sh" else (path, "-lc"))
     return None
+
+
+def is_app_alias(path: str) -> bool:
+    """WindowsApps app-execution aliases (Store python/pwsh stubs)."""
+    return "\\windowsapps\\" in path.replace("/", "\\").lower()
 
 
 def shell_argv(spec: ShellSpec, command: str) -> list[str]:
