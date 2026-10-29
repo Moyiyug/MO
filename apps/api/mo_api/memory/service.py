@@ -448,6 +448,9 @@ class MemoryService:
             if not isinstance(c, dict):
                 continue
             scope = c.get("scope") if c.get("scope") in SCOPES else default_scope
+            scope = normalize_scope(str(c.get("content") or ""), scope)
+            if is_ephemeral(str(c.get("content") or "")):
+                continue
             try:
                 if self._suppressed(re.sub(r"\s+", " ", str(c.get("content") or "")).strip(), scope,
                                     scope_id if scope != "user" else None):
@@ -470,9 +473,35 @@ class MemoryService:
 EXTRACT_INSTRUCTION = (
     "从以上对话中抽取值得长期记住的信息，只抽取对以后的对话有用、且用户明确表达或确认过的内容："
     "用户偏好（语言/详略/格式/硬件/系统/专业/导师要求）、项目事实（路径、版本、数据集位置、已确定的决定）、"
-    "有效的做法。不要抽取寒暄、一次性的问题、模型自己的猜测、任何密钥/密码/token。"
+    "有效的做法。不要抽取寒暄、一次性的问题、模型自己的猜测、任何密钥/密码/token；"
+    "也不要抽取只在本次对话/今天有效的一次性值：口令、暗号、验证码、临时密码/链接/令牌、取件码、会议号等。"
+    "scope 规则：user=关于用户这个人，跨所有对话都成立（个人电脑/笔记本电脑/显卡/内存/操作系统等硬件环境、语言与格式偏好、研究方向、习惯）；"
+    "notebook=只属于当前这个研究笔记本（本笔记本的主题、资料、结论）；project=当前代码项目（仓库路径、数据集目录、版本、已定的实现决定）。"
+    "注意「笔记本电脑」是用户的硬件，归 user，不是 notebook。"
     "输出严格 JSON：{\"memories\":[{\"content\":\"一句中文陈述\",\"kind\":\"preference|fact|procedure|episode\","
     "\"scope\":\"user|notebook|project\",\"confidence\":0~1}]}，没有就输出 {\"memories\":[]}。最多 6 条。")
+
+
+# one-time values: must never become long-term memory (prompt asks too; this is the hard guard)
+_EPHEMERAL = re.compile(
+    r"(口令|暗号|验证码|校验码|动态码|取件码|提货码|邀请码|会议号|会议密码|一次性|临时(密码|令牌|链接|token|口令|账号)"
+    r"|本次对话(的)?(口令|暗号|密码|代码|编号)|今天的(口令|验证码|密码)|passphrase|one[- ]time|\botp\b|verification code)",
+    re.I)
+# personal-hardware words that the extractor sometimes files under notebook/project because of 「笔记本」
+_PERSONAL_HW = re.compile(r"(笔记本电脑|手提电脑|个人电脑|台式机|我的电脑|用户的电脑|用户的(笔记本)?电脑|laptop|内存|显卡|显存|GPU|CPU|操作系统|macOS|Windows|Linux 系统)", re.I)
+_PROJECT_HINT = re.compile(r"(目录|路径|仓库|repo|数据集|版本|分支|/|\.py|服务器|集群|节点)", re.I)
+
+
+def is_ephemeral(content: str) -> bool:
+    return bool(_EPHEMERAL.search(content or ""))
+
+
+def normalize_scope(content: str, scope: str) -> str:
+    """Laptop/hardware facts about the user are global even when the extractor says notebook/project.
+    Lab servers / project paths stay where they are."""
+    if scope in ("notebook", "project") and _PERSONAL_HW.search(content or "") and not _PROJECT_HINT.search(content or ""):
+        return "user"
+    return scope
 
 
 def parse_candidates(text: str) -> list[dict[str, Any]]:

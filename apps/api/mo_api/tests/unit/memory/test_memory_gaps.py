@@ -111,3 +111,46 @@ def test_extractor_does_not_repropose_reverted_or_rejected(svc):
     assert again == []
     # a plain delete (memory page) is not a veto, and manual remember still works
     assert svc.remember("用户希望回答时先给结论再展开。").op in ("add", "update", "noop")
+
+
+@pytest.mark.parametrize("content,scope,expected", [
+    ("用户的笔记本电脑内存只有 16GB。", "notebook", "user"),
+    ("用户的电脑只有 CPU，没有 GPU。", "project", "user"),
+    ("用户使用 macOS 笔记本电脑写代码。", "notebook", "user"),
+    ("实验室服务器有 4 张 GPU，路径 /data/exp。", "project", "project"),
+    ("本笔记本研究图神经网络的过平滑问题。", "notebook", "notebook"),
+    ("项目数据集放在 data/cora 目录。", "project", "project"),
+])
+def test_laptop_is_user_scope_not_notebook(content, scope, expected):
+    from mo_api.memory.service import normalize_scope
+    assert normalize_scope(content, scope) == expected
+
+
+def test_laptop_candidate_becomes_global_proposal(svc):
+    rs = svc.apply_candidates([{"content": "用户的笔记本电脑内存只有 16GB。", "scope": "notebook"}],
+                              scope_id="c1", source_ref="conversation:c1", confirm_user=True)
+    assert rs[0].op == "propose" and rs[0].item["scope"] == "user"
+
+
+@pytest.mark.parametrize("content", [
+    "本次对话口令为「青松-2048-晨雾」。", "用户今天的验证码是 384920。", "临时令牌 abc123 用于本次登录。",
+    "会议号 845 220 113。", "The passphrase is blue-whale-7341.", "取件码 6-2-3011。",
+])
+def test_ephemeral_values_are_never_memories(svc, content):
+    from mo_api.memory.service import is_ephemeral
+    assert is_ephemeral(content)
+    for scope in ("user", "notebook", "project"):
+        assert svc.apply_candidates([{"content": content, "scope": scope}], scope_id="c1", confirm_user=True) == []
+    assert svc.list(status="proposed") == [] and svc.list() == []
+
+
+@pytest.mark.parametrize("content", ["用户希望回答时先给结论再展开。", "用户写图模型代码只用 PyTorch Geometric。",
+                                     "用户的导师要求实验结果保留三位小数。"])
+def test_durable_preferences_are_not_ephemeral(content):
+    from mo_api.memory.service import is_ephemeral
+    assert not is_ephemeral(content)
+
+
+def test_extract_instruction_has_scope_and_ephemeral_rules():
+    from mo_api.memory.service import EXTRACT_INSTRUCTION
+    assert "笔记本电脑" in EXTRACT_INSTRUCTION and "口令" in EXTRACT_INSTRUCTION
