@@ -107,7 +107,7 @@ export const ACTIVE: ReproStatus[] = ['pending', 'preparing', 'running']
 export function useReproRuns() {
   return useQuery({
     queryKey: reproKeys.list(),
-    queryFn: () => api<{ workspace_root_configured: boolean; items: ReproRun[] }>('/repro/runs'),
+    queryFn: () => api<{ workspace_root_configured: boolean; workspace_root?: { configured: string | null; effective: string | null; fallback: boolean; note: string | null }; items: ReproRun[] }>('/repro/runs'),
     refetchInterval: (q) => (q.state.data?.items.some((r) => ACTIVE.includes(r.status)) ? 3_000 : false),
   })
 }

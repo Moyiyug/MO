@@ -277,6 +277,13 @@ def capability_report() -> Capability:
         from .windows import self_probe
 
         ok, why = self_probe()
+        try:
+            from ..workspace_root import resolve as _root
+
+            if _root().note:
+                notes.append(_root().note)
+        except Exception:  # noqa: BLE001
+            pass
         if ok:
             notes.append("Windows restricted-token backend is best effort; reads unconfined, "
                          "hard links ungoverned")

@@ -53,23 +53,91 @@ def probe_argv(root: str, shell_argv_prefix: Sequence[str] | None) -> list[str]:
     return launcher_argv("workspace-write", [root], child)
 
 
-def self_probe(timeout_s: float = 30.0, run=subprocess.run, shell=None) -> tuple[bool, str]:
-    """Run the launcher once like a real call and cache the verdict (with stderr for the UI)."""
+def _decode(data: bytes | None) -> str:
+    """icacls / launcher text on zh-CN Windows is OEM/ANSI (cp936), not UTF-8."""
+    from .platform import decode_output
+
+    return " ".join(decode_output(data or b"", "windows", None).split())
+
+
+_labelable: dict[str, tuple[bool, str]] = {}
+
+
+def root_labelable(root: str, run=subprocess.run) -> tuple[bool, str]:
+    """Can *this* token set a Low mandatory label under ``root``? Creates ``root`` if needed,
+    labels a fresh child dir with the same icacls call the launcher uses, then removes it.
+    (The old probe labelled a %TEMP% dir, where the user has Full control, and reported the
+    backend available while every real workspace on D: failed with 拒绝访问.)"""
+    key = os.path.normcase(os.path.abspath(root))
+    if key in _labelable:
+        return _labelable[key]
+    import shutil as _sh
+    import uuid
+
+    probe = os.path.join(root, f".mo-label-probe-{uuid.uuid4().hex[:8]}")
+    try:
+        os.makedirs(probe, exist_ok=True)
+    except OSError as exc:
+        res = (False, f"cannot create {root}: {exc}")
+    else:
+        try:
+            r = run(["icacls", probe, "/setintegritylevel", "(OI)(CI)low"], capture_output=True, timeout=30)
+            detail = " ".join(x for x in (_decode(r.stderr), _decode(r.stdout)) if x)
+            res = (r.returncode == 0, "ok" if r.returncode == 0 else f"icacls exit {r.returncode}: {detail}".strip())
+        except Exception as exc:  # noqa: BLE001
+            res = (False, f"{type(exc).__name__}: {exc}")
+        finally:
+            _sh.rmtree(probe, ignore_errors=True)
+    _labelable[key] = res
+    return res
+
+
+def reset_probe() -> None:
+    global _probe
+    _probe = None
+    _labelable.clear()
+
+
+def _probe_root() -> str | None:
+    try:
+        from ..workspace_root import effective_root
+
+        root = effective_root()
+        return str(root) if root else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def self_probe(timeout_s: float = 30.0, run=subprocess.run, shell=None, root: str | None = None) -> tuple[bool, str]:
+    """Run the launcher once like a real call and cache the verdict (with stderr for the UI).
+    Probes inside the *effective workspace root* (a fresh subdirectory, removed afterwards),
+    falling back to a temp dir only when no root is configured at all."""
     global _probe
     if _probe is None:
+        import shutil as _sh
         import tempfile
+        import uuid
 
         if shell is None:
             from .platform import select_shell
             spec = select_shell("windows")
             shell = spec.argv_prefix if spec else None
+        base = root if root is not None else _probe_root()
         try:
-            with tempfile.TemporaryDirectory(prefix="mo-probe-") as root:
-                r = run(probe_argv(root, shell), capture_output=True, timeout=timeout_s, cwd=root)
-                err = (r.stderr or b"").decode("utf-8", "replace").strip()
-                wrote = os.path.exists(os.path.join(root, "probe.txt"))
+            if base:
+                os.makedirs(base, exist_ok=True)
+                d = os.path.join(base, f".mo-probe-{uuid.uuid4().hex[:8]}")
+                os.makedirs(d)
+            else:
+                d = tempfile.mkdtemp(prefix="mo-probe-")
+            try:
+                r = run(probe_argv(d, shell), capture_output=True, timeout=timeout_s, cwd=d)
+                err = _decode(r.stderr)
+                wrote = os.path.exists(os.path.join(d, "probe.txt"))
                 ok = r.returncode == 0 and wrote
                 _probe = (ok, err or (f"exit {r.returncode}" + ("" if wrote else ", probe file not written")))
+            finally:
+                _sh.rmtree(d, ignore_errors=True)
         except Exception as exc:  # noqa: BLE001
             _probe = (False, f"{type(exc).__name__}: {exc}")
     return _probe

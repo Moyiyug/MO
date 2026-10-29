@@ -101,11 +101,24 @@ def _bind():  # pragma: no cover - Windows only
     return k32, adv
 
 
-def _label(roots: list[str], level: str) -> str | None:
+def _text(data: bytes | None) -> str:
+    """icacls speaks the OEM/ANSI code page (cp936 on zh-CN), not UTF-8."""
+    data = data or b""
+    for enc in ("utf-8", "oem", "mbcs", "cp936"):
+        try:
+            return " ".join(data.decode(enc).split())
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return " ".join(data.decode("utf-8", "replace").split())
+
+
+def _label(roots: list[str], level: str, run=subprocess.run) -> tuple[str, str] | None:
+    """Label each root; on failure return (root, icacls exit code + stderr/stdout)."""
     for root in roots:
-        r = subprocess.run(["icacls", root, "/setintegritylevel", f"(OI)(CI){level}"], capture_output=True)
+        r = run(["icacls", root, "/setintegritylevel", f"(OI)(CI){level}"], capture_output=True)
         if r.returncode != 0:
-            return root
+            detail = " | ".join(x for x in (_text(r.stderr), _text(r.stdout)) if x)
+            return root, f"icacls exit {r.returncode}" + (f": {detail}" if detail else "")
     return None
 
 
@@ -260,7 +273,8 @@ def main() -> int:  # pragma: no cover - Windows only
         bad = _label(roots, "low")
         if bad:
             _restore_labels(orig)
-            return _fatal(f"cannot label {bad} low-integrity")
+            return _fatal(f"cannot label {bad[0]} low-integrity ({bad[1]}); the current user needs "
+                          "Full control there (e.g. a folder under %LOCALAPPDATA%)")
 
     si = STARTUPINFOW()
     si.cb = ctypes.sizeof(si)

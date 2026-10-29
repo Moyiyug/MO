@@ -284,8 +284,11 @@ def create_app() -> FastAPI:
         def kernel_runs() -> dict:
             from .kernel.runs import get_run_service, workspace_root
 
+            from .kernel.workspace_root import resolve as _root_info
+
             svc = get_run_service()
             return {"workspace_root_configured": workspace_root() is not None,
+                    "workspace_root": _root_info().to_dict(),
                     "workspaces": svc.list_workspaces(),
                     "items": [r.to_dict() for r in sorted(svc.runs.values(), key=lambda r: -r.started)]}
 

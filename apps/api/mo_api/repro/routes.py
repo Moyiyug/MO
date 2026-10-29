@@ -18,8 +18,10 @@ def _err(exc: ReproError, status: int = 400) -> JSONResponse:
 @router.get("/runs")
 def list_runs() -> dict:
     from ..kernel.runs import workspace_root
+    from ..kernel.workspace_root import resolve
 
-    return {"workspace_root_configured": workspace_root() is not None, "items": get_repro_service().list()}
+    return {"workspace_root_configured": workspace_root() is not None, "workspace_root": resolve().to_dict(),
+            "items": get_repro_service().list()}
 
 
 @router.post("/runs")

@@ -53,6 +53,7 @@ export function ReproHome() {
           </div>
           {create.error ? <p className="repro-err">{String(create.error)}</p> : null}
           {runs.data && !runs.data.workspace_root_configured ? <p className="repro-err">未配置 MO_KERNEL_WORKSPACE_ROOT，无法创建复现工作区。</p> : null}
+          {runs.data?.workspace_root?.note ? <p className="repro-err" data-testid="repro-root-note">{runs.data.workspace_root.note}</p> : null}
           <div className="flex justify-end">
             <button type="submit" className="m3-btn m3-btn--filled" disabled={create.isPending || !form.repo_url.trim()} data-testid="repro-start">
               <Wrench aria-hidden className="size-4" />开始复现

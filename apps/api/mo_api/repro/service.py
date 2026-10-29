@@ -61,8 +61,10 @@ MEMORY_HOOKS: list[Callable[[dict], None]] = []
 
 
 def workspace_root() -> Path | None:
-    raw = os.environ.get("MO_KERNEL_WORKSPACE_ROOT", "").strip()
-    return Path(raw).resolve() if raw else None
+    """Effective root (Windows: user-owned fallback when the configured root cannot be labelled)."""
+    from ..kernel.workspace_root import effective_root
+
+    return effective_root()
 
 
 class ReproError(ValueError):
