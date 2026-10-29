@@ -33,7 +33,7 @@ async def run_confined(argv: list[str], policy: SandboxPolicy, provider: Sandbox
     spawn = argv
     os_name = current_os()
     # Minimal environment: API keys / tokens in the server env never reach the command.
-    merged_env = {**child_env(dict(os.environ), os_name), **(env or {})}
+    merged_env = {**child_env(dict(os.environ), os_name), **_tool_caches(policy.workspace_root, os_name), **(env or {})}
     if policy.confined:
         try:
             confined = provider.confine(argv, policy)
@@ -78,6 +78,25 @@ async def run_confined(argv: list[str], policy: SandboxPolicy, provider: Sandbox
     return ExecResult(code, stdout, stderr, outcome, detail,
                       confined.enforcement if confined else None,
                       confined.backend if confined else None, policy.mode)
+
+
+def _tool_caches(root: str, os_name: str) -> dict[str, str]:
+    """Defaults for every sandbox entry point (callers' env wins): package-manager caches inside
+    the writable workspace. On Windows the Low-integrity child cannot write %LOCALAPPDATA%\\uv
+    (`uv venv` -> os error 5, confirmed on a real Windows 11 box) nor the profile %TEMP%."""
+    if not root:
+        return {}
+    j = (lambda *p: "\\".join((root.rstrip("\\/"), *p))) if os_name == "windows" else (lambda *p: os.path.join(root, *p))
+    out = {"UV_CACHE_DIR": j(".cache", "uv"), "UV_PYTHON_INSTALL_DIR": j(".cache", "uv-python"),
+           "PIP_CACHE_DIR": j(".cache", "pip")}
+    if os_name == "windows":
+        tmp = j(".cache", "tmp")
+        try:
+            os.makedirs(tmp, exist_ok=True)
+        except OSError:
+            pass
+        out.update(TEMP=tmp, TMP=tmp, UV_TOOL_DIR=j(".cache", "uv-tools"), UV_PYTHON_BIN_DIR=j(".cache", "uv-bin"))
+    return out
 
 
 class _ThreadTimeout(Exception):

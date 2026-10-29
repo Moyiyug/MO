@@ -349,3 +349,31 @@ def test_runner_works_on_selector_loop_via_threads(tmp_path, monkeypatch):
         loop.run_until_complete(scenario())
     finally:
         loop.close()
+
+
+def test_tool_caches_default_into_workspace_and_caller_env_wins(tmp_path):
+    from mo_api.kernel.sandbox.runner import _tool_caches
+
+    w = _tool_caches("C:\\ws", "windows")
+    assert w["UV_CACHE_DIR"] == "C:\\ws\\.cache\\uv" and w["TEMP"] == "C:\\ws\\.cache\\tmp"
+    lx = _tool_caches(str(tmp_path), "linux")
+    assert lx["UV_CACHE_DIR"] == str(tmp_path / ".cache" / "uv") and "TEMP" not in lx
+
+
+async def test_run_confined_passes_uv_cache(tmp_path):
+    res = await run_confined(["bash", "-c", "echo $UV_CACHE_DIR"], SandboxPolicy("danger-full-access", str(tmp_path)),
+                             SandboxProvider([]))
+    assert res.stdout.strip() == str(tmp_path / ".cache" / "uv")
+
+
+def test_uv_python_mirror_host_allowed():
+    from mo_api.kernel.permissions.network import host_allowed
+
+    assert host_allowed("releases.astral.sh") and host_allowed("release-assets.githubusercontent.com")
+
+
+def test_probe_reports_real_shell_kind(monkeypatch):
+    from mo_api.repro import probe as pr
+
+    monkeypatch.setattr(P, "select_shell", lambda os_name: P.ShellSpec("powershell", ("powershell.exe", "-Command", "")))
+    assert pr._shell_kind(True) == "powershell"
