@@ -65,7 +65,7 @@ function Timeline({ run }: { run: ReproRun }) {
 }
 
 function ToolCall({ call }: { call: { id: string; name: string; args: string; result?: string } }) {
-  const isCmd = call.name === 'run_and_verify' || call.name === 'bash'
+  const isCmd = call.name === 'run_and_verify' || call.name === 'bash' || call.name === 'pwsh'
   const summary = argSummary(call.name, call.args)
   const outcome = callOutcome(call.result)
   const err = outcome === 'failed' ? callError(call.result) : ''

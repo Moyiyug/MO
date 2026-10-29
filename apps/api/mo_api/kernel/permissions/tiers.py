@@ -38,9 +38,11 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule("bash", "deny", "*mkfs*", "拒绝格式化磁盘"),
     Rule("bash", "deny", "*:(){*", "拒绝 fork 炸弹"),
     Rule("bash", "ask", "*sudo *", "sudo 提权需要你明确确认"),
+    Rule("bash", "deny", "*Format-Volume*", "拒绝格式化磁盘"),
+    Rule("bash", "ask", "*-Verb*RunAs*", "以管理员身份运行需要你明确确认"),
 )
 # Tools that run a shell command under another name (e.g. repro run_and_verify) get the same rules.
-SHELL_TOOLS = ("bash", "run_and_verify")
+SHELL_TOOLS = ("bash", "pwsh", "run_and_verify")
 DEFAULT_RULES = tuple(Rule(t, r.decision, r.match, r.reason) for r in DEFAULT_RULES for t in SHELL_TOOLS)
 
 

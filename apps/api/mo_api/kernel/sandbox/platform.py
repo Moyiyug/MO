@@ -105,6 +105,12 @@ def select_shell(os_name: OS, which=shutil.which, probe=None) -> ShellSpec | Non
     if os_name == "windows":
         for exe, kind in (("pwsh", "pwsh"), ("powershell", "powershell")):
             path = which(exe)
+            if kind == "pwsh" and (path is None or is_app_alias(path)):
+                # dsh resolve order: the machine-wide PowerShell 7 install even when it is not on PATH
+                pf = os.environ.get("ProgramFiles") or os.environ.get("PROGRAMFILES") or "C:\\Program Files"
+                cand = ntpath.join(pf, "PowerShell", "7", "pwsh.exe")
+                if os.path.isfile(cand):
+                    path = cand
             if path and is_app_alias(path):
                 # Store/winget pwsh is a WindowsApps app-execution alias (0-byte reparse point):
                 # CreateProcessAsUser with the restricted Low-integrity token cannot launch it,

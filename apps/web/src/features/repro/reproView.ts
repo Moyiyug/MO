@@ -22,7 +22,7 @@ export const TOOL_ZH: Record<string, string> = {
   repro_stage: '进入阶段', load_skill: '加载技能', env_probe: '探测环境', repo_plan: '分析仓库', dep_resolve: '解析依赖',
   classify_error: '诊断错误', run_and_verify: '执行并验证', fetch_asset: '下载资源', paper_numbers: '提取论文数值',
   compare_results: '对照结果', repro_report: '生成报告', ask_user: '向你提问', fix_log: '记录修复',
-  bash: '执行命令', read: '读取文件', write: '写入文件', edit: '修改文件', grep: '搜索内容', glob: '列出文件',
+  bash: '执行命令', pwsh: '执行命令', read: '读取文件', write: '写入文件', edit: '修改文件', grep: '搜索内容', glob: '列出文件',
 }
 
 export type StageState = 'done' | 'failed' | 'warn' | 'active' | 'todo' | 'skipped'

@@ -40,8 +40,20 @@ def _payload(res: ExecResult, *, escalated_from: str | None = None) -> dict:
     return out
 
 
+class PwshArgs(BashArgs):
+    command: str = Field(description="PowerShell command (native PowerShell syntax, not bash)")
+
+
 async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
-    out = await _bash(ctx, args)
+    return await _shell_handler(ctx, args, "bash")
+
+
+async def pwsh_handler(ctx: ToolContext, args: BashArgs) -> dict:
+    return await _shell_handler(ctx, args, "pwsh")
+
+
+async def _shell_handler(ctx: ToolContext, args: BashArgs, tool: str) -> dict:
+    out = await _bash(ctx, args, tool)
     shell = select_shell(current_os())
     if shell is not None and shell.kind in ("pwsh", "powershell") and isinstance(out, dict):
         _, notes = ps_rewrite(shell, args.command)
@@ -51,7 +63,7 @@ async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
     return out
 
 
-async def _bash(ctx: ToolContext, args: BashArgs) -> dict:
+async def _bash(ctx: ToolContext, args: BashArgs, tool: str = "bash") -> dict:
     state: SessionSandboxState | None = ctx.services.get("sandbox_state")
     provider: SandboxProvider | None = ctx.services.get("sandbox_provider")
     if state is None or provider is None:
@@ -101,7 +113,7 @@ async def _bash(ctx: ToolContext, args: BashArgs) -> dict:
             payload["network_blocked"] = blocked
             return payload
         outcome = await approvals.request(ApprovalRequest(
-            ctx.session_id, "bash", ctx.call_id,
+            ctx.session_id, tool, ctx.call_id,
             f"网络白名单拦截了：{'、'.join(blocked)}。是否仅本次放行这些主机并重试？",
             "escalation", {"network": blocked, "command": args.command}))
         if outcome == "allowed-once":
@@ -128,7 +140,7 @@ async def _bash(ctx: ToolContext, args: BashArgs) -> dict:
     if approvals is None or wider == policy.mode:
         return _payload(res)
     outcome = await approvals.request(ApprovalRequest(
-        ctx.session_id, "bash", ctx.call_id,
+        ctx.session_id, tool, ctx.call_id,
         f"沙箱（{_MODE_ZH.get(policy.mode, policy.mode)}）拦截了这条命令：{res.detail}。是否仅本次以「{_MODE_ZH.get(wider, wider)}」权限重试？",
         "escalation", {"from": policy.mode, "to": wider, "command": args.command}))
     if outcome != "allowed-once":
@@ -163,3 +175,40 @@ BASH_TOOL = ToolSpec(
     "$HOME; a force-killed or timed-out command reports exit code 1, which means interrupted, "
     "not a command failure. A sandbox denial is policy: do not retry the same effect another way.",
     BashArgs, bash_handler, effect="exec", timeout_s=1900, spill_chars=12_000)
+
+
+def pwsh_description(version: str = "") -> str:
+    """dsh tool-pwsh contract in MO's words: the model writes native PowerShell."""
+    host = ("PowerShell 7" if version and not version.startswith("5") else "Windows PowerShell 5.1")
+    tips = ("5.1: no `&&`/`||` (use `; if ($?) { ... }`), `>` writes UTF-16 (use "
+            "`| Out-File -Encoding utf8`), `curl`/`ls` are aliases of Invoke-WebRequest/Get-ChildItem "
+            "(use `curl.exe`, `Get-ChildItem -Force`). "
+            if host.endswith("5.1") else
+            "`&&`/`||` work; `>` writes UTF-8. ")
+    return (f"Run a {host} command (`-NoProfile -Command`) in the workspace sandbox and return its "
+            "stdout/stderr and exit code. Write native PowerShell, not bash: cmdlets such as "
+            "Get-ChildItem, Get-Content, Select-String, Test-Path, New-Item -ItemType Directory -Force; "
+            "native paths (C:\\...), environment variables as $env:NAME. " + tips +
+            "Each call is a fresh process. Native programs (python, uv, git) run directly; their "
+            "stderr is captured separately, so warnings on stderr are not failures - judge by the exit "
+            "code. A force-killed or timed-out command reports exit code 1, which means interrupted, "
+            "not a command failure. Never assign automatic variables such as $HOME. Writes outside the "
+            "workspace are blocked; a sandbox denial is policy: do not retry the same effect another "
+            "way (a blocked command may be retried once with wider access after the user approves).")
+
+
+def make_pwsh_tool(version: str = "") -> ToolSpec:
+    return ToolSpec("pwsh", pwsh_description(version), PwshArgs, pwsh_handler, effect="exec",
+                    timeout_s=1900, spill_chars=12_000)
+
+
+def shell_tool(os_name=None, shell=None) -> ToolSpec:
+    """The command tool for this host (dsh: bash on POSIX, a native pwsh tool on Windows).
+    The bash-dialect rewrites in ``ps_rewrite`` stay underneath as a fallback."""
+    os_name = os_name or current_os()
+    if os_name != "windows":
+        return BASH_TOOL
+    shell = shell if shell is not None else select_shell(os_name)
+    if shell is None or shell.kind not in ("pwsh", "powershell"):
+        return BASH_TOOL
+    return make_pwsh_tool(shell.version or ("5.1" if shell.kind == "powershell" else "7.0"))

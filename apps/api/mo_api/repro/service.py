@@ -29,7 +29,7 @@ from ..kernel.messages import Usage
 from ..kernel.session.model import AgentSession
 from ..kernel.session.store import SessionStore
 from ..kernel.subscribers import SessionLogger
-from ..kernel.tools.builtin.bash import BASH_TOOL
+from ..kernel.tools.builtin.bash import shell_tool
 from ..kernel.tools.builtin.files import EDIT_TOOL, GLOB_TOOL, GREP_TOOL, READ_TOOL, WRITE_TOOL
 from ..kernel.tools.registry import ToolSet
 from ..kernel.tools.schema import ToolError, ToolSpec
@@ -99,14 +99,14 @@ def _refused(run: "ReproRun") -> None:
         run.control.token.cancel("doom_loop")
 
 
-_CMD_TOOLS = ("run_and_verify", "bash")
+_CMD_TOOLS = ("run_and_verify", "bash", "pwsh")
 _NOT_COUNTED = ("ASK_SCALE_FIRST", "BACKGROUND_UNSUPPORTED", "CREDENTIAL_MISSING")
 
 
 def _cmd_key(name: str, args) -> tuple[str, str]:
     """(key, display command) for a command tool. Keyed on what actually runs (cmd + cwd),
     not purpose/timeout wording the model rephrases."""
-    if name == "bash":
+    if name in ("bash", "pwsh"):
         cmd = getattr(args, "command", "") or ""
         return "bash" + json.dumps(" ".join(cmd.split()), ensure_ascii=False), cmd
     cwd = (getattr(args, "cwd", ".") or ".").strip().replace("\\", "/").rstrip("/") or "."
@@ -199,14 +199,14 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
                     run._repeat[key] = prev + 1
                     errs[key] = (f"{code}: {getattr(exc, 'message', exc)}" if code
                                  else f"{type(exc).__name__}: {exc}")[-300:]
-                    if spec.name == "bash":  # run_and_verify closes its own step
+                    if spec.name in ("bash", "pwsh"):  # run_and_verify closes its own step
                         from ..kernel.loop import infra_error
 
                         msg = getattr(exc, "message", None) or (infra_error(exc).message if isinstance(exc, Exception)
                                                                  else type(exc).__name__)
-                        _failed_step(run, "bash", cmd, code or type(exc).__name__, msg, getattr(args, "description", ""))
+                        _failed_step(run, spec.name, cmd, code or type(exc).__name__, msg, getattr(args, "description", ""))
                 raise
-            if spec.name == "bash":  # identical successful reads still refuse on the 3rd call
+            if spec.name in ("bash", "pwsh"):  # identical successful reads still refuse on the 3rd call
                 run._repeat[key] = prev + 1
                 errs.pop(key, None)
                 return out
@@ -633,10 +633,12 @@ class ReproService:
             from ..kernel.provider import GatewayProvider
 
             provider = GatewayProvider(get_model_gateway())
-        tools = tuple(_guard_repeats(t, run) for t in (READ_TOOL, GREP_TOOL, GLOB_TOOL, BASH_TOOL, WRITE_TOOL, EDIT_TOOL,
+        sh = shell_tool()
+        tools = tuple(_guard_repeats(t, run) for t in (READ_TOOL, GREP_TOOL, GLOB_TOOL, sh, WRITE_TOOL, EDIT_TOOL,
                                                       *repro_tools()))
         ws = str(run.workspace)
-        session = AgentSession(system_prompt=SYSTEM, profile="repro-engineer", workspace=ws,
+        session = AgentSession(system_prompt=SYSTEM if sh.name == "bash" else SYSTEM.replace("Use bash only", "Use pwsh only"),
+                               profile="repro-engineer", workspace=ws,
                                toolset=ToolSet.of(tools), artifact_dir=run.workspace / ".mo" / "spill")
         hooks = HookBus()
         hooks.on("*", SessionLogger(store or SessionStore()))

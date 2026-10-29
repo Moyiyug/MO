@@ -18,7 +18,7 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 const TOOL_LABEL: Record<string, string> = {
-  run_and_verify: '执行并验证', fetch_asset: '下载资源', bash: '执行命令', write: '写入文件', edit: '修改文件', read: '读取文件', grep: '搜索内容', glob: '列出文件',
+  run_and_verify: '执行并验证', fetch_asset: '下载资源', bash: '执行命令', pwsh: '执行命令', write: '写入文件', edit: '修改文件', read: '读取文件', grep: '搜索内容', glob: '列出文件',
 }
 
 const ARG_LABEL: Record<string, string> = {

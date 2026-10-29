@@ -24,7 +24,7 @@ from .messages import Usage
 from .session.model import AgentSession
 from .session.store import SessionStore
 from .subscribers import SessionLogger
-from .tools.builtin.bash import BASH_TOOL
+from .tools.builtin.bash import shell_tool
 from .tools.builtin.files import GLOB_TOOL, GREP_TOOL, READ_TOOL, WRITE_TOOL
 from .tools.registry import ToolSet
 
@@ -110,8 +110,9 @@ class RunService:
             provider = GatewayProvider(get_model_gateway())
         child_tools = (READ_TOOL, GREP_TOOL, GLOB_TOOL)
         child_limits = Limits(max_steps=10, max_cost_usd=0.02)
-        session = AgentSession(system_prompt=SYSTEM, profile="kernel-run", workspace=str(path),
-                               toolset=ToolSet.of((READ_TOOL, GREP_TOOL, GLOB_TOOL, BASH_TOOL, WRITE_TOOL,
+        sh = shell_tool()
+        session = AgentSession(system_prompt=SYSTEM.replace("use bash", f"use {sh.name}"), profile="kernel-run", workspace=str(path),
+                               toolset=ToolSet.of((READ_TOOL, GREP_TOOL, GLOB_TOOL, sh, WRITE_TOOL,
                                                    task_tool(tools=child_tools, limits=child_limits))))
         hooks = HookBus()
         hooks.on("*", SessionLogger(store or SessionStore()))
