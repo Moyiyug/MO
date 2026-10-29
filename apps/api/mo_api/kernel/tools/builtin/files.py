@@ -14,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ...textio import decode_bytes
 from ..schema import ToolContext, ToolError, ToolSpec
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__"}
@@ -45,7 +46,11 @@ def _check_write(ctx: ToolContext) -> None:
 
 def _is_binary(path: Path) -> bool:
     with path.open("rb") as fh:
-        return b"\0" in fh.read(8192)
+        head = fh.read(8192)
+    if b"\0" not in head:
+        return False
+    # UTF-16 text (PowerShell 5.1 `>` / Tee-Object logs) is NUL-heavy but not binary
+    return "\0" in decode_bytes(head[: len(head) // 2 * 2]) or decode_bytes(head) == head.decode("utf-8", "replace")
 
 
 def _walk(base: Path):
@@ -67,7 +72,7 @@ async def _read(ctx: ToolContext, a: ReadArgs) -> str:
         raise ToolError("NOT_FOUND", f"No such file: {a.path}")
     if _is_binary(p):
         raise ToolError("BINARY_FILE", f"{a.path} is binary")
-    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = decode_bytes(p.read_bytes()).splitlines()
     chunk = lines[a.offset - 1:a.offset - 1 + a.limit]
     return "\n".join(f"{a.offset + i}\t{line}" for i, line in enumerate(chunk))
 
@@ -97,7 +102,7 @@ async def _edit(ctx: ToolContext, a: EditArgs) -> dict:
     p = _resolve(ctx, a.path)
     if not p.is_file():
         raise ToolError("NOT_FOUND", f"No such file: {a.path}")
-    text = p.read_text(encoding="utf-8")
+    text = decode_bytes(p.read_bytes(), "strict")  # BOM / UTF-16 (PS 5.1) aware; written back as UTF-8
     count = text.count(a.old_string)
     if count == 0:
         raise ToolError("NO_MATCH", "old_string not found", resolution="Read the file and copy the exact text")
@@ -129,7 +134,7 @@ async def _grep(ctx: ToolContext, a: GrepArgs) -> list[str]:
         try:
             if _is_binary(f):
                 continue
-            for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for n, line in enumerate(decode_bytes(f.read_bytes()).splitlines(), 1):
                 if rx.search(line):
                     out.append(f"{f.relative_to(root).as_posix()}:{n}:{line[:400]}")
                     if len(out) >= a.max_results:

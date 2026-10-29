@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from ..kernel.permissions.approvals import ApprovalRequest
 from ..kernel.tools.builtin.bash import BashArgs, bash_handler
 from ..kernel.tools.schema import ToolContext, ToolError, ToolSpec
+from ..kernel.textio import clean_ps_noise
 from . import compare as cmp
 from . import errors, planner, probe
 from .flow import STAGE_ZH, STAGES, Evidence, FlowError
@@ -190,6 +191,34 @@ _UV_VENV_HINT_WIN = ("uv venv 失败（Windows）：不要原样重跑。先 `uv
                      ".venv\\Scripts\\python.exe；若需下载 python 而网络被拦，看 network_blocked 或 ask_user。")
 
 
+_DIR_MISSING = re.compile(r"DirectoryNotFoundException|Could not find a part of the path", re.I)
+# `> f`, `>> f`, `2> f`, `| tee [-a] f`, `Tee-Object [-FilePath] f`, `Out-File [-FilePath] f`
+_REDIRECT_TARGETS = re.compile(
+    r"(?:(?<![>&\d])\d?>>?(?!&)\s*|\|\s*tee\s+(?:-a\s+)?|\b(?:Tee-Object|Out-File)\s+(?:-(?:File)?Path\s+|-Append\s+)*)"
+    r"(\"[^\"]+\"|'[^']+'|[^\s;|&)]+)", re.I)
+
+
+def _ensure_redirect_dirs(ws: Path, cwd: Path, cmd: str) -> list[str]:
+    """Create missing parent dirs of relative redirect targets inside the workspace (runs/…).
+    5.1's Tee-Object into a missing runs/x dir fails with DirectoryNotFoundException after the
+    whole run already went by."""
+    made = []
+    for m in _REDIRECT_TARGETS.finditer(cmd):
+        target = m.group(1).strip("\"'")
+        if not target or target.startswith(("$", "-", "&")) or target.lower() in ("nul", "/dev/null", "$null") \
+                or os.path.isabs(target) or ":" in target:
+            continue
+        parent = (cwd / target.replace("\\", "/")).parent
+        try:
+            parent.resolve().relative_to(ws.resolve())
+        except ValueError:
+            continue
+        if not parent.exists():
+            parent.mkdir(parents=True, exist_ok=True)
+            made.append(os.path.relpath(parent, ws).replace("\\", "/"))
+    return made
+
+
 async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     run = _run(ctx)
     ws = Path(ctx.workspace or ".")
@@ -234,6 +263,8 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         command = a.cmd if rel == "." else f"Set-Location -LiteralPath '{rel}'; {a.cmd}"
     else:
         command = a.cmd if rel == "." else f"cd '{rel}' && {a.cmd}"
+    for made in _ensure_redirect_dirs(ws, cwd, a.cmd):
+        notes.append(f"重定向目标目录不存在，已自动创建：{made}")
     step = run.begin_step("command", a.cmd, a.purpose)
     try:
         result = await bash_handler(ctx, BashArgs(command=command, timeout_s=a.timeout_s))
@@ -248,6 +279,11 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
                      checks={}, metrics={}, tail=tail[-1500:], diagnosis=None)
         raise
     out_text = (result.get("stdout") or "") + "\n" + (result.get("stderr") or "")
+    # PS 5.1 under 2>&1 interleaves ErrorRecord noise ("python : ...", "At line:", "+ ~~~");
+    # match against raw and cleaned text so a correct pattern is never defeated by it.
+    texts = [out_text, clean_ps_noise(out_text)] if run.flow.os_name == "windows" else [out_text]
+    if result.get("note"):
+        notes.append(result["note"])
     checks: dict[str, Any] = {}
     exit_code = result.get("exit_code")
     ok = result.get("outcome") == "ok" or (result.get("outcome") == "failed" and a.expect.exit_code not in (None, 0))
@@ -259,10 +295,12 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         checks[f"file:{f}"] = _inside(ws, f).exists() if not os.path.isabs(f) else False
     if a.expect.regex:
         try:
-            checks["regex"] = re.search(a.expect.regex, out_text, re.M) is not None
+            checks["regex"] = any(re.search(a.expect.regex, t, re.M) for t in texts)
         except re.error as exc:
             raise ToolError("BAD_REGEX", str(exc), retryable=True)
-    metrics = _metrics(out_text, a.expect.metrics)
+    metrics = {}
+    for t in texts:
+        metrics = {**_metrics(t, a.expect.metrics), **metrics}
     for m in a.expect.metrics:
         checks[f"metric:{m}"] = m in metrics
     verified = bool(checks) and all(checks.values()) and ok is not None
@@ -284,6 +322,16 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
                      "多数仓库按 README 从根目录运行：去掉 cwd/开头的 cd，用参数或重定向把输出写到 runs/ 下")
     if not verified and run.flow.os_name == "windows" and "&&" in a.cmd and "token '&&'" in out_text.replace('"', "'"):
         notes.append("Windows PowerShell 5.1 不支持 `&&`：改用 `;` 分隔，或 `cmd1; if ($?) { cmd2 }`")
+    if not verified and _DIR_MISSING.search(out_text):
+        notes.append("重定向/输出文件的父目录不存在（DirectoryNotFoundException）：先 `New-Item -ItemType Directory -Force runs\\xxx`"
+                     "（bash: `mkdir -p`），或把输出写到已存在的目录")
+    if not verified and exit_code == 0 and result.get("outcome") == "ok":
+        failed = [k for k, v in checks.items() if not v]
+        payload["unverified_success"] = True
+        notes.append(f"命令本身成功（exit 0），没通过的是验证条件 {failed}：不要原样重跑。"
+                     "看 stdout_tail 里真实的输出格式，修正 expect.regex / expect.metrics / expect.files 后再验证"
+                     "（例如 `Test set results: loss= 0.7166 accuracy= 0.8340` 用 metrics=['accuracy']）；"
+                     "日志若在文件里，用 read 读（UTF-16/BOM 会自动解码）")
     if not verified and _UV_VENV.search(a.cmd):
         notes.append(_UV_VENV_HINT_WIN if run.flow.os_name == "windows" else _UV_VENV_HINT)
     if notes:
