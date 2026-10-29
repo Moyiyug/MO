@@ -72,6 +72,20 @@ class HistoryCompactor:
             return None
         return start, SUMMARY_PREFIX + entry.summary
 
+    def history(self, session_id: str) -> list[dict[str, Any]]:
+        """Every successful business compaction (for the chat's 查看摘要 dividers)."""
+        out: list[dict[str, Any]] = []
+        try:
+            for ev in self.store.read(session_id):
+                p = ev.get("payload") or {}
+                if ev.get("type") == "compaction/end" and p.get("scope") == "business" and p.get("ok"):
+                    out.append({"cut_message_id": p["cut_message_id"], "summary": p["summary"],
+                                "manual": bool(p.get("manual")), "at": ev.get("ts"),
+                                "pressure_before": p.get("pressure_before"), "pressure_after": p.get("pressure_after")})
+        except ValueError:
+            return []
+        return out
+
     # ---- compaction ---------------------------------------------------------------------
     def select_cut(self, db_messages: list[Any], start: int, current_user_id: str | None) -> int:
         ids = [m.id for m in db_messages]
@@ -108,15 +122,21 @@ class HistoryCompactor:
         return out
 
     async def maybe_compact(self, session_id: str, db_messages: list[Any], current_user_id: str | None,
-                            summarize: Summarize, flush: Callable[[list[Any]], Awaitable[None]] | None = None) -> bool:
+                            summarize: Summarize, flush: Callable[[list[Any]], Awaitable[None]] | None = None,
+                            *, force: bool = False) -> bool:
+        """``force`` (manual /compact): skip the threshold and keep only the latest turn
+        verbatim (the cut is the last stored user message after the previous cut)."""
         entry = self.ledger(session_id)
         ids = [m.id for m in db_messages]
         start = ids.index(entry.cut_message_id) if entry and entry.cut_message_id in ids else 0
         previous = entry.summary if entry and start else None
         pressure = sum(_size(m) for m in db_messages[start:]) + (estimate_tokens(previous) if previous else 0)
-        if pressure < self.policy.threshold:
+        if not force and pressure < self.policy.threshold:
             return False
-        cut = self.select_cut(db_messages, start, current_user_id)
+        if force:
+            cut = max((i for i in range(start + 1, len(db_messages)) if _role(db_messages[i]) == "user"), default=0)
+        else:
+            cut = self.select_cut(db_messages, start, current_user_id)
         if not cut:
             return False
         span = db_messages[start:cut]
@@ -125,7 +145,7 @@ class HistoryCompactor:
                 await flush(span)
             except Exception:  # noqa: BLE001 - flush is best effort
                 pass
-        await self.hooks.emit(Event("compaction/start", {"scope": "business", "pressure": pressure,
+        await self.hooks.emit(Event("compaction/start", {"scope": "business", "pressure": pressure, "manual": force,
                                                          "threshold": self.policy.threshold,
                                                          "from_message_id": ids[start], "cut_message_id": ids[cut]},
                                     session_id))
@@ -134,7 +154,7 @@ class HistoryCompactor:
             span_tokens = sum(_size(m) for m in span) + (estimate_tokens(previous) if previous else 0)
             if not summary:
                 raise ValueError("empty summary")
-            if estimate_tokens(summary) >= span_tokens:
+            if estimate_tokens(summary) >= span_tokens and not force:
                 raise ValueError("summary does not shrink the span")
         except Exception as exc:  # noqa: BLE001 - fail safe: legacy projection this turn
             await self.hooks.emit(Event("compaction/end", {"scope": "business", "ok": False,
@@ -142,7 +162,8 @@ class HistoryCompactor:
             return False
         await self.hooks.emit(Event("compaction/summary", {"scope": "business", "chars": len(summary)}, session_id))
         await self.hooks.emit(Event("compaction/end", {"scope": "business", "ok": True, "cut_message_id": ids[cut],
-                                                       "covers_messages": cut, "summary": summary,
+                                                       "covers_messages": cut, "summary": summary, "manual": force,
+                                                       "pressure_before": pressure,
                                                        "pressure_after": pressure - span_tokens + estimate_tokens(summary)},
                                     session_id))
         return True

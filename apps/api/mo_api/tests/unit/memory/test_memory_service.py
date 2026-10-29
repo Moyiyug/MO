@@ -59,7 +59,7 @@ def test_search_scopes_and_snapshot_deterministic(svc):
 
 
 def test_settings_roundtrip(svc):
-    assert svc.settings() == {"retrieval": True, "auto_extract": True}
+    assert svc.settings() == {"retrieval": True, "auto_extract": True, "confirm_user_scope": True}
     assert svc.save_settings(retrieval=False)["retrieval"] is False
     assert svc.settings()["retrieval"] is False
 

@@ -93,7 +93,8 @@ async def extract(messages: list[Any], complete: Complete, *, conversation_id: s
         log.debug("memory extraction failed", exc_info=True)
         return []
     results = svc.apply_candidates(parse_candidates(text), default_scope="user", scope_id=conversation_id,
-                                   source_ref=f"conversation:{conversation_id}")
+                                   source_ref=f"conversation:{conversation_id}",
+                                   confirm_user=svc.settings().get("confirm_user_scope", True))
     return [{"op": r.op, "item": r.item, "replaced": r.replaced} for r in results]
 
 
@@ -101,3 +102,29 @@ def should_extract(db_messages: list[Any]) -> bool:
     users = sum(1 for m in db_messages
                 if str(getattr(getattr(m, "role", None), "value", getattr(m, "role", None))) == "user")
     return users > 0 and users % EXTRACT_EVERY_USER_TURNS == 1 if EXTRACT_EVERY_USER_TURNS > 1 else users > 0
+
+
+DELTA_PREFIX = "[记忆更新] 本对话中新确认/新记住的信息（补充上方长期记忆快照，冲突时以此为准）：\n"
+
+
+def delta_block(conversation_id: str, snapshot: str, earlier: list[str], *,
+                svc: MemoryService | None = None) -> str:
+    """Active memories visible to this conversation that neither the frozen snapshot nor an
+    earlier delta block mentions. Deterministic order (created_at, id)."""
+    svc = svc or get_memory_service()
+    if not svc.settings()["retrieval"]:
+        return ""
+    seen = snapshot + "\n".join(earlier)
+    rows = [r for r in svc.list(limit=500)
+            if (r["scope"] == "user" or r.get("scope_id") == conversation_id) and r["content"] not in seen]
+    if not rows:
+        return ""
+    rows.sort(key=lambda r: (r.get("created_at") or "", r["id"]))
+    label = {"preference": "偏好", "fact": "事实", "procedure": "做法", "episode": "经历"}
+    lines, used = [], 0
+    for r in rows:
+        used += len(r["content"])
+        if used > 1500:
+            break
+        lines.append(f"- [{label.get(r['kind'], r['kind'])}] {r['content']}")
+    return DELTA_PREFIX + "\n".join(lines) if lines else ""

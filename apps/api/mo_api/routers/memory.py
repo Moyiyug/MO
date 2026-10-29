@@ -34,6 +34,7 @@ class EditBody(BaseModel):
 class SettingsBody(BaseModel):
     retrieval: bool | None = None
     auto_extract: bool | None = None
+    confirm_user_scope: bool | None = None
 
 
 @router.get("")
@@ -77,6 +78,35 @@ def restore_memory(item_id: str):
         return _err(exc)
 
 
+class ConfirmBody(BaseModel):
+    content: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/{item_id}/confirm")
+def confirm_memory(item_id: str, body: ConfirmBody | None = None):
+    try:
+        r = get_memory_service().confirm(item_id, content=body.content if body else None)
+    except MemoryError_ as exc:
+        return _err(exc)
+    return {"op": r.op, "item": r.item, "replaced": r.replaced}
+
+
+@router.post("/{item_id}/reject")
+def reject_memory(item_id: str):
+    try:
+        return get_memory_service().reject(item_id)
+    except MemoryError_ as exc:
+        return _err(exc)
+
+
+@router.post("/{item_id}/revert")
+def revert_memory(item_id: str):
+    try:
+        return get_memory_service().revert(item_id)
+    except MemoryError_ as exc:
+        return _err(exc)
+
+
 @router.get("/{item_id}/audit")
 def memory_audit(item_id: str) -> dict[str, Any]:
     return {"items": get_memory_service().audit(item_id)}
@@ -89,4 +119,5 @@ def read_settings() -> dict[str, bool]:
 
 @router.put("/settings/current")
 def put_settings(body: SettingsBody) -> dict[str, bool]:
-    return get_memory_service().save_settings(retrieval=body.retrieval, auto_extract=body.auto_extract)
+    return get_memory_service().save_settings(retrieval=body.retrieval, auto_extract=body.auto_extract,
+                                              confirm_user_scope=body.confirm_user_scope)

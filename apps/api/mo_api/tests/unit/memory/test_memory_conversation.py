@@ -33,6 +33,7 @@ def test_frozen_snapshot_is_byte_stable_and_respects_setting(svc, tmp_path):
 
 
 async def test_extract_applies_candidates_and_respects_setting(svc):
+    svc.save_settings(confirm_user_scope=False)  # auto path; confirmation covered in test_memory_gaps
     seen = []
 
     async def complete(msgs):

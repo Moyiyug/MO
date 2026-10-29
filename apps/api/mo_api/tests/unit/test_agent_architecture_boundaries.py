@@ -69,7 +69,7 @@ def _iter_routes(routes):
             yield from _iter_routes(original.routes)
 
 
-def test_conversation_api_has_exactly_eight_typed_operations() -> None:
+def test_conversation_api_has_exactly_ten_typed_operations() -> None:
     # FastAPI >=0.137 lazy-includes routers, so app.routes no longer flattens
     # every APIRoute. The public operation list is the OpenAPI document.
     http_methods = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"}
@@ -80,7 +80,8 @@ def test_conversation_api_has_exactly_eight_typed_operations() -> None:
         for method in item
         if method.upper() in http_methods
     }
-    assert len(operations) == 8
+    # 8 core ops + POST /compact (manual compaction) + GET /memory-events (compaction dividers + memory chips)
+    assert len(operations) == 10
     routes = [
         route
         for route in _iter_routes(app.routes)

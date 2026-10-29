@@ -35,5 +35,18 @@ async def test_memory_crud_flow(client, mem):
 
 async def test_memory_settings(client, mem):
     assert (await client.put("/api/memory/settings/current", json={"retrieval": False})).json() == \
-        {"retrieval": False, "auto_extract": True}
+        {"retrieval": False, "auto_extract": True, "confirm_user_scope": True}
     assert (await client.get("/api/memory/settings/current")).json()["retrieval"] is False
+
+
+async def test_proposal_confirm_reject_revert_endpoints(client, mem):
+    p = mem.propose("用户只用 CPU 跑实验", source_ref="conversation:c1").item
+    assert (await client.get("/api/memory")).json()["items"] == []
+    r = await client.post(f"/api/memory/{p['id']}/confirm", json={})
+    assert r.status_code == 200 and r.json()["op"] == "add" and r.json()["item"]["status"] == "active"
+    assert (await client.post(f"/api/memory/{p['id']}/confirm", json={})).status_code == 404
+    q = mem.propose("回答先给结论", source_ref="conversation:c1").item
+    rj = await client.post(f"/api/memory/{q['id']}/reject", json={})
+    assert rj.json().get("status") == "rejected", rj.text
+    rv = await client.post(f"/api/memory/{p['id']}/revert", json={})
+    assert rv.json()["ok"] is True and (await client.get("/api/memory")).json()["items"] == []

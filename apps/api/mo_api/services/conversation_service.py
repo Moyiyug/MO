@@ -409,6 +409,17 @@ class ConversationService:
             logging.getLogger(__name__).exception("agent turn %s crashed outside the runtime", turn_id)
             await self._fail_crashed_turn(turn_id)
 
+    async def compact(self, conversation_id: str) -> dict[str, Any]:
+        with Session(self.engine) as session:
+            repository = AgentRepository(session)
+            if getattr(repository.get_conversation(conversation_id), "active_turn_id", None):
+                return {"ok": False, "reason": "turn_running"}
+            runtime = self.runtime_factory(repository)
+            compact_now = getattr(runtime, "compact_now", None)
+            if not callable(compact_now):
+                return {"ok": False, "reason": "disabled"}
+            return await compact_now(conversation_id)
+
     async def _resume(self, turn_id: str, approval_id: str) -> None:
         try:
             with Session(self.engine) as session:

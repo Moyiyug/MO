@@ -107,7 +107,7 @@ class MemoryService:
         return self._settings_path
 
     def settings(self) -> dict[str, bool]:
-        data = {"retrieval": True, "auto_extract": True}
+        data = {"retrieval": True, "auto_extract": True, "confirm_user_scope": True}
         try:
             data.update({k: bool(v) for k, v in json.loads(self._path().read_text("utf-8")).items() if k in data})
         except (OSError, ValueError):
@@ -220,6 +220,133 @@ class MemoryService:
             s.refresh(r)
             return _row(r)
 
+    # ---- proposals (user-scope extraction waits for the user's OK) ---------------------
+    def propose(self, content: str, *, kind: str = "fact", source_ref: str | None = None,
+                confidence: float = 0.8) -> Result:
+        """Extractor candidate for the global (user) scope: stored as ``proposed`` — not in
+        snapshots/search — until the user confirms it from the chat card."""
+        content = re.sub(r"\s+", " ", str(content or "")).strip()[:2000]
+        if not content:
+            raise MemoryError_("EMPTY", "记忆内容为空")
+        if has_secret(content):
+            raise MemoryError_("SECRET", "看起来包含密钥/密码，不能写入记忆")
+        kind = kind if kind in KINDS else "fact"
+        with self._lock, Session(self.engine) as s:
+            rows = s.exec(select(MemoryItemTable).where(MemoryItemTable.scope == "user",
+                                                        MemoryItemTable.status.in_(("active", "proposed", "rejected")))).all()
+            for r in rows:
+                if similarity(r.content, content) >= DUP_SIM:
+                    return Result("noop", _row(r))
+            new = MemoryItemTable(id=uuid.uuid4().hex[:12], scope="user", scope_id=None, kind=kind,
+                                  content=content, source_ref=source_ref, confidence=confidence, status="proposed")
+            s.add(new)
+            self._audit(s, new.id, "propose", "agent", None, {"scope": "user", "kind": kind, "content": content})
+            s.commit()
+            s.refresh(new)
+            return Result("propose", _row(new))
+
+    def confirm(self, item_id: str, *, content: str | None = None, actor: str = "user") -> Result:
+        """Accept a proposal in place (same id); dedupe/supersede against active rows."""
+        with self._lock, Session(self.engine) as s:
+            r = s.get(MemoryItemTable, item_id)
+            if r is None or r.status != "proposed":
+                raise MemoryError_("NOT_FOUND", "这条待确认的记忆不存在或已处理")
+            if content is not None:
+                content = re.sub(r"\s+", " ", content).strip()[:2000]
+                if not content:
+                    raise MemoryError_("EMPTY", "记忆内容为空")
+                if has_secret(content):
+                    raise MemoryError_("SECRET", "看起来包含密钥/密码，不能写入记忆")
+                r.content = content
+            rows = s.exec(select(MemoryItemTable).where(MemoryItemTable.scope == "user",
+                                                        MemoryItemTable.status == "active")).all()
+            best, sim = None, 0.0
+            for o in rows:
+                v = similarity(o.content, r.content)
+                if v > sim:
+                    best, sim = o, v
+            if best is not None and sim >= DUP_SIM:
+                r.status, r.superseded_by, r.updated_at = "superseded", best.id, _now()
+                s.add(r)
+                self._audit(s, r.id, "confirm_duplicate", actor, None, {"duplicate_of": best.id})
+                s.commit()
+                s.refresh(best)
+                return Result("noop", _row(best))
+            replaced = None
+            if best is not None and sim >= UPDATE_SIM and best.kind == r.kind:
+                best.status, best.superseded_by, best.updated_at = "superseded", r.id, _now()
+                s.add(best)
+                replaced = best.id
+                self._audit(s, best.id, "supersede", actor, {"content": best.content}, {"superseded_by": r.id})
+            r.status, r.updated_at = "active", _now()
+            s.add(r)
+            self._audit(s, r.id, "confirm", actor, {"replaces": replaced} if replaced else None,
+                        {"status": "active", "content": r.content})
+            s.commit()
+            s.refresh(r)
+            return Result("update" if replaced else "add", _row(r), replaced)
+
+    def reject(self, item_id: str, *, actor: str = "user") -> dict[str, Any]:
+        with self._lock, Session(self.engine) as s:
+            r = s.get(MemoryItemTable, item_id)
+            if r is None or r.status != "proposed":
+                raise MemoryError_("NOT_FOUND", "这条待确认的记忆不存在或已处理")
+            r.status, r.updated_at = "rejected", _now()
+            s.add(r)
+            self._audit(s, r.id, "reject", actor, {"status": "proposed"}, {"status": "rejected"})
+            s.commit()
+            s.refresh(r)
+            return _row(r)
+
+    def revert(self, item_id: str, *, actor: str = "user") -> dict[str, Any]:
+        """Undo an automatic write from the chat chip: the new row is deleted and the row it
+        superseded (if any, read from the audit trail) becomes active again."""
+        with self._lock, Session(self.engine) as s:
+            r = s.get(MemoryItemTable, item_id)
+            if r is None or r.status not in ("active", "proposed"):
+                raise MemoryError_("NOT_FOUND", "记忆不存在或已撤销")
+            audits = s.exec(select(MemoryAuditTable).where(MemoryAuditTable.item_id == item_id)).all()
+            replaced = None
+            for a in sorted(audits, key=lambda a: a.created_at):
+                if a.action in ("update", "confirm") and isinstance(a.before, dict) and a.before.get("replaces"):
+                    replaced = a.before["replaces"]
+            before = r.status
+            r.status, r.updated_at = "deleted", _now()
+            s.add(r)
+            self._audit(s, r.id, "revert", actor, {"status": before}, {"status": "deleted", "restored": replaced})
+            restored = None
+            if replaced:
+                old = s.get(MemoryItemTable, replaced)
+                if old is not None and old.status == "superseded" and old.superseded_by == item_id:
+                    old.status, old.superseded_by, old.updated_at = "active", None, _now()
+                    s.add(old)
+                    self._audit(s, old.id, "restore", actor, {"status": "superseded"}, {"status": "active"})
+                    restored = old.id
+            s.commit()
+            return {"ok": True, "deleted": item_id, "restored": restored}
+
+    def conversation_items(self, conversation_id: str) -> list[dict[str, Any]]:
+        """Every row this conversation's extractor wrote (any status), oldest first, with the
+        op that created it and the content it replaced — feeds the chat chips/cards."""
+        ref = f"conversation:{conversation_id}"
+        with Session(self.engine) as s:
+            rows = list(s.exec(select(MemoryItemTable).where(MemoryItemTable.source_ref == ref)).all())
+            ids = [r.id for r in rows]
+            audits = list(s.exec(select(MemoryAuditTable).where(MemoryAuditTable.item_id.in_(ids))).all()) if ids else []
+            by_id = {r.id: r for r in s.exec(select(MemoryItemTable)).all()} if audits else {}
+        out = []
+        for r in sorted(rows, key=lambda r: (r.created_at, r.id)):
+            mine = sorted((a for a in audits if a.item_id == r.id), key=lambda a: a.created_at)
+            first = mine[0].action if mine else "create"
+            replaced = next((a.before.get("replaces") for a in mine
+                             if isinstance(a.before, dict) and a.before.get("replaces")), None)
+            d = _row(r)
+            d["op"] = {"propose": "propose", "update": "update"}.get(first, "add")
+            d["replaced_id"] = replaced
+            d["replaced_content"] = by_id[replaced].content if replaced and replaced in by_id else None
+            out.append(d)
+        return out
+
     # ---- reads ---------------------------------------------------------------------
     def list(self, *, scope: str | None = None, q: str | None = None, status: str = "active",
              limit: int = 200) -> list[dict[str, Any]]:
@@ -296,14 +423,40 @@ class MemoryService:
             f"- [{scope_zh.get(r.scope, r.scope)}·{label.get(r.kind, r.kind)}] {r.content}" for r in picked)
 
     # ---- extraction (Mem0: candidates → ADD/UPDATE/NOOP) -----------------------------
+    def _suppressed(self, content: str, scope: str, scope_id: str | None) -> bool:
+        """True when the user already said no to this memory in this scope: rejected a proposal
+        or clicked 撤销 on the chip. Extractors must not re-propose / re-add it every turn."""
+        with Session(self.engine) as s:
+            q = select(MemoryItemTable).where(MemoryItemTable.scope == scope,
+                                              MemoryItemTable.status.in_(("rejected", "deleted")))
+            if scope != "user":
+                q = q.where(MemoryItemTable.scope_id == scope_id)
+            rows = [r for r in s.exec(q).all() if similarity(r.content, content) >= DUP_SIM]
+            if not rows:
+                return False
+            if any(r.status == "rejected" for r in rows):
+                return True
+            ids = [r.id for r in rows]
+            return s.exec(select(MemoryAuditTable).where(MemoryAuditTable.item_id.in_(ids),
+                                                         MemoryAuditTable.action == "revert")).first() is not None
+
     def apply_candidates(self, candidates: Iterable[dict[str, Any]], *, default_scope: str = "user",
-                         scope_id: str | None = None, source_ref: str | None = None) -> list[Result]:
+                         scope_id: str | None = None, source_ref: str | None = None,
+                         confirm_user: bool = False) -> list[Result]:
         out: list[Result] = []
         for c in candidates:
             if not isinstance(c, dict):
                 continue
             scope = c.get("scope") if c.get("scope") in SCOPES else default_scope
             try:
+                if self._suppressed(re.sub(r"\s+", " ", str(c.get("content") or "")).strip(), scope,
+                                    scope_id if scope != "user" else None):
+                    continue
+                if scope == "user" and confirm_user:
+                    out.append(self.propose(str(c.get("content") or ""),
+                                            kind=c.get("kind") if c.get("kind") in KINDS else "fact",
+                                            source_ref=source_ref, confidence=float(c.get("confidence") or 0.8)))
+                    continue
                 out.append(self.remember(str(c.get("content") or ""), scope=scope,
                                          scope_id=scope_id if scope != "user" else None,
                                          kind=c.get("kind") if c.get("kind") in KINDS else "fact",

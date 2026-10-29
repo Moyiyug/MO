@@ -126,6 +126,40 @@ def list_messages(
         raise AssertionError("unreachable")
 
 
+@router.post("/{conversation_id}/compact")
+async def compact_conversation(
+    conversation_id: str,
+    service: ConversationService = Depends(get_conversation_service_dependency),
+) -> dict:
+    """Manual /compact: summarize everything before the latest turn now."""
+    try:
+        service.get(conversation_id)
+        return await service.compact(conversation_id)
+    except (AgentRecordNotFound, ActiveTurnConflict) as exc:
+        _raise_api_error(exc)
+        raise AssertionError("unreachable")
+
+
+@router.get("/{conversation_id}/memory-events")
+def conversation_memory_events(
+    conversation_id: str,
+    service: ConversationService = Depends(get_conversation_service_dependency),
+) -> dict:
+    """Compaction dividers (查看摘要) + memory chips/cards (已记住 · 撤销 / 待确认) for the chat."""
+    try:
+        service.get(conversation_id)
+    except AgentRecordNotFound as exc:
+        _raise_api_error(exc)
+    from ..kernel.context.history import HistoryCompactor
+    from ..kernel.hooks import HookBus
+    from ..kernel.session.store import SessionStore
+    from ..memory.service import get_memory_service
+
+    hc = HistoryCompactor(HookBus(), SessionStore())  # read-only: the JSONL ledger
+    return {"compactions": hc.history(conversation_id),
+            "memories": get_memory_service().conversation_items(conversation_id)}
+
+
 @router.post(
     "/{conversation_id}/messages",
     response_model=MessageAcceptedResponse,

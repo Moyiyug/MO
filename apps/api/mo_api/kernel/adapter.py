@@ -241,6 +241,62 @@ class KernelTurnRuntime(AgentTurnRuntime):
         await self._history_compactor().maybe_compact(turn.conversation_id, db, turn.user_message_id,
                                                       self._summarize, flush=flush)
 
+    async def compact_now(self, conversation_id: str) -> dict[str, Any]:
+        """Manual /compact (dsh /compact): same compactor, threshold skipped, last turn kept."""
+        if not flow_enabled("compaction"):
+            return {"ok": False, "reason": "disabled"}
+        db = self._db_messages(conversation_id)
+        hc = self._history_compactor()
+        before = len(hc.history(conversation_id))
+
+        async def flush(span: list[Any]) -> None:
+            if flow_enabled("memory"):
+                await self._extract_memories(conversation_id, span)
+
+        ok = await hc.maybe_compact(conversation_id, db, None, self._summarize, flush=flush, force=True)
+        items = hc.history(conversation_id)
+        if not ok or len(items) == before:
+            return {"ok": False, "reason": "nothing_to_compact" if not ok else "unchanged"}
+        return {"ok": True, "compaction": items[-1]}
+
+    # ---- mid-conversation memory refresh (prefix-cache safe) ---------------------------
+    def _turn_model_state(self, turn, db_messages, turns):
+        state = super()._turn_model_state(turn, db_messages, turns)
+        if not self._memory_on():
+            return state
+        cached = self._frozen.get(turn.id)
+        if cached is None or "mem_delta" in cached:
+            return state
+        try:
+            text = self._memory_delta(turn, turns)
+        except Exception:  # noqa: BLE001 - memory never breaks a turn
+            text = ""
+        blocks = list(cached.get("blocks") or [])
+        if text:
+            blocks.append(text)
+        cached = {**cached, "blocks": blocks, "mem_delta": text}
+        self._frozen[turn.id] = cached
+        updater = getattr(self.repository, "update_turn_continuation", None)
+        if callable(updater):
+            try:
+                updater(turn.id, {"model_context": cached})
+            except Exception:  # noqa: BLE001
+                pass
+        return {**cached, "_stable": state.get("_stable")}
+
+    def _memory_delta(self, turn, turns) -> str:
+        """Memories saved since the conversation's snapshot froze, rendered once as a block
+        frozen *on this turn* (before its user message). The head snapshot is never rewritten,
+        and earlier turns' blocks replay byte-for-byte, so the cached prefix keeps growing."""
+        from ..memory.conversation import delta_block, frozen_snapshot
+
+        first = next((m.content for m in self._db_messages(turn.conversation_id)
+                      if str(getattr(m.role, "value", m.role)) == "user"), None)
+        snap = frozen_snapshot(turn.conversation_id, first)
+        earlier = [((t.continuation or {}).get("model_context") or {}).get("mem_delta") or ""
+                   for t in turns if t.id != turn.id]
+        return delta_block(turn.conversation_id, snap, earlier)
+
     async def run(self, turn_id: str):
         self._activate(turn_id)
         if self.kernel_active:

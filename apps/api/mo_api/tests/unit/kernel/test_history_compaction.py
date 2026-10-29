@@ -160,3 +160,20 @@ async def test_memory_flush_runs_before_summary(tmp_path):
 
     await hc.maybe_compact("s1", msgs, "m10", summarize, flush=flush)
     assert [o[0] for o in order] == ["flush", "summary"] and order[0][1] > 0
+
+
+async def test_manual_force_compacts_below_threshold_and_keeps_last_turn(tmp_path):
+    hc, store = _hc(tmp_path)
+    msgs = [m for m in _conv(3, 10) if m.role != "tool"]
+
+    async def summarize(span):
+        return "目标：手动压缩"
+
+    assert not await hc.maybe_compact("s1", msgs, None, summarize)
+    assert await hc.maybe_compact("s1", msgs, None, summarize, force=True)
+    start, _ = hc.projection("s1", msgs, None)
+    assert msgs[start].id == "u2"
+    h = hc.history("s1")
+    assert len(h) == 1 and h[0]["manual"] and h[0]["summary"] == "目标：手动压缩" and h[0]["cut_message_id"] == "u2"
+    # a single turn has nothing to compact
+    assert not await hc.maybe_compact("s2", _conv(1, 10), None, summarize, force=True)

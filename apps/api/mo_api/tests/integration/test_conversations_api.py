@@ -339,3 +339,43 @@ async def test_conversation_detail_projects_pending_approval_and_safe_failure(
         "resolution": "请刷新会话并核对审计记录；在人工确认前不要直接重试。",
         "retryable": False,
     }
+
+
+class _CompactingRuntime(_CompletingRuntime):
+    calls: list[str] = []
+
+    async def compact_now(self, conversation_id: str):
+        self.calls.append(conversation_id)
+        return {"ok": True, "compaction": {"cut_message_id": "m", "summary": "## 目标\nA", "manual": True}}
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_and_memory_events(client, engine, tmp_path, monkeypatch) -> None:
+    from mo_api.kernel.hooks import HookBus
+    from mo_api.kernel.session.store import SessionStore
+    from mo_api.kernel.subscribers import SessionLogger
+    from mo_api.kernel.hooks import Event
+    from mo_api.memory import service as ms
+    from mo_api.routers.conversations import get_conversation_service_dependency
+    from mo_api.services.conversation_service import ConversationService
+
+    monkeypatch.setenv("MO_KERNEL_SESSION_DIR", str(tmp_path / "sess"))
+    svc = ms.MemoryService(engine, tmp_path / "mem.json")
+    monkeypatch.setattr(ms, "_SERVICE", svc)
+    service = ConversationService(engine=engine, runtime_factory=lambda repo: _CompactingRuntime(repo))
+    app.dependency_overrides[get_conversation_service_dependency] = lambda: service
+    try:
+        cid = (await client.post("/api/conversations", json={"title": "c"})).json()["id"]
+        r = await client.post(f"/api/conversations/{cid}/compact", json={})
+        assert r.status_code == 200 and r.json()["ok"] and _CompactingRuntime.calls == [cid]
+        bus = HookBus()
+        bus.on("*", SessionLogger(SessionStore(tmp_path / "sess", fsync=False)))
+        await bus.emit(Event("compaction/end", {"scope": "business", "ok": True, "cut_message_id": "u9",
+                                                "summary": "## 目标\nB", "manual": True}, cid))
+        svc.propose("用户只用 CPU", source_ref=f"conversation:{cid}")
+        ev = (await client.get(f"/api/conversations/{cid}/memory-events")).json()
+        assert ev["compactions"][0]["cut_message_id"] == "u9" and ev["compactions"][0]["manual"] is True
+        assert [m["op"] for m in ev["memories"]] == ["propose"]
+        assert (await client.get("/api/conversations/nope/memory-events")).status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_conversation_service_dependency, None)
