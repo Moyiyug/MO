@@ -175,7 +175,7 @@ npm.cmd run build
 
 `npm.cmd test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。图像框架烟测脚本是 `scripts/smoke_live_image_framework.py`。生成授权：`python scripts/smoke_live_image_framework.py authorize --issued-by <name>`，逐项输入 `yes` 后把签名文件写到 `<root>/authorizations/<nonce>.json`。签名密钥只来自环境变量 `MO_SMOKE_AUTH_KEY`，不写入仓库、授权文件或输出。`run --authorization <file>` 校验签名、过期和一次性 nonce 后才调用 `run_smoke_driver`；失败退出码 2 且不发请求。已用 nonce 记在 `<root>/used-nonces.txt`。`task_scope` 不是 `new` 时拒绝，因为驱动入口不接收指定任务。没有授权文件，或 `--authorize-live` 只是普通非空字符串时，它仍拒绝真实运行，也不发请求。第一次真实运行需要用户另行批准。`--evaluate` 只读本地观察 JSON，`--status --session-id` 只读本地会话。结构化 `SmokeAuthorization` 交给 `run_smoke_driver` 后，离线驱动才走任务 API：没有已有 `task_id` 才创建，然后计划、候选确认、批准，批准成功后才 execute，并跟随到任务停下。一次断线不立刻失败。事件游标读 `GET /events?since=`，不读 SQLite。根 pytest 不收集 `scripts/`。不要用旧测试总数代替本次运行结果，也不要把这次离线驱动写成真实模型已跑。RPT-016 仍是 open。
 
-协作前读 [AGENTS.md](AGENTS.md) 和 [docs 索引](docs/README.md)。改配置同步示例与上下文，改 API 同步前端 types/调用；小切片提交，不删除他人的改动。测试冗余的具体候选见[2026-09-21 审计](docs/maintenance/2026-09-21-test-suite-audit.md)，本轮未删除测试。
+协作前读 [AGENTS.md](AGENTS.md) 和 [docs 索引](docs/README.md)；想了解产品现有功能看[产品功能清单](docs/product/features.md)。改配置同步示例与上下文，改 API 同步前端 types/调用；小切片提交，不删除他人的改动。测试冗余的具体候选见[2026-09-21 审计](docs/maintenance/2026-09-21-test-suite-audit.md)，本轮未删除测试。
 
 ## 6. 目录与文档
 
