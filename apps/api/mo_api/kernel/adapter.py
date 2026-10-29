@@ -168,6 +168,14 @@ class KernelTurnRuntime(AgentTurnRuntime):
         return super()._history_projection(db_messages, turn)
 
     async def _summarize(self, messages: list[dict[str, Any]]) -> str:
+        # Raw completion: the business client wraps replies in the research-answer envelope
+        # parser, which blanks a bare JSON/Markdown body as "unclassified" (memory extraction
+        # JSON never reached apply_candidates). Use the gateway directly when available.
+        gateway = getattr(self.legacy_model, "gateway", None)
+        if gateway is not None and hasattr(gateway, "complete_recipe_with_tools"):
+            turn = await gateway.complete_recipe_with_tools("agent.turn_fast", messages, tools=[],
+                                                            tool_choice="none", retry_ambiguous=False)
+            return getattr(turn, "content", None) or ""
         reply = await self.legacy_model.complete(messages, [], need_reasoning=False, long_context=True,
                                                  tool_choice="none")
         return getattr(reply, "content", None) or ""

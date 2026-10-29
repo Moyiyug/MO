@@ -66,3 +66,26 @@ async def test_extraction_after_turn(rt, monkeypatch):
     svc.delete(svc.list()[0]["id"])
     await r._maybe_extract_after_turn("t1")
     assert svc.list() == []
+
+
+async def test_summarize_returns_raw_json_not_envelope_fallback(rt):
+    """Regression (e2e 2026-10-29): the business client's envelope parser blanked the
+    extractor's bare JSON as "unclassified", so no memory was ever extracted live."""
+    from mo_api.agents.model_protocol import GatewayAgentModelClient
+    from mo_api.models.model import ModelAssistantTurn
+
+    r, svc, _ = rt
+    body = json.dumps({"memories": [{"content": "用户只有 CPU", "kind": "fact"}]}, ensure_ascii=False)
+    seen = {}
+
+    class _Gateway:
+        async def complete_recipe_with_tools(self, recipe_id, messages, *, tools, retry_ambiguous, tool_choice="auto"):
+            seen.update(recipe=recipe_id, tools=tools, tool_choice=tool_choice, messages=messages)
+            return ModelAssistantTurn(content=body)
+
+    r.legacy_model = GatewayAgentModelClient(_Gateway())
+    assert await r._summarize([{"role": "user", "content": "x"}]) == body
+    assert seen["tools"] == [] and seen["tool_choice"] == "none"
+    assert seen["messages"] == [{"role": "user", "content": "x"}]
+    await r._maybe_extract_after_turn("t1")
+    assert [m["content"] for m in svc.list()] == ["用户只有 CPU"]
