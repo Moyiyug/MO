@@ -238,9 +238,14 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     try:
         result = await bash_handler(ctx, BashArgs(command=command, timeout_s=a.timeout_s))
     except BaseException as exc:  # denied approval / sandbox error / cancel: close the step, never leave it spinning
+        if isinstance(exc, ToolError):
+            tail = f"{exc.code}: {exc.message}"
+        else:  # NotImplementedError() etc. stringify to '' — keep the type and where it came from
+            from ..kernel.loop import infra_error
+
+            tail = infra_error(exc).message if isinstance(exc, Exception) else type(exc).__name__
         run.end_step(step, exit_code=None, verified=False, outcome=getattr(exc, "code", type(exc).__name__),
-                     checks={}, metrics={}, tail=f"{getattr(exc, 'code', type(exc).__name__)}: {exc}"[-1500:],
-                     diagnosis=None)
+                     checks={}, metrics={}, tail=tail[-1500:], diagnosis=None)
         raise
     out_text = (result.get("stdout") or "") + "\n" + (result.get("stderr") or "")
     checks: dict[str, Any] = {}

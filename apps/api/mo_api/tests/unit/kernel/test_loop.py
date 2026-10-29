@@ -207,3 +207,23 @@ async def test_changed_error_or_success_resets_repeat_counter():
                                 + [ProviderReply("done")])
     await AgentLoop(provider, _session(spec)).run("go")
     assert len(ran) == 7
+
+
+async def test_infra_exception_is_described_and_stops_command_tools():
+    import json
+
+    ran = []
+
+    async def crash(ctx, args):
+        ran.append(1)
+        raise NotImplementedError()
+
+    spec = ToolSpec("x", "x", EchoArgs, crash, effect="exec")
+    provider = ScriptedProvider([ProviderReply(None, (call("x", f"c{i}", text=str(i)),)) for i in range(4)]
+                                + [ProviderReply("stop")])
+    session = _session(spec)
+    await AgentLoop(provider, session).run("go")
+    msgs = [json.loads(m.content)["error"] for m in session.messages if m.role == "tool"]
+    assert "NotImplementedError" in msgs[0]["message"] and "process not started" in msgs[0]["message"]
+    assert "crash" in msgs[0]["message"] and msgs[0]["retryable"] is False
+    assert len(ran) == 2 and [m["code"] for m in msgs[2:]] == ["INFRA_BROKEN", "INFRA_BROKEN"]

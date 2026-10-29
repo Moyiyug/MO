@@ -55,6 +55,7 @@ class AgentLoop:
         self.thinking = thinking
         # dsh-style doom-loop detection: (tool, canonical args) -> (consecutive failures, last error)
         self._failing: dict[str, tuple[int, str]] = {}
+        self._infra, self._infra_msg = 0, ""
 
     async def _emit(self, type_: str, **payload: Any) -> None:
         await self.hooks.emit(Event(type_, payload, self.session.id))
@@ -153,6 +154,12 @@ class AgentLoop:
             denied = await self.gate(self.session, spec, args, call)
             if denied is not None:
                 return render(denied.to_payload())
+        if spec.effect == "exec" and self._infra >= 2:
+            return render(ToolError(
+                "INFRA_BROKEN", f"The last {self._infra} command tools failed inside the runtime before any "
+                f"process started ({self._infra_msg}); further commands will fail the same way and were not run.",
+                resolution="Stop running commands. Tell the user the execution environment is broken, quoting "
+                           "the error, and ask them (ask_user) to fix or restart it.").to_payload())
         key = _call_key(call.name, args)
         n, last = self._failing.get(key, (0, ""))
         if n >= REPEAT_FAIL_LIMIT:
@@ -175,7 +182,7 @@ class AgentLoop:
         except ToolError as exc:
             text = render(exc.to_payload())
         except Exception as exc:  # noqa: BLE001
-            text = render(ToolError("TOOL_EXECUTION_FAILED", f"{type(exc).__name__}: {exc}"[:500]).to_payload())
+            text = render(infra_error(exc).to_payload())
         self._track(key, spec, text)
         model_text, path = spill(text, limit=spec.spill_chars, artifact_dir=self.session.artifact_dir,
                                  call_id=call.id)
@@ -185,6 +192,13 @@ class AgentLoop:
 
     def _track(self, key: str, spec: ToolSpec, text: str) -> None:
         err = _failure_signature(text)
+        if err and err.startswith(INFRA_CODES):
+            self._infra += 1
+            self._infra_msg = err[:200]
+            self._failing[key] = (REPEAT_FAIL_LIMIT, err)  # never retry an infra failure verbatim
+            return
+        if spec.effect == "exec":
+            self._infra = 0
         if err is None:
             self._failing.pop(key, None)
             if spec.effect != "read":  # a successful write/exec may have changed the outcome
@@ -201,6 +215,23 @@ class AgentLoop:
 
 
 REPEAT_FAIL_LIMIT = 3
+INFRA_CODES = ("TOOL_EXECUTION_FAILED", "SANDBOX_RUNNER_FAILED")
+
+
+def infra_error(exc: BaseException) -> ToolError:
+    """A handler crashed (not a command failure). Keep type, message and a short traceback:
+    `str(NotImplementedError())` is '' and left the model and UI with nothing to go on."""
+    import traceback
+
+    frames = traceback.extract_tb(exc.__traceback__)[-3:]
+    where = " <- ".join(f"{f.filename.rsplit('/', 1)[-1].rsplit(chr(92), 1)[-1]}:{f.lineno} {f.name}"
+                        for f in reversed(frames))
+    msg = str(exc) or "(no message)"
+    return ToolError("TOOL_EXECUTION_FAILED",
+                     f"[process not started / runtime error] {type(exc).__name__}: {msg}"[:400]
+                     + (f" at {where}" if where else ""),
+                     resolution="This is an infrastructure error, not a problem with your command: do not retry; "
+                                "report it to the user.", retryable=False)
 
 
 def _call_key(name: str, args: Any) -> str:
