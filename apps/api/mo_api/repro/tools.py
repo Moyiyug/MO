@@ -176,6 +176,7 @@ def _metrics(text: str, names: list[str]) -> dict[str, float]:
     return out
 
 
+LONG_RUN_S = float(os.environ.get("MO_REPRO_LONG_RUN_S") or 900)
 _LEADING_CD = re.compile(r"^\s*(cd|pushd|Set-Location|sl)\s", re.I)
 _REL_PATH_ERR = re.compile(r"(No such file or directory|FileNotFoundError|cannot find the path)[^\n]*['\"]\.{1,2}[/\\]", re.I)
 
@@ -196,9 +197,14 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
             env[var] = val
         ctx.services["exec_env_once"] = (ctx.call_id, env)
     if not getattr(run, "_scale_asked", False):
-        too_long = a.estimated_s is not None and a.estimated_s > a.timeout_s * 0.9
+        # The model picks timeout_s itself (pyGAT e2e: estimated 1500s with timeout 1700s slipped
+        # through), so a long estimate asks first regardless of the timeout it chose.
+        too_long = a.estimated_s is not None and (a.estimated_s > a.timeout_s * 0.9 or a.estimated_s >= LONG_RUN_S)
+        # Estimates are unreliable (pyGAT e2e #2: "600s" for --epochs 10000 ran >1400s); asking for a
+        # long ceiling in the experiment stage is itself the signal that the run may be long.
+        too_long = too_long or (a.timeout_s >= LONG_RUN_S and getattr(run.flow, "stage", None) == "experiment")
         if too_long or getattr(run, "_need_scale_card", False):
-            why = (f"预计耗时 {a.estimated_s:.0f}s 超过单次上限 {a.timeout_s:.0f}s" if too_long
+            why = (f"预计耗时 {a.estimated_s or a.timeout_s:.0f}s（单次上限 {a.timeout_s:.0f}s，超过 {LONG_RUN_S:.0f}s 算长任务）" if too_long
                    else "上一次实验已超时")
             raise ToolError("ASK_SCALE_FIRST", f"{why}，跑满会撞上限、白白耗时。",
                             resolution="先用 ask_user 发 kind=scale、topic=scale_down 的卡，给 2~3 个规模方案（写清预计耗时与可比性），"

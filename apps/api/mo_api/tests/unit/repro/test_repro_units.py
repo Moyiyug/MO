@@ -211,10 +211,16 @@ def test_long_run_requires_scale_card(tmp_path, monkeypatch):
     with pytest.raises(ToolError) as e:  # estimate over the per-call limit: ask first
         rv(timeout_s=1800, estimated_s=6000)
     assert e.value.code == "ASK_SCALE_FIRST"
-    rv(timeout_s=1800)  # no estimate: allowed, but it times out ...
+    with pytest.raises(ToolError) as e:  # long run under a generous self-chosen timeout (pyGAT e2e)
+        rv(timeout_s=1700, estimated_s=1500)
+    assert e.value.code == "ASK_SCALE_FIRST"
+    with pytest.raises(ToolError) as e:  # long ceiling in the experiment stage, estimate too low (pyGAT e2e #2)
+        rv(timeout_s=1500, estimated_s=600)
+    assert e.value.code == "ASK_SCALE_FIRST"
+    rv(timeout_s=600)  # short ceiling, no estimate: allowed, but it times out ...
     assert run._need_scale_card
-    with pytest.raises(ToolError):  # ... so the next long run must ask first
-        rv(timeout_s=1800)
+    with pytest.raises(ToolError):  # ... so the next run must ask first
+        rv(timeout_s=600)
     asyncio.run(T._ask_user(ctx, T.AskArgs(cards=[T.Card(id="q", kind="scale", topic="scale_down", question="?",
                                                           options=[{"value": "a", "label": "A"}])])))
     outcome["v"] = "ok"
