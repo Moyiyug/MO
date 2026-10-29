@@ -177,6 +177,8 @@ def _metrics(text: str, names: list[str]) -> dict[str, float]:
 
 
 LONG_RUN_S = float(os.environ.get("MO_REPRO_LONG_RUN_S") or 900)
+# a lone `&` (not &&, 2>&1, &>, >&) ending a command, or nohup/setsid/disown
+_BACKGROUND = re.compile(r"(?<![&>|])&(?![&>])\s*(?:$|\n|;)|\b(?:nohup|setsid|disown)\b")
 _LEADING_CD = re.compile(r"^\s*(cd|pushd|Set-Location|sl)\s", re.I)
 _REL_PATH_ERR = re.compile(r"(No such file or directory|FileNotFoundError|cannot find the path)[^\n]*(?:^|[\s'\"(:=])\.{1,2}[/\\]", re.I)
 
@@ -196,6 +198,9 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
                 raise ToolError("CREDENTIAL_MISSING", f"{ref} 未保存", resolution="用 ask_user 的 secret 卡片向用户索取")
             env[var] = val
         ctx.services["exec_env_once"] = (ctx.call_id, env)
+    if _BACKGROUND.search(a.cmd):
+        raise ToolError("BACKGROUND_UNSUPPORTED", "沙箱里每次调用结束会结束全部子进程，后台（& / nohup / setsid）启动的任务会被立即杀掉。",
+                        resolution="前台运行；预计超过单次上限就先用 ask_user 发 scale 卡缩小规模")
     if not getattr(run, "_scale_asked", False):
         # The model picks timeout_s itself (pyGAT e2e: estimated 1500s with timeout 1700s slipped
         # through), so a long estimate asks first regardless of the timeout it chose.
@@ -254,9 +259,11 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     for key in ("network_blocked", "escalation", "escalated_from", "detail"):
         if key in result:
             payload[key] = result[key]
-    if result.get("outcome") == "timeout" and not getattr(run, "_scale_asked", False):
-        run._need_scale_card = True
-        notes.append("超时：下一次长跑前必须先用 ask_user 问用户缩小规模方案")
+    if result.get("outcome") == "timeout":
+        # Even after a scale card: the chosen scale did not fit (pyGAT e2e #3 timed out at epoch 683
+        # and then tried to dodge the limit with nohup &) -> ask again with the measured timing.
+        run._scale_asked, run._need_scale_card = False, True
+        notes.append("超时：下一次长跑前必须先用 ask_user 问用户缩小规模方案（附上实测速度）；不要改成后台运行绕过上限")
     # pyGAT e2e #2: `cd runs/smoke && python ../../train.py` + "FileNotFoundError: ./data/cora/..." (no quote)
     # got no hint and the agent blamed the sandbox; relative data paths resolve against the process cwd.
     if not verified and (rel != "." or _LEADING_CD.match(a.cmd)) and _REL_PATH_ERR.search(out_text):

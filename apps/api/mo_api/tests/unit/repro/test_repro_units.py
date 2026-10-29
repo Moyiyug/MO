@@ -249,3 +249,37 @@ def test_relative_path_hint_for_unquoted_error_and_cmd_cd(tmp_path, monkeypatch)
     assert any("相对路径" in n and "不是沙箱问题" in n for n in out["notes"])
     assert T._REL_PATH_ERR.search("FileNotFoundError: ./data/x not found.")
     assert not T._REL_PATH_ERR.search("FileNotFoundError: /abs/data/x not found.")
+
+
+def test_background_launch_rejected_and_timeout_reasks(tmp_path, monkeypatch):
+    """pyGAT e2e #3: after a 1500s timeout (scale already chosen) the agent relaunched with
+    `nohup … &`; bwrap's pid namespace killed it instantly while the call reported success."""
+    import asyncio
+    from types import SimpleNamespace
+
+    import pytest
+
+    from mo_api.kernel.tools.schema import ToolError
+    from mo_api.repro import tools as T
+
+    for bg in ("nohup python train.py > log 2>&1 &\necho ok", "python t.py &", "setsid python t.py"):
+        assert T._BACKGROUND.search(bg), bg
+    for fg in ("python t.py > log 2>&1", "a && b", "python t.py &> log", "cmd >&2"):
+        assert not T._BACKGROUND.search(fg), fg
+
+    async def fake_bash(ctx, args):
+        return {"outcome": "timeout", "exit_code": 124, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(T, "bash_handler", fake_bash)
+    run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="experiment", record=lambda e: None),
+                          begin_step=lambda *a: {}, end_step=lambda *a, **k: None,
+                          _scale_asked=True, _need_scale_card=False)
+    ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c", session_id="s")
+    rv = lambda cmd, **k: asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd=cmd, **k)))
+    with pytest.raises(ToolError) as e:
+        rv("nohup python train.py > log 2>&1 &")
+    assert e.value.code == "BACKGROUND_UNSUPPORTED"
+    rv("python train.py", timeout_s=600)  # times out even though the user already picked a scale ...
+    with pytest.raises(ToolError) as e:  # ... so ask again before the next run
+        rv("python train.py", timeout_s=600)
+    assert e.value.code == "ASK_SCALE_FIRST"
