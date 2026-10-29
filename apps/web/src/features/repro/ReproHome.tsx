@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { type CreateReproInput, useCreateRepro, useReproRuns } from '@/api/repro'
 import { routePaths } from '@/app/routePaths'
 
+import { RootRepair } from './RootRepair'
 import { STAGE_ZH, STATUS_ZH, VERDICT_ZH } from './reproView'
 
 function runTone(status: string) {
@@ -69,7 +70,10 @@ export function ReproHome() {
           {runs.data?.workspace_root?.note ? (
             <div className="m3-notice m3-notice--warn repro-root-note" data-testid="repro-root-note" role="status">
               <AlertTriangle aria-hidden />
-              <p>{runs.data.workspace_root.note}</p>
+              <div>
+                <p>{runs.data.workspace_root.note}</p>
+                {runs.data.workspace_root.fallback && runs.data.workspace_root.configured ? <RootRepair path={runs.data.workspace_root.configured} /> : null}
+              </div>
             </div>
           ) : null}
           <div className="m3-create-actions">

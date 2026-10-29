@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, PlainTextResponse
 
@@ -22,6 +24,31 @@ def list_runs() -> dict:
 
     return {"workspace_root_configured": workspace_root() is not None, "workspace_root": resolve().to_dict(),
             "items": get_repro_service().list()}
+
+
+@router.post("/workspace-root/repair")
+def repair_workspace_root(body: dict):
+    """dsh-style ACL repair of the configured root. Requires ``confirm: true`` and the exact
+    configured path (so a stale page cannot repair something else); dry_run returns the plan."""
+    import sys
+
+    from ..kernel.sandbox import win_acl_repair
+    from ..kernel.workspace_root import resolve
+
+    info = resolve()
+    if not info.fallback or not info.configured:
+        return JSONResponse(status_code=409, content={"error": "NOT_NEEDED", "message": "当前工作区根无需修复"})
+    root = str(Path(info.configured).resolve())
+    if str(body.get("path") or "") not in (info.configured, root):
+        return JSONResponse(status_code=400, content={"error": "PATH_MISMATCH", "message": "只能修复已配置的工作区根"})
+    if body.get("dry_run"):
+        return {"root": root, "plan": win_acl_repair.plan(root)}
+    if body.get("confirm") is not True:
+        return JSONResponse(status_code=400, content={"error": "CONFIRM_REQUIRED", "message": "需要你明确确认"})
+    if not sys.platform.startswith("win"):
+        return JSONResponse(status_code=409, content={"error": "NOT_WINDOWS", "message": "只在 Windows 上可用"})
+    result = win_acl_repair.repair(root)
+    return {**result.to_dict(), "workspace_root": resolve().to_dict()}
 
 
 @router.post("/runs")

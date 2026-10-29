@@ -157,3 +157,15 @@ export function useContinueRepro() {
 export function useCancelRepro() {
   return useRunAction<null>((id) => `/repro/runs/${encodeURIComponent(id)}/cancel`, () => ({}))
 }
+
+export interface RootRepairResult { ok: boolean; root: string; message: string; backup?: string | null; rolled_back?: boolean; steps?: { step: string; cmd: string; exit: number | null; output: string }[] }
+
+/** dsh-style ACL repair of the configured workspace root (Windows). dry_run returns the exact commands. */
+export function useRootRepair() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { path: string; dry_run?: boolean; confirm?: boolean }) =>
+      api<RootRepairResult & { plan?: string[] }>('/repro/workspace-root/repair', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: (_r, input) => { if (!input.dry_run) void client.invalidateQueries({ queryKey: reproKeys.list() }) },
+  })
+}
