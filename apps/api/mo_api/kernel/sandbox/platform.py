@@ -123,7 +123,48 @@ def is_app_alias(path: str) -> bool:
     return "\\windowsapps\\" in path.replace("/", "\\").lower()
 
 
+def ps51_chain(command: str) -> str:
+    """Windows PowerShell 5.1 has no `&&` / `||` (pwsh 7 does; the real Windows 11 box only had
+    5.1). Rewrite top-level chains outside quotes/braces: `a && b` -> `a; if ($?) { b }`,
+    `a || b` -> `a; if (-not $?) { b }`. Anything ambiguous is left untouched."""
+    parts, ops, buf, quote, depth, i = [], [], [], None, 0, 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            buf.append(ch)
+        elif ch in "({":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")}":
+            depth -= 1
+            buf.append(ch)
+        elif depth == 0 and command[i:i + 2] in ("&&", "||"):
+            parts.append("".join(buf).strip())
+            ops.append(command[i:i + 2])
+            buf = []
+            i += 2
+            continue
+        else:
+            buf.append(ch)
+        i += 1
+    parts.append("".join(buf).strip())
+    if not ops or quote or depth != 0 or not all(parts):
+        return command
+    out = parts[-1]
+    for part, op in zip(reversed(parts[:-1]), reversed(ops)):
+        cond = "$?" if op == "&&" else "-not $?"
+        out = f"{part}; if ({cond}) {{ {out} }}"
+    return out
+
+
 def shell_argv(spec: ShellSpec, command: str) -> list[str]:
+    if spec.kind == "powershell":
+        command = ps51_chain(command)
     if spec.kind in ("pwsh", "powershell"):
         *head, prelude = spec.argv_prefix
         return [*head, prelude + command]

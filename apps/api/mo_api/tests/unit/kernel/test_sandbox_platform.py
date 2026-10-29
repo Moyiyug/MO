@@ -377,3 +377,21 @@ def test_probe_reports_real_shell_kind(monkeypatch):
 
     monkeypatch.setattr(P, "select_shell", lambda os_name: P.ShellSpec("powershell", ("powershell.exe", "-Command", "")))
     assert pr._shell_kind(True) == "powershell"
+
+
+@pytest.mark.parametrize("cmd,want", [
+    ("uv venv .venv && uv pip install torch", "uv venv .venv; if ($?) { uv pip install torch }"),
+    ("a && b || c", "a; if ($?) { b; if (-not $?) { c } }"),
+    ("echo 'x && y'", "echo 'x && y'"),
+    ("if (1) { a && b }", "if (1) { a && b }"),
+    ("python t.py 2>&1", "python t.py 2>&1"),
+])
+def test_ps51_chain(cmd, want):
+    assert P.ps51_chain(cmd) == want
+
+
+def test_shell_argv_rewrites_only_for_windows_powershell_51():
+    ps = P.ShellSpec("powershell", ("powershell.exe", "-Command", "PRE;"))
+    pw = P.ShellSpec("pwsh", ("pwsh.exe", "-Command", "PRE;"))
+    assert P.shell_argv(ps, "a && b")[-1] == "PRE;a; if ($?) { b }"
+    assert P.shell_argv(pw, "a && b")[-1] == "PRE;a && b"
