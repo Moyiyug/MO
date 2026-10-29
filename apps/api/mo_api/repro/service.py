@@ -103,18 +103,37 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
 
     async def handler(ctx, args):
         if spec.name == "run_and_verify":
-            # A run that keeps failing with the exact same command/cwd is a doom loop too.
-            key = "rv" + json.dumps(args.model_dump(), sort_keys=True, ensure_ascii=False, default=str)
-            if run._repeat.get(key, 0) >= 2:
+            # A run that keeps failing with the exact same command/cwd is a doom loop too. Key on
+            # what actually runs (cmd + cwd), not purpose/timeout wording the model rephrases, and
+            # count raised failures (sandbox runner errors, denials) as well as returned ones:
+            # Windows 11 pygcn run looped `uv venv .venv -p 3.11` 10x because only returned
+            # payloads were counted.
+            cwd = (getattr(args, "cwd", ".") or ".").strip().replace("\\", "/").rstrip("/") or "."
+            key = "rv" + json.dumps([" ".join(args.cmd.split()), "." if cwd in ("", "./") else cwd],
+                                    ensure_ascii=False)
+            errs = run.__dict__.setdefault("_repeat_err", {})
+            prev = run._repeat.get(key, 0)
+            if prev >= 2:
                 _refused(run)
-                raise ToolError("REPEATED_CALL", "这条命令已用相同参数失败 %d 次。" % run._repeat[key],
-                                resolution="先用 classify_error / bash 查清原因（注意 cwd 参数与命令里的 cd 不要叠加），"
-                                           "改命令后再跑，或调用 repro_report / ask_user。")
-            out = await inner(ctx, args)
-            ok = bool(out.get("verified")) if isinstance(out, dict) else '"verified": true' in str(out)
+                last = errs.get(key, "")
+                raise ToolError("REPEATED_CALL", "这条命令已用相同参数失败 %d 次，再跑结果不会变。%s" % (
+                    prev, ("上次报错：" + last) if last else ""),
+                    resolution="换一种做法：先读上次的 stderr / 用 classify_error 查原因，改命令（换参数、换工具，"
+                               "例如 Windows 上 uv 失败可试 `uv python find 3.11`、`uv venv .venv -p <已装 python 路径>`、"
+                               "`python -m venv .venv`），或用 ask_user 问用户；注意 cwd 参数与命令里的 cd 不要叠加。")
             for k in [k for k in run._repeat if not k.startswith("rv")]:
                 del run._repeat[k]
-            run._repeat[key] = 0 if ok else run._repeat.get(key, 0) + 1
+            try:
+                out = await inner(ctx, args)
+            except ToolError as exc:
+                if exc.code not in ("ASK_SCALE_FIRST", "BACKGROUND_UNSUPPORTED", "CREDENTIAL_MISSING"):
+                    run._repeat[key] = prev + 1
+                    errs[key] = f"{exc.code}: {exc.message}"[-300:]
+                raise
+            ok = bool(out.get("verified")) if isinstance(out, dict) else '"verified": true' in str(out)
+            run._repeat[key] = 0 if ok else prev + 1
+            if not ok and isinstance(out, dict):
+                errs[key] = ((out.get("stderr_tail") or out.get("stdout_tail") or "").strip()[-300:])
             return out
         if spec.name in _MUTATING:
             run._repeat.clear()
@@ -174,6 +193,7 @@ class ReproRun:
     _seq: int = 0
     _call_names: dict = field(default_factory=dict)
     _repeat: dict = field(default_factory=dict)
+    _repeat_err: dict = field(default_factory=dict)
     _model_retries: int = 0
     _scale_asked: bool = False
     _need_scale_card: bool = False
@@ -561,6 +581,15 @@ class ReproService:
         exec_env["UV_PROJECT_ENVIRONMENT"] = str(run.workspace / ".venv")
         if run.flow.os_name != "windows":
             exec_env["HOME"] = str(home)
+        else:
+            # The restricted launcher runs at Low integrity: only the (labelled) workspace is
+            # writable, so %TEMP% (Medium, under the profile) must point inside it, or uv/pip
+            # fail creating temp files ("Access is denied" / os error 5).
+            tmp = cache / "tmp"
+            tmp.mkdir(parents=True, exist_ok=True)
+            exec_env.update({"TEMP": str(tmp), "TMP": str(tmp), "UV_TOOL_DIR": str(cache / "uv-tools"),
+                             "UV_PYTHON_BIN_DIR": str(cache / "uv-bin"), "UV_NO_MODIFY_PATH": "1",
+                             "PIP_NO_INPUT": "1"})
         if os.environ.get("HF_ENDPOINT"):
             exec_env["HF_ENDPOINT"] = os.environ["HF_ENDPOINT"]
         session.services.update(repro_run=run, exec_env=exec_env, provider=provider)

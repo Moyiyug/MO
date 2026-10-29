@@ -165,3 +165,45 @@ async def test_spill_writes_file(tmp_path):
     content = session.messages[2].content
     assert len(content) < 3000 and "b1.txt" in content
     assert (tmp_path / "b1.txt").read_text().count("\n") == 4999
+
+
+async def test_identical_failing_call_is_refused_after_three_same_errors():
+    import json
+
+    from mo_api.kernel.tools.schema import ToolError
+
+    ran = []
+
+    async def failing(ctx, args):
+        ran.append(args.text)
+        raise ToolError("BOOM", f"uv venv failed after {len(ran)}.{len(ran)}s: access is denied")
+
+    spec = ToolSpec("x", "x", EchoArgs, failing, effect="exec")
+    provider = ScriptedProvider([ProviderReply(None, (call("x", f"c{i}", text="same"),)) for i in range(5)]
+                                + [ProviderReply("gave up")])
+    session = _session(spec)
+    result = await AgentLoop(provider, session).run("go")
+    assert result.stop == "final" and len(ran) == 3  # 4th and 5th refused without running
+    tool_msgs = [json.loads(m.content) for m in session.messages if m.role == "tool"]
+    assert [t["error"]["code"] for t in tool_msgs] == ["BOOM"] * 3 + ["REPEATED_FAILING_CALL"] * 2
+    assert "access is denied" in tool_msgs[-1]["error"]["message"]
+
+
+async def test_changed_error_or_success_resets_repeat_counter():
+    from mo_api.kernel.tools.schema import ToolError
+
+    errs = iter(["a", "a", "b", "b", None, "a", "a"])
+    ran = []
+
+    async def flaky(ctx, args):
+        ran.append(1)
+        e = next(errs)
+        if e:
+            raise ToolError("E", e)
+        return {"ok": True}
+
+    spec = ToolSpec("x", "x", EchoArgs, flaky, effect="exec")
+    provider = ScriptedProvider([ProviderReply(None, (call("x", f"c{i}", text="s"),)) for i in range(7)]
+                                + [ProviderReply("done")])
+    await AgentLoop(provider, _session(spec)).run("go")
+    assert len(ran) == 7

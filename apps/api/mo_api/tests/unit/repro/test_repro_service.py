@@ -236,3 +236,63 @@ def test_remembered_answer_becomes_project_fact(tmp_path, monkeypatch):
         [("project", "p1", "fact", "repro_run:r1")]
     assert [a["actor"] for a in ms.get_memory_service().audit(items[0]["id"])] == ["user"]
     assert "data/cora" in (tmp_path / ".mo" / "facts.md").read_text(encoding="utf-8")
+
+
+def test_repeat_guard_counts_raised_failures_and_ignores_rewording():
+    """Windows 11 pygcn: `uv venv .venv -p 3.11` failed 10x. The sandbox raised (not returned) and
+    the model reworded `purpose`, so the old guard (args-JSON key, returned payloads only) never fired."""
+    import asyncio
+
+    import pytest
+    from pydantic import BaseModel
+
+    from mo_api.kernel.tools.schema import ToolError, ToolSpec
+    from mo_api.repro.service import ReproRun, _guard_repeats
+
+    class A(BaseModel):
+        cmd: str
+        cwd: str = "."
+        purpose: str = ""
+
+    calls = []
+
+    async def h(ctx, a):
+        calls.append(a.cmd)
+        raise ToolError("SANDBOX_RUNNER_FAILED", "error: Failed to create temp dir: Access is denied. (os error 5)")
+
+    run = ReproRun.__new__(ReproRun)
+    run._repeat = {}
+    rv = _guard_repeats(ToolSpec("run_and_verify", "d", A, h), run)
+    for purpose, cwd in (("create venv with python 3.11", "."), ("create venv", "./")):
+        with pytest.raises(ToolError) as e:
+            asyncio.run(rv.handler(None, A(cmd="uv venv .venv  -p 3.11", cwd=cwd, purpose=purpose)))
+        assert e.value.code == "SANDBOX_RUNNER_FAILED"
+    with pytest.raises(ToolError) as e:
+        asyncio.run(rv.handler(None, A(cmd="uv venv .venv -p 3.11", purpose="again")))
+    assert e.value.code == "REPEATED_CALL" and "Access is denied" in e.value.message
+    assert "python -m venv" in e.value.resolution
+    assert len(calls) == 2  # the 3rd never ran
+
+
+def test_repeat_guard_does_not_count_scale_card_refusals():
+    import asyncio
+
+    import pytest
+    from pydantic import BaseModel
+
+    from mo_api.kernel.tools.schema import ToolError, ToolSpec
+    from mo_api.repro.service import ReproRun, _guard_repeats
+
+    class A(BaseModel):
+        cmd: str
+
+    async def h(ctx, a):
+        raise ToolError("ASK_SCALE_FIRST", "long")
+
+    run = ReproRun.__new__(ReproRun)
+    run._repeat = {}
+    rv = _guard_repeats(ToolSpec("run_and_verify", "d", A, h), run)
+    for _ in range(4):
+        with pytest.raises(ToolError) as e:
+            asyncio.run(rv.handler(None, A(cmd="python train.py")))
+        assert e.value.code == "ASK_SCALE_FIRST"

@@ -53,6 +53,8 @@ class AgentLoop:
         self.gate = gate
         self.compactor = compactor
         self.thinking = thinking
+        # dsh-style doom-loop detection: (tool, canonical args) -> (consecutive failures, last error)
+        self._failing: dict[str, tuple[int, str]] = {}
 
     async def _emit(self, type_: str, **payload: Any) -> None:
         await self.hooks.emit(Event(type_, payload, self.session.id))
@@ -151,6 +153,16 @@ class AgentLoop:
             denied = await self.gate(self.session, spec, args, call)
             if denied is not None:
                 return render(denied.to_payload())
+        key = _call_key(call.name, args)
+        n, last = self._failing.get(key, (0, ""))
+        if n >= REPEAT_FAIL_LIMIT:
+            await self._emit("tool/repeat_refused", call_id=call.id, tool=call.name, failures=n)
+            return render(ToolError(
+                "REPEATED_FAILING_CALL",
+                f"{call.name} was already called {n} times with these exact arguments and failed the same way"
+                + (f" (last error: {last})" if last else "") + "; it was not run again.",
+                resolution="Change approach: read the error, change the command/arguments or use another tool, "
+                           "or ask the user. Do not repeat the identical call.").to_payload())
         ctx = ToolContext(self.session.id, call.id, self.session.workspace, self.session.services)
         try:
             result = await self.control.token.race(asyncio.wait_for(spec.handler(ctx, args), spec.timeout_s))
@@ -164,16 +176,63 @@ class AgentLoop:
             text = render(exc.to_payload())
         except Exception as exc:  # noqa: BLE001
             text = render(ToolError("TOOL_EXECUTION_FAILED", f"{type(exc).__name__}: {exc}"[:500]).to_payload())
+        self._track(key, spec, text)
         model_text, path = spill(text, limit=spec.spill_chars, artifact_dir=self.session.artifact_dir,
                                  call_id=call.id)
         if path:
             await self._emit("tool/spill", call_id=call.id, path=path, chars=len(text))
         return model_text
 
+    def _track(self, key: str, spec: ToolSpec, text: str) -> None:
+        err = _failure_signature(text)
+        if err is None:
+            self._failing.pop(key, None)
+            if spec.effect != "read":  # a successful write/exec may have changed the outcome
+                self._failing.clear()
+            return
+        n, last = self._failing.get(key, (0, ""))
+        # Only *identical* failures count; a different error means the world changed.
+        self._failing[key] = (n + 1 if (n == 0 or last == err) else 1, err)
+
     async def _close_open_calls(self, why: str) -> None:
         for call_id in self.session.open_tool_calls():
             await self._append(Message("tool", render(ToolError("TOOL_CANCELLED", f"Not run: {why}").to_payload()),
                                        tool_call_id=call_id), "tool/after")
+
+
+REPEAT_FAIL_LIMIT = 3
+
+
+def _call_key(name: str, args: Any) -> str:
+    import json
+
+    try:
+        data = args.model_dump()
+    except Exception:  # noqa: BLE001
+        data = args
+    return name + json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _failure_signature(text: str) -> str | None:
+    """Error fingerprint of a rendered result, or None if it succeeded. Volatile bits (numbers,
+    temp paths, durations) are masked so `took 1.2s` vs `took 1.3s` still counts as the same."""
+    import json
+    import re
+
+    try:
+        data = json.loads(text)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("ok") is False and isinstance(data.get("error"), dict):
+        e = data["error"]
+        raw = f"{e.get('code')}: {e.get('message')}"
+    elif data.get("verified") is False or (isinstance(data.get("exit_code"), int) and data["exit_code"] != 0):
+        raw = f"exit {data.get('exit_code')}: " + str(data.get("stderr_tail") or data.get("stderr") or "")[-300:]
+    else:
+        return None
+    return re.sub(r"\d+(\.\d+)?", "#", raw.strip())[:300]
 
 
 def _brief(exc: ValidationError) -> str:
