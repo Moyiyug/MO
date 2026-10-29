@@ -53,6 +53,10 @@ export interface MessageTimelineProps {
   liveToolCards?: ToolCardModel[]
   /** Turn currently running; its process block stays open until the answer starts. */
   activeTurnId?: string | null
+  /** Rendered right before a stored message (e.g. the compaction divider). */
+  beforeMessage?: (message: ConversationMessage) => ReactNode
+  /** Rendered right after a stored message (e.g. the "已记住 · 撤销" chips). */
+  afterMessage?: (message: ConversationMessage) => ReactNode
 }
 
 function HandoffMessage({
@@ -587,6 +591,8 @@ export function MessageTimeline({
   reasoningByTurn = {},
   liveToolCards = [],
   activeTurnId,
+  beforeMessage,
+  afterMessage,
 }: MessageTimelineProps) {
   const items = buildTimeline(messages, draftByTurn)
   const ordered = [...messages].sort((left, right) => left.seq - right.seq)
@@ -642,6 +648,7 @@ export function MessageTimeline({
             key={item.kind === 'message' ? `message:${item.message.id}` : `draft:${item.turnId}`}
             className="min-w-0"
           >
+            {item.kind === 'message' ? beforeMessage?.(item.message) : null}
             {item.kind === 'message' ? (
               <MessageCard
                 message={item.message}
@@ -665,6 +672,7 @@ export function MessageTimeline({
             ) : (
               <AssistantStream content={item.content} />
             )}
+            {item.kind === 'message' ? afterMessage?.(item.message) : null}
           </li>
         ),
       )}

@@ -411,4 +411,19 @@ describe('AgentComposer', () => {
       }),
     )
   })
+
+  it('runs a handled slash command locally instead of sending it', async () => {
+    const user = userEvent.setup()
+    const onSlashCommand = vi.fn((text: string) => text === '/compact')
+    renderComposer({ conversationId: 'conversation-1', onSlashCommand })
+    const textbox = screen.getByRole('textbox', { name: '发送给 Agent' })
+    await user.type(textbox, '/compact')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    expect(onSlashCommand).toHaveBeenCalledWith('/compact')
+    expect(submitMutateAsync).not.toHaveBeenCalled()
+    expect(textbox).toHaveValue('')
+    await user.type(textbox, '/other')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await waitFor(() => expect(submitMutateAsync).toHaveBeenCalledTimes(1))
+  })
 })

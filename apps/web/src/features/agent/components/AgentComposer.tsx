@@ -29,6 +29,8 @@ export interface AgentComposerProps {
   toolbarExtra?: ReactNode
   /** "card": floating rounded card, textarea on top and a tool bar (+ / sources / send) below. */
   variant?: 'default' | 'card'
+  /** Local slash commands (e.g. /compact): return true when handled — nothing is sent. */
+  onSlashCommand?: (text: string) => boolean
 }
 
 interface PendingSubmission {
@@ -50,6 +52,7 @@ export function AgentComposer({
   sendBlocked = false,
   variant = 'default',
   toolbarExtra,
+  onSlashCommand,
 }: AgentComposerProps) {
   const navigate = useNavigate()
   const createConversation = useCreateConversation()
@@ -77,6 +80,10 @@ export function AgentComposer({
     const rawDraftSnapshot = draft
     const content = rawDraftSnapshot.trim()
     if (!content || sendLocked || submittingRef.current) return
+    if (content.startsWith('/') && onSlashCommand?.(content)) {
+      clearDraft(draftKey)
+      return
+    }
 
     submittingRef.current = true
     setIsSubmitting(true)

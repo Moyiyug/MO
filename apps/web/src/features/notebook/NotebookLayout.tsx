@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ChevronDown, CornerDownRight, FolderGit2, GraduationCap, Lightbulb, MessagesSquare, MoreVertical, Plus, RefreshCw, Settings2 } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ChevronDown, CornerDownRight, FolderGit2, GraduationCap, Layers, Lightbulb, MessagesSquare, MoreVertical, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -67,6 +67,8 @@ export interface NotebookLayoutProps {
   onEvidence: (evidenceId: string) => void
   composer: (extra: Partial<AgentComposerProps>) => ReactNode
   timeline: (extra: Partial<MessageTimelineProps>) => ReactNode
+  /** Manual compaction from the chat menu (same as typing /compact). */
+  onCompact?: () => void
 }
 
 export function NotebookLayout({
@@ -80,6 +82,7 @@ export function NotebookLayout({
   onEvidence,
   composer,
   timeline,
+  onCompact,
 }: NotebookLayoutProps) {
   const sources = useNotebookSources(conversationId)
   const notes = useNotebookNotes(conversationId)
@@ -342,7 +345,7 @@ export function NotebookLayout({
             <h2>对话</h2>
             <div className="mo-nb-head-tools">
               {modeSwitch}
-              <ChatMenu onOpenSettings={() => setSettingsOpen(true)} />
+              <ChatMenu onOpenSettings={() => setSettingsOpen(true)} onCompact={onCompact} />
             </div>
           </header>
           <div ref={scroller} className="mo-nb-chat-scroll" onScroll={(event) => {
@@ -544,11 +547,14 @@ function NotebookHeader({
   )
 }
 
-function ChatMenu({ onOpenSettings }: { onOpenSettings: () => void }) {
+function ChatMenu({ onOpenSettings, onCompact }: { onOpenSettings: () => void; onCompact?: () => void }) {
   return (
     <Menu
       label="对话设置"
-      items={[{ key: 'settings', label: '学习目标与对话设置', icon: <Settings2 aria-hidden="true" />, onSelect: onOpenSettings }]}
+      items={[
+        { key: 'settings', label: '学习目标与对话设置', icon: <Settings2 aria-hidden="true" />, onSelect: onOpenSettings },
+        ...(onCompact ? [{ key: 'compact', label: '压缩对话上下文（/compact）', icon: <Layers aria-hidden="true" />, onSelect: onCompact }] : []),
+      ]}
       trigger={(props) => (
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="对话设置" {...props}>
           <MoreVertical aria-hidden="true" />

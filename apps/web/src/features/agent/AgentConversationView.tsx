@@ -24,6 +24,7 @@ import { ApprovalCard } from './components/ApprovalCard'
 import { ApprovalModal } from './components/ApprovalModal'
 import { MessageTimeline } from './components/MessageTimeline'
 import { ThinkingLevelPicker } from './components/ThinkingLevelPicker'
+import { ConversationMemoryStatus, useConversationMemoryLayer } from './memory/useConversationMemoryLayer'
 
 function parseCursor(cursor: string | null): number | undefined {
   if (cursor === null || !/^\d+$/.test(cursor)) return undefined
@@ -218,6 +219,8 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     !liveReasoning &&
     handoff?.status !== 'submitting'
 
+  const memory = useConversationMemoryLayer(conversationId, messages, activeTurn || archived)
+
   const retryHandoff = async () => {
     if (!handoff || handoff.status !== 'failed' || submitMessage.isPending) return
     beginHandoff({ ...handoff, status: 'submitting' })
@@ -260,12 +263,14 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
       activeTurn={activeTurn}
       onEvidence={(evidenceId) => openContext({ kind: 'evidence', id: evidenceId })}
       evidenceTaskIds={evidenceTaskIds}
+      onCompact={archived ? undefined : memory.compact}
       composer={(extra) => (
         <AgentComposer
           conversationId={conversationId}
           activeTurn={activeTurn}
           archived={archived}
           scenarioSelection={false}
+          onSlashCommand={memory.handleSlash}
           placeholder="就勾选的来源提问，例如：核心方法是怎么工作的？"
           toolbarExtra={archived ? null : (
             <ThinkingLevelPicker
@@ -299,9 +304,12 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
               onRetryHandoff={() => void retryHandoff()}
               handoffRetrying={submitMessage.isPending}
               onEvidenceClick={(evidenceId) => openContext({ kind: 'evidence', id: evidenceId })}
+              beforeMessage={memory.beforeMessage}
+              afterMessage={memory.afterMessage}
               {...extra}
             />
           ) : null}
+          <ConversationMemoryStatus state={memory.status} />
           {messagePages.hasNextPage ? (
             <div className="flex justify-center px-4 pb-6">
               <Button type="button" variant="outline" size="sm" disabled={messagePages.isFetchingNextPage} onClick={() => void messagePages.fetchNextPage()}>
