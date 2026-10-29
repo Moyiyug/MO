@@ -305,3 +305,30 @@ def test_background_regex_catches_powershell_jobs_not_call_operator():
     assert _BACKGROUND.search("start-job { python train.py }")
     assert not _BACKGROUND.search("& .venv\\Scripts\\python.exe train.py")
     assert not _BACKGROUND.search("python train.py 2>&1 | Tee-Object log.txt")
+
+
+def test_repeat_guard_counts_crashes_too():
+    import asyncio
+
+    import pytest
+    from pydantic import BaseModel
+
+    from mo_api.kernel.tools.schema import ToolError, ToolSpec
+    from mo_api.repro.service import ReproRun, _guard_repeats
+
+    class A(BaseModel):
+        cmd: str
+        timeout_s: float = 60
+
+    async def h(ctx, a):
+        raise NotImplementedError()
+
+    run = ReproRun.__new__(ReproRun)
+    run._repeat = {}
+    rv = _guard_repeats(ToolSpec("run_and_verify", "d", A, h), run)
+    for t in (60, 600):
+        with pytest.raises(NotImplementedError):
+            asyncio.run(rv.handler(None, A(cmd="dir", timeout_s=t)))
+    with pytest.raises(ToolError) as e:
+        asyncio.run(rv.handler(None, A(cmd="dir")))
+    assert e.value.code == "REPEATED_CALL" and "NotImplementedError" in e.value.message

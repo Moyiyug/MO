@@ -125,10 +125,15 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
                 del run._repeat[k]
             try:
                 out = await inner(ctx, args)
-            except ToolError as exc:
-                if exc.code not in ("ASK_SCALE_FIRST", "BACKGROUND_UNSUPPORTED", "CREDENTIAL_MISSING"):
+            except (asyncio.CancelledError, KeyboardInterrupt):
+                raise
+            except BaseException as exc:  # ToolError *and* crashes (NotImplementedError on Windows) count
+                code = getattr(exc, "code", None)
+                if code not in ("ASK_SCALE_FIRST", "BACKGROUND_UNSUPPORTED", "CREDENTIAL_MISSING") and \
+                        type(exc).__name__ != "Cancelled":
                     run._repeat[key] = prev + 1
-                    errs[key] = f"{exc.code}: {exc.message}"[-300:]
+                    errs[key] = (f"{code}: {getattr(exc, 'message', exc)}" if code
+                                 else f"{type(exc).__name__}: {exc}")[-300:]
                 raise
             ok = bool(out.get("verified")) if isinstance(out, dict) else '"verified": true' in str(out)
             run._repeat[key] = 0 if ok else prev + 1
