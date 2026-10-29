@@ -360,4 +360,5 @@ def main():
     print(json.dumps({k: (v.get("pass") if isinstance(v, dict) else v) for k, v in res.items()}, ensure_ascii=False))
 
 
-main()
+if __name__ == "__main__":
+    main()

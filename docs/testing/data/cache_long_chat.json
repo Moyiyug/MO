@@ -1,0 +1,180 @@
+{
+ "chat": "68f9a346676d4bd088b9a0fbee8641cf",
+ "turns": [
+  {
+   "turn": 1,
+   "calls": 2,
+   "prompt_tokens": 10433,
+   "hit_tokens": 9856,
+   "hit_rate": 0.945,
+   "first_call_prompt": 5068,
+   "prefix_reuse_vs_prev_turn": null,
+   "answer_head": "这个笔记本目前还没有任何来源（没有论文、网页或笔记可检索），所以下面 5 条要点只是把你笔记里的内容重新组织、标注哪些属于「你写的」、哪些属于「需要回原文核对」，我无法为其中任何一条提供引用。\n\n**5 条要点（按 engineering "
+  },
+  {
+   "turn": 2,
+   "calls": 1,
+   "prompt_tokens": 6575,
+   "hit_tokens": 5248,
+   "hit_rate": 0.798,
+   "first_call_prompt": 6575,
+   "prefix_reuse_vs_prev_turn": 0.978,
+   "answer_head": "这个笔记本目前仍然没有任何来源（没有论文、网页或笔记可检索），所以下面两段方法的比较只能基于你两段笔记本身，无法给出引用；凡涉及「原文为什么这样设计」「实际数值」的地方，我都标为待核实。\n\n**先对齐两者在做什么**\n\n- 上一段（GCN）"
+  },
+  {
+   "turn": 3,
+   "calls": 1,
+   "prompt_tokens": 7890,
+   "hit_tokens": 6528,
+   "hit_rate": 0.827,
+   "first_call_prompt": 7890,
+   "prefix_reuse_vs_prev_turn": 0.993,
+   "answer_head": "这个笔记本仍然没有任何来源，所以下面关于「过平滑」的机制描述只能按你笔记的口径转述，无法给出引用；凡涉及原文结论的强度、条件与数值，我都标为待核实。\n\n**对你实验设计的启发（按 engineering 视角：问题 → 约束 → 模块分工 "
+  },
+  {
+   "turn": 4,
+   "calls": 1,
+   "prompt_tokens": 9523,
+   "hit_tokens": 9088,
+   "hit_rate": 0.954,
+   "first_call_prompt": 9523,
+   "prefix_reuse_vs_prev_turn": 1.152,
+   "answer_head": "**已记住的偏好**：以后所有表格里的数字统一保留三位小数，且表格后附一句话结论。\n\n**说明**：这个笔记本目前仍没有任何来源，下表数字全部来自你四段笔记的转述，没有引用可给；凡笔记未给出的项，我标为「笔记未给」，不做补全。\n\n| 方法 ",
+   "memory_confirmed": [
+    "用户正在研究 GCN（Kipf & Welling 2017）原论文，关注其谱图卷积一阶切比雪夫近似、传播规则及半监督节点分类实验设置。",
+    "用户希望把论文笔记整理成要点，并明确区分哪些数字需要回原文核对，偏好标注可核对出处而非直接断言。",
+    "用户要求所有表格中的数字统一保留三位小数，并在表格后附一句话结论。",
+    "用户正在研究图神经网络相关论文，已整理 GCN（Kipf & Welling 2017）、GAT（Veličković 2018）、GraphSAGE（Hamilton 2017）以及过平滑（Li 2018、Oono & Suzuki 2020）的笔记。",
+    "用户笔记中记录的关键数字：GCN 在 Cora 上准确率 0.815（两层、隐藏 16 维、dropout 0.500、学习率 0.010、权重衰减 0.0005）；GAT 在 Cora 上 0.830（8 头 × 8 维）；GraphSAGE 在 Reddit 上 F1 0.950。",
+    "用户笔记中 GCN 在 Citeseer/Pubmed、GAT 在 Citeseer/Pubmed 的准确率尚未记录，需回原文补充。",
+    "用户关注过平滑的缓解手段：残差、DropEdge、PairNorm、APPNP 个性化 PageRank 传播，并考虑将其用于实验设计。"
+   ]
+  },
+  {
+   "turn": 5,
+   "calls": 1,
+   "prompt_tokens": 11014,
+   "hit_tokens": 10368,
+   "hit_rate": 0.941,
+   "first_call_prompt": 11014,
+   "prefix_reuse_vs_prev_turn": 1.089,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下表内容全部来自你五段笔记的转述，没有引用可给；笔记未给出的项标为「笔记未给」，不做补全。\n\n| 方法 / 议题 | 年份 | 数据集 | 指标 | 数值 | 评测协议（笔记口径） | 笔记是否给出"
+  },
+  {
+   "turn": 6,
+   "calls": 1,
+   "prompt_tokens": 12347,
+   "hit_tokens": 12032,
+   "hit_rate": 0.974,
+   "first_call_prompt": 12347,
+   "prefix_reuse_vs_prev_turn": 1.092,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面计划完全基于你六段笔记的转述，没有引用可给；凡笔记未给出的数值（如具体 epoch 耗时、内存占用）我都不填，标为「需实测」。\n\n**先明确约束（这决定了计划怎么排）**\n\n- 数据规模：小图（"
+  },
+  {
+   "turn": 7,
+   "calls": 1,
+   "prompt_tokens": 14107,
+   "hit_tokens": 13696,
+   "hit_rate": 0.971,
+   "first_call_prompt": 14107,
+   "prefix_reuse_vs_prev_turn": 1.109,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面检查的是我前面几轮回答与你笔记之间的一致性，不涉及原文核对。\n\n**发现的前后不一致（共 5 处）**\n\n1. **种子数**：两周计划里我写的是「5 个随机种子」，而你这段笔记明确要求「跑 1"
+  },
+  {
+   "turn": 8,
+   "calls": 1,
+   "prompt_tokens": 15367,
+   "hit_tokens": 14848,
+   "hit_rate": 0.966,
+   "first_call_prompt": 15367,
+   "prefix_reuse_vs_prev_turn": 1.053,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下表内容全部来自你七段笔记的转述，没有引用可给；笔记未给出的项标为「笔记未给」。\n\n| 类别 | 要点 | 关键数字 | 数值 | 状态 |\n|---|---|---|---|---|\n| 方法 |"
+  },
+  {
+   "turn": 9,
+   "calls": 1,
+   "prompt_tokens": 16442,
+   "hit_tokens": 15616,
+   "hit_rate": 0.95,
+   "first_call_prompt": 16442,
+   "prefix_reuse_vs_prev_turn": 1.016,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面讲的是你第 1 段 GCN 笔记里最容易被读错的地方，属于对笔记口径的解读，不是对原文的转述。\n\n**最容易被误解的一点：把 A+I 里的「+I」当成「给每个节点加一个自环特征」，或者反过来以为"
+  },
+  {
+   "turn": 10,
+   "calls": 1,
+   "prompt_tokens": 17456,
+   "hit_tokens": 17152,
+   "hit_rate": 0.983,
+   "first_call_prompt": 17456,
+   "prefix_reuse_vs_prev_turn": 1.043,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面实验设计基于你第 2 段 GAT 笔记与后续几段笔记的口径，没有引用可给；凡笔记未给的数值都标为「需实测」。\n\n**要验证的问题**\n\n第 2 段笔记的核心主张是「邻居权重由注意力学出来，而不是"
+  },
+  {
+   "turn": 11,
+   "calls": 1,
+   "prompt_tokens": 18620,
+   "hit_tokens": 18304,
+   "hit_rate": 0.983,
+   "first_call_prompt": 18620,
+   "prefix_reuse_vs_prev_turn": 1.049,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面讲的是你第 3 段过平滑笔记里最容易被读错的地方，属于对笔记口径的解读，不是对原文的转述。\n\n**最容易被误解的一点：把「GCN 本质是拉普拉斯平滑」读成「GCN 只是个平滑滤波器，所以没用」*"
+  },
+  {
+   "turn": 12,
+   "calls": 1,
+   "prompt_tokens": 19764,
+   "hit_tokens": 19456,
+   "hit_rate": 0.984,
+   "first_call_prompt": 19764,
+   "prefix_reuse_vs_prev_turn": 1.045,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面实验设计基于你第 4 段 GraphSAGE 笔记与后续几段笔记的口径，没有引用可给；笔记未给的数值标为「需实测」。\n\n**要验证的问题**\n\n第 4 段笔记的核心主张是「归纳式学习 + 邻居采"
+  },
+  {
+   "turn": 13,
+   "calls": 1,
+   "prompt_tokens": 20975,
+   "hit_tokens": 20608,
+   "hit_rate": 0.983,
+   "first_call_prompt": 20975,
+   "prefix_reuse_vs_prev_turn": 1.043,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面讲的是你第 5 段评测协议笔记里最容易被读错的地方，属于对笔记口径的解读，不是对原文的转述。\n\n**最容易被误解的一点：把「多次随机划分 + 多随机种子」当成「多跑几次取平均就行」**\n\n笔记里"
+  },
+  {
+   "turn": 14,
+   "calls": 1,
+   "prompt_tokens": 22030,
+   "hit_tokens": 21632,
+   "hit_rate": 0.982,
+   "first_call_prompt": 22030,
+   "prefix_reuse_vs_prev_turn": 1.031,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面实验设计基于你第 6 段 CPU 训练经验笔记与后续几段笔记的口径，没有引用可给；笔记未给的数值标为「需实测」。\n\n**要验证的问题**\n\n第 6 段笔记有三条工程主张：小图全图训练在 CPU "
+  },
+  {
+   "turn": 15,
+   "calls": 1,
+   "prompt_tokens": 23203,
+   "hit_tokens": 22912,
+   "hit_rate": 0.987,
+   "first_call_prompt": 23203,
+   "prefix_reuse_vs_prev_turn": 1.04,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面讲的是你第 7 段消融设计笔记里最容易被读错的地方，属于对笔记口径的解读，不是对原文的转述。\n\n**最容易被误解的一点：把「每次只改一个因素」当成「一次只跑一组实验」**\n\n笔记写的是：每次只改"
+  },
+  {
+   "turn": 16,
+   "calls": 1,
+   "prompt_tokens": 24313,
+   "hit_tokens": 23936,
+   "hit_rate": 0.984,
+   "first_call_prompt": 24313,
+   "prefix_reuse_vs_prev_turn": 1.032,
+   "answer_head": "**说明**：这个笔记本仍然没有任何来源，下面实验设计基于你第 8 段写作提纲笔记与前面几段笔记的口径，没有引用可给；笔记未给的数值标为「需实测」。\n\n**要验证的问题**\n\n第 8 段笔记是写作层面的：八段结构（引言—相关工作—方法—实验"
+  }
+ ],
+ "compactions": 0,
+ "hit_rate_turns_2plus": 0.966,
+ "hit_rate_after_memory_update": 0.976,
+ "max_prompt_tokens": 24313,
+ "spend_cny": 0.18,
+ "mode": "chat"
+}
