@@ -10,6 +10,7 @@ import ctypes
 import locale
 import ntpath
 import os
+import re
 import posixpath
 import shutil
 import sys
@@ -82,14 +83,23 @@ def is_unc(path: str) -> bool:
 
 @dataclass(frozen=True)
 class ShellSpec:
-    kind: Literal["bash", "pwsh", "powershell", "sh"]
+    kind: Literal["bash", "pwsh", "powershell", "sh", "cmd"]
     argv_prefix: tuple[str, ...]
+    version: str = ""  # PowerShell: $PSVersionTable.PSVersion (probed once), e.g. "5.1.22621.4391"
+
+    @property
+    def ps_major_minor(self) -> tuple[int, int]:
+        try:
+            parts = [int(x) for x in self.version.split(".")[:2]]
+            return (parts[0], parts[1] if len(parts) > 1 else 0)
+        except (ValueError, IndexError):
+            return (5, 1) if self.kind == "powershell" else (7, 0)
 
     def argv(self, command: str) -> list[str]:
         return [*self.argv_prefix, command]
 
 
-def select_shell(os_name: OS, which=shutil.which) -> ShellSpec | None:
+def select_shell(os_name: OS, which=shutil.which, probe=None) -> ShellSpec | None:
     """POSIX: bash, else sh. Windows: pwsh (7+), else Windows PowerShell 5.1; bash (Git
     Bash/WSL) is not chosen by default because its path and quoting rules differ."""
     if os_name == "windows":
@@ -105,17 +115,99 @@ def select_shell(os_name: OS, which=shutil.which) -> ShellSpec | None:
                 cand = ntpath.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
                 path = cand if os.path.exists(cand) else None
             if path:
-                # UTF-8 output regardless of the console code page (often 936/GBK on zh-CN).
-                prelude = ("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
-                           "$OutputEncoding=[System.Text.Encoding]::UTF8;")
+                version = (probe or ps_version)(path, kind)
                 return ShellSpec(kind, (path, "-NoLogo", "-NoProfile", "-NonInteractive",
-                                        "-Command", prelude))  # command appended after prelude
+                                        "-Command", ps_prelude(kind, version)), version)
+        comspec = which("cmd")
+        if comspec:  # no PowerShell at all (rare: stripped images): cmd.exe, no prelude
+            return ShellSpec("cmd", (comspec, "/d", "/s", "/c"))
         return None
     for exe, kind in (("bash", "bash"), ("sh", "sh")):
         path = which(exe)
         if path:
             return ShellSpec(kind, (path, "-c") if kind == "sh" else (path, "-lc"))
     return None
+
+
+_PS_VERSIONS: dict[str, str] = {}
+
+
+def ps_version(path: str, kind: str) -> str:
+    """$PSVersionTable.PSVersion of one PowerShell binary, probed once per path (dsh: the pwsh
+    executor knows which host it drives). Off Windows / on failure: 5.1 for Windows PowerShell,
+    7.0 for pwsh (the conservative choice for each)."""
+    if path in _PS_VERSIONS:
+        return _PS_VERSIONS[path]
+    default = "5.1" if kind == "powershell" else "7.0"
+    ver = default
+    if sys.platform.startswith("win"):
+        import subprocess
+
+        try:
+            r = subprocess.run([path, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                                "$PSVersionTable.PSVersion.ToString()"], capture_output=True, timeout=15)
+            out = r.stdout.decode("ascii", "ignore").strip()
+            if r.returncode == 0 and re.match(r"^\d+\.\d+", out):
+                ver = out
+        except Exception:  # noqa: BLE001
+            pass
+    _PS_VERSIONS[path] = ver
+    return ver
+
+
+def ps_prelude(kind: str, version: str) -> str:
+    """Version-specific PowerShell prelude (command is appended after it).
+
+    Both: UTF-8 without BOM on the console pipes (cp936 console otherwise), ErrorAction Continue
+    so a native program's stderr never aborts the script.
+    5.1: `>` / Out-File / Set-Content / Add-Content default to UTF-16LE / ANSI -> force utf8
+         (5.1's utf8 writes a BOM; readers strip it). Tee-Object has no -Encoding in 5.1
+         (always UTF-16LE); readers detect the BOM.
+    7.x: redirects are already UTF-8 (no BOM); 7.2+: plain-text rendering (no ANSI from
+         $PSStyle) and native stderr never turned into terminating errors."""
+    major, minor = ShellSpec(kind, (), version).ps_major_minor  # type: ignore[arg-type]
+    p = ("[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
+         "$OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
+         "$ErrorActionPreference='Continue';$ProgressPreference='SilentlyContinue';")
+    if major < 6:
+        p += ("$PSDefaultParameterValues['Out-File:Encoding']='utf8';"
+              "$PSDefaultParameterValues['Set-Content:Encoding']='utf8';"
+              "$PSDefaultParameterValues['Add-Content:Encoding']='utf8';")
+    elif (major, minor) >= (7, 2):
+        p += "$PSStyle.OutputRendering='PlainText';$PSNativeCommandUseErrorActionPreference=$false;"
+    return p + "$global:LASTEXITCODE=$null;"
+
+
+# dsh tool-pwsh-persistent: the status is $LASTEXITCODE of the last native command when there
+# was one, else $? of the script. 5.1 sets $? = $false when a native command merely wrote to
+# stderr under `2>&1` (NativeCommandError records), which made `python train.py 2>&1 | Tee`
+# report exit 1 although python exited 0 (pygcn UserWarning, real Windows 11).
+PS_EXIT_SUFFIX = ("\n$__mo_ok=$?;if ($null -ne $global:LASTEXITCODE) { exit [int]$global:LASTEXITCODE }"
+                  " elseif ($__mo_ok) { exit 0 } else { exit 1 }")
+
+_UNIX_LS = re.compile(r"(^|[;|{]\s*|\bif\s*\([^)]*\)\s*\{\s*)(ls|dir)\s+-([lartRhS1]+)\b(?=\s|$|;|\|)")
+
+
+def ps_unix_compat(command: str, major: int) -> tuple[str, list[str]]:
+    """Safe rewrites of unix habits PowerShell rejects. Returns (command, notes).
+    `ls -la` -> `Get-ChildItem -Force` (ls is Get-ChildItem; `-la` is a bad parameter).
+    5.1 only: `curl`/`wget` are aliases of Invoke-WebRequest -> call `curl.exe` (7 removed the
+    aliases, so curl already is the real binary there)."""
+    notes: list[str] = []
+
+    def ls(m):
+        flags = m.group(3)
+        extra = (" -Force" if "a" in flags else "") + (" -Recurse" if "R" in flags else "")
+        notes.append(f"`{m.group(2)} -{flags}` → `Get-ChildItem{extra}`")
+        return f"{m.group(1)}Get-ChildItem{extra}"
+
+    out = _UNIX_LS.sub(ls, command)
+    if major < 6:
+        def curl(m):
+            notes.append("`curl` → `curl.exe`（5.1 的 curl 是 Invoke-WebRequest 别名）")
+            return m.group(1) + "curl.exe"
+        out = re.sub(r"(^|[;|{]\s*)curl(?=\s)", curl, out)
+    return out, notes
 
 
 def is_app_alias(path: str) -> bool:
@@ -162,12 +254,23 @@ def ps51_chain(command: str) -> str:
     return out
 
 
+def ps_rewrite(spec: ShellSpec, command: str) -> tuple[str, list[str]]:
+    """Version-aware command rewrite (no prelude/suffix). pwsh 7 keeps && / || as-is."""
+    major, _ = spec.ps_major_minor
+    command, notes = ps_unix_compat(command, major)
+    if major < 7:
+        chained = ps51_chain(command)
+        if chained != command:
+            notes.append("`&&`/`||` → `; if ($?) { … }`（Windows PowerShell 5.1 不支持）")
+        command = chained
+    return command, notes
+
+
 def shell_argv(spec: ShellSpec, command: str) -> list[str]:
-    if spec.kind == "powershell":
-        command = ps51_chain(command)
     if spec.kind in ("pwsh", "powershell"):
+        command, _ = ps_rewrite(spec, command)
         *head, prelude = spec.argv_prefix
-        return [*head, prelude + command]
+        return [*head, prelude + command + PS_EXIT_SUFFIX]
     return spec.argv(command)
 
 

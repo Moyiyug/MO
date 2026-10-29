@@ -13,7 +13,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from ...permissions.approvals import ApprovalRequest
-from ...sandbox.platform import current_os, select_shell, shell_argv
+from ...sandbox.platform import current_os, ps_rewrite, select_shell, shell_argv
 from ...sandbox.policy import MODES, SessionSandboxState
 from ...sandbox.runner import ExecResult, run_confined
 from ...sandbox.seam import SandboxProvider
@@ -38,6 +38,17 @@ def _payload(res: ExecResult, *, escalated_from: str | None = None) -> dict:
 
 
 async def bash_handler(ctx: ToolContext, args: BashArgs) -> dict:
+    out = await _bash(ctx, args)
+    shell = select_shell(current_os())
+    if shell is not None and shell.kind in ("pwsh", "powershell") and isinstance(out, dict):
+        _, notes = ps_rewrite(shell, args.command)
+        if notes:
+            out["rewrites"] = notes
+            out["note"] = (f"PowerShell {shell.version or shell.kind}: 已自动改写 " + "；".join(notes))
+    return out
+
+
+async def _bash(ctx: ToolContext, args: BashArgs) -> dict:
     state: SessionSandboxState | None = ctx.services.get("sandbox_state")
     provider: SandboxProvider | None = ctx.services.get("sandbox_provider")
     if state is None or provider is None:

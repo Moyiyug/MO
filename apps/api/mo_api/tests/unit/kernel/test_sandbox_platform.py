@@ -56,8 +56,8 @@ def test_shell_selection_per_os():
     w = P.select_shell("windows", which=found.get)
     assert w.kind == "pwsh"
     argv = P.shell_argv(w, "Get-ChildItem")
-    assert argv[0] == "C:\\pwsh.exe" and "-NoProfile" in argv and argv[-1].endswith("Get-ChildItem")
-    assert "UTF8" in argv[-1]
+    assert argv[0] == "C:\\pwsh.exe" and "-NoProfile" in argv and argv[-1].endswith(P.PS_EXIT_SUFFIX)
+    assert "Get-ChildItem" in argv[-1] and "UTF8" in argv[-1]
     assert P.select_shell("windows", which={"powershell": "ps"}.get).kind == "powershell"
     assert P.select_shell("windows", which={"bash": "/bin/bash"}.get) is None  # Git Bash not default
     assert P.shell_argv(P.select_shell("linux", which=found.get), "ls") == ["/bin/bash", "-lc", "ls"]
@@ -393,5 +393,78 @@ def test_ps51_chain(cmd, want):
 def test_shell_argv_rewrites_only_for_windows_powershell_51():
     ps = P.ShellSpec("powershell", ("powershell.exe", "-Command", "PRE;"))
     pw = P.ShellSpec("pwsh", ("pwsh.exe", "-Command", "PRE;"))
-    assert P.shell_argv(ps, "a && b")[-1] == "PRE;a; if ($?) { b }"
-    assert P.shell_argv(pw, "a && b")[-1] == "PRE;a && b"
+    assert P.shell_argv(ps, "a && b")[-1] == "PRE;a; if ($?) { b }" + P.PS_EXIT_SUFFIX
+    assert P.shell_argv(pw, "a && b")[-1] == "PRE;a && b" + P.PS_EXIT_SUFFIX
+
+
+# ---- version-aware PowerShell profile (5.1 vs 7.x)
+
+def _spec(kind, ver):
+    return P.ShellSpec(kind, ("x.exe", "-Command", P.ps_prelude(kind, ver)), ver)
+
+
+def test_select_shell_probes_version_once_and_builds_matching_prelude():
+    calls = []
+    probe = lambda path, kind: calls.append(path) or ("5.1.22621.4391" if kind == "powershell" else "7.4.6")
+    ps = P.select_shell("windows", which={"powershell": "ps.exe"}.get, probe=probe)
+    assert ps.version.startswith("5.1") and ps.ps_major_minor == (5, 1)
+    assert "Out-File:Encoding']='utf8'" in ps.argv_prefix[-1] and "$PSStyle" not in ps.argv_prefix[-1]
+    pw = P.select_shell("windows", which={"pwsh": "pwsh.exe"}.get, probe=probe)
+    assert pw.ps_major_minor == (7, 4)
+    assert "PlainText" in pw.argv_prefix[-1] and "PSNativeCommandUseErrorActionPreference=$false" in pw.argv_prefix[-1]
+    assert "Out-File:Encoding" not in pw.argv_prefix[-1]  # 7 already writes UTF-8 (no BOM)
+    assert calls == ["ps.exe", "pwsh.exe"]
+
+
+def test_ps_version_cached_and_defaults_off_windows():
+    P._PS_VERSIONS.clear()
+    assert P.ps_version("nope.exe", "powershell") == "5.1"
+    assert P.ps_version("nope7.exe", "pwsh") == "7.0"
+    P._PS_VERSIONS["nope.exe"] = "5.1.1"
+    assert P.ps_version("nope.exe", "powershell") == "5.1.1"
+    P._PS_VERSIONS.clear()
+
+
+def test_prelude_pwsh70_has_no_psstyle_but_both_force_utf8_console_and_continue():
+    for kind, ver in (("pwsh", "7.0.3"), ("powershell", "5.1")):
+        pre = P.ps_prelude(kind, ver)
+        assert "UTF8Encoding]::new($false)" in pre and "$ErrorActionPreference='Continue'" in pre
+        assert pre.endswith("$global:LASTEXITCODE=$null;")
+    assert "$PSStyle" not in P.ps_prelude("pwsh", "7.1")
+
+
+def test_exit_suffix_prefers_native_exit_code_over_dollar_question():
+    # dsh rule: $LASTEXITCODE when a native command ran, else $?. Under 5.1 + 2>&1, python's
+    # stderr warning flips $? to False although python exited 0 -> must exit 0.
+    s = P.PS_EXIT_SUFFIX
+    assert s.startswith("\n$__mo_ok=$?")
+    assert s.index("LASTEXITCODE") < s.index("$__mo_ok) { exit 0 }")
+
+
+@pytest.mark.parametrize("ver", ["5.1", "7.4"])
+@pytest.mark.parametrize("cmd,want", [
+    ("ls -la", "Get-ChildItem -Force"),
+    ("ls -l", "Get-ChildItem"),
+    ("ls -a runs", "Get-ChildItem -Force runs"),
+    ("ls -R", "Get-ChildItem -Recurse"),
+    ("cd x; ls -la", "cd x; Get-ChildItem -Force"),
+    ("Get-ChildItem -Force", "Get-ChildItem -Force"),
+    ("echo ls -la", "echo ls -la"),
+])
+def test_ls_rewrite_both_versions(ver, cmd, want):
+    kind = "powershell" if ver == "5.1" else "pwsh"
+    out, notes = P.ps_rewrite(_spec(kind, ver), cmd)
+    assert out == want and bool(notes) == (out != cmd)
+
+
+def test_curl_alias_only_rewritten_on_51_and_chain_only_on_51():
+    out, notes = P.ps_rewrite(_spec("powershell", "5.1"), "curl -sI https://x && echo ok")
+    assert out == "curl.exe -sI https://x; if ($?) { echo ok }" and len(notes) == 2
+    out, notes = P.ps_rewrite(_spec("pwsh", "7.4"), "curl -sI https://x && echo ok")
+    assert out == "curl -sI https://x && echo ok" and notes == []
+    assert P.ps_rewrite(_spec("powershell", "5.1"), "curl.exe -s x")[0] == "curl.exe -s x"
+
+
+def test_cmd_fallback_when_no_powershell():
+    s = P.select_shell("windows", which={"cmd": "C:\\Windows\\System32\\cmd.exe"}.get)
+    assert s.kind == "cmd" and P.shell_argv(s, "dir") == ["C:\\Windows\\System32\\cmd.exe", "/d", "/s", "/c", "dir"]
