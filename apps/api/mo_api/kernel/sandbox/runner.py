@@ -129,7 +129,7 @@ async def _run_in_thread(argv, cwd, env, group, timeout_s, token):
             return out, err, proc.returncode or 0
         except subprocess.TimeoutExpired:
             _kill(proc)
-            proc.communicate()
+            _drain(proc)
             raise _ThreadTimeout()
         finally:
             done.set()
@@ -147,13 +147,37 @@ async def _run_in_thread(argv, cwd, env, group, timeout_s, token):
         raise
 
 
+KILL_WAIT_S = 3.0
+
+
+def _drain(proc) -> None:
+    """Collect what is left after a kill, but never hang on a pipe some orphan still holds."""
+    import subprocess
+
+    try:
+        proc.communicate(timeout=KILL_WAIT_S)
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        for f in (proc.stdout, proc.stderr):
+            try:
+                f and f.close()
+            except OSError:
+                pass
+
+
 def _kill(proc) -> None:
     """Kill the whole tree: POSIX process group; Windows ``taskkill /T`` (the restricted
     launcher additionally puts the child in a kill-on-close job object)."""
     if current_os() == "windows":  # pragma: no cover - Windows only
         import subprocess
 
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        try:  # bounded: the retest saw ~10 s wall clock for timeout_s=5
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=KILL_WAIT_S)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            proc.kill()  # launcher gone -> its KILL_ON_JOB_CLOSE job takes the child tree down
+        except OSError:
+            pass
         return
     try:
         if not hasattr(os, "killpg"):

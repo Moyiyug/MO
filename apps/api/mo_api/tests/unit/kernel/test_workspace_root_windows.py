@@ -83,3 +83,38 @@ def test_self_probe_runs_in_effective_root(tmp_path, monkeypatch):
     assert Wn.self_probe(run=run, shell=None, root=str(tmp_path))[0]
     assert os.path.dirname(seen["cwd"]) == str(tmp_path) and not os.path.exists(seen["cwd"])
     monkeypatch.setattr(Wn, "_probe", None)
+
+
+def test_kill_and_drain_are_bounded_on_windows(monkeypatch):
+    import subprocess
+
+    from mo_api.kernel.sandbox import runner as R
+
+    calls = []
+
+    def fake_run(argv, **kw):
+        calls.append((argv[0], kw.get("timeout")))
+        raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+
+    class P:
+        pid = 42
+        killed = False
+
+        def __init__(self):
+            self.stdout = types.SimpleNamespace(close=lambda: calls.append("close"))
+            self.stderr = types.SimpleNamespace(close=lambda: calls.append("close"))
+
+        def kill(self):
+            P.killed = True
+
+        def communicate(self, timeout=None):
+            calls.append(("communicate", timeout))
+            raise subprocess.TimeoutExpired("x", timeout)
+
+    monkeypatch.setattr(R, "current_os", lambda: "windows")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    p = P()
+    R._kill(p)
+    R._drain(p)
+    assert calls[0] == ("taskkill", R.KILL_WAIT_S) and P.killed
+    assert ("communicate", R.KILL_WAIT_S) in calls and calls.count("close") == 2

@@ -71,7 +71,7 @@ Python 3.13，虚拟环境在 `apps/api/.venv`。Windows 用 `Scripts/python.exe
 
 ```bash
 # API（:8000）
-apps/api/.venv/bin/python -m uvicorn mo_api.main:app --reload --host 127.0.0.1 --port 8000 --app-dir apps/api
+apps/api/.venv/bin/python -m uvicorn mo_api.main:app --reload --reload-dir apps/api/mo_api --host 127.0.0.1 --port 8000 --app-dir apps/api
 # 前端（:5173，apps/web/.env 里设 VITE_API_BASE_URL）
 cd apps/web && npm ci && npm run dev
 ```
