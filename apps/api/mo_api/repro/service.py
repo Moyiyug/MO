@@ -110,11 +110,22 @@ def _cmd_key(name: str, args) -> tuple[str, str]:
         cmd = getattr(args, "command", "") or ""
         return "bash" + json.dumps(" ".join(cmd.split()), ensure_ascii=False), cmd
     cwd = (getattr(args, "cwd", ".") or ".").strip().replace("\\", "/").rstrip("/") or "."
-    return "rv" + json.dumps([" ".join(args.cmd.split()), "." if cwd in ("", "./") else cwd],
-                             ensure_ascii=False), args.cmd
+    exp = getattr(args, "expect", None)
+    exp = exp.model_dump() if hasattr(exp, "model_dump") else None
+    # expect is part of the key: fixing the verifier (regex/metrics) of a run that exited 0 is a
+    # new call, not a doom loop (Windows retest2: pygcn exited 0, regex missed, REPEATED_CALL x4).
+    return "rv" + json.dumps([" ".join(args.cmd.split()), "." if cwd in ("", "./") else cwd, exp],
+                             ensure_ascii=False, sort_keys=True, default=str), args.cmd
+
+
+UNVERIFIED_OK = "UNVERIFIED_SUCCESS"
 
 
 def _repeated_error(prev: int, last: str) -> ToolError:
+    if last.startswith(UNVERIFIED_OK):
+        return ToolError("REPEATED_CALL", "这条命令已 %d 次成功退出（exit 0）但验证条件没匹配，再跑结果不会变。%s" % (prev, last),
+                         resolution="命令本身没问题：不要重跑，改 expect —— 按 stdout_tail / 日志里的真实格式修正 "
+                                    "expect.regex / expect.metrics / expect.files（日志文件用 read 读）。")
     if not last:
         return ToolError("REPEATED_CALL", "这次调用与之前完全相同（已第 %d 次），结果不会变化。" % (prev + 1),
                          resolution="换一种做法、进入下一阶段，或直接调用 repro_report / ask_user。")
@@ -202,7 +213,11 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
             ok = bool(out.get("verified")) if isinstance(out, dict) else '"verified": true' in str(out)
             run._repeat[key] = 0 if ok else prev + 1
             if not ok and isinstance(out, dict):
-                errs[key] = ((out.get("stderr_tail") or out.get("stdout_tail") or "").strip()[-300:])
+                if out.get("unverified_success"):
+                    bad = [k for k, v in (out.get("checks") or {}).items() if not v]
+                    errs[key] = f"{UNVERIFIED_OK}: 未通过的检查 {bad}（不是命令报错）"
+                else:
+                    errs[key] = ((out.get("stderr_tail") or out.get("stdout_tail") or "").strip()[-300:])
             return out
         if spec.name in _MUTATING:
             run._repeat.clear()
