@@ -107,3 +107,26 @@ Retest2 passed except the PowerShell 5.1 items below. Per steering, the shell is
 | 48 | no PowerShell | — | **Added**: `cmd.exe /d /s /c` fallback when neither pwsh nor powershell exists (no prelude/rewrites). |
 
 Tests: `test_sandbox_platform.py` (probe-once version, 5.1 vs 7.4 vs 7.0 preludes, exit suffix order, ls rewrite ×2 versions, curl/chain only on 5.1, cmd fallback); `test_windows_round3.py` (BOM/UTF-16 decode, read tool on UTF-16 log, noise cleanup + metrics, redirect mkdir containment, unverified-success guard, `.env` root). Real-Windows only: actual exit code under 5.1 `2>&1`, file encoding on disk, version probe output.
+
+## Round 4: Grok's retest3 at 8be80bc8 (2026-10-30)
+
+Real Windows 11, Windows PowerShell 5.1.26100.9711 only (no pwsh 7, no GPU). 6 of 7 items passed:
+
+- **0 shell/capability:** `powershell 5.1.26100.9711 (5, 1)`; the notes carry the D: icacls exit 5 and the `%LOCALAPPDATA%\MO\kernel-workspaces` fallback.
+- **1 exit code:** a `warnings.warn` command exits 0 and is verified; `sys.exit(3)` with `expect.exit_code=3` is exit 3 and verified.
+- **2 encoding:** reported as failed only against the expectation. `redir.txt` and `tee.txt` both start with `EF BB BF`; `runs/enc` was auto-created; `read` decodes both.
+- **3 `ls -la`:** rewritten to `Get-ChildItem -Force`, exit 0, hidden files listed.
+- **4 pygcn (`b1e640872826`):** `reproduced`, accuracy 0.809 vs 0.815 within tolerance, 0 REPEATED_CALL, and the "fix expect" note fired for an exit-0 unverified smoke.
+- **5 micrograd (`134ae2138e7f`):** 3/3 values identical, `pytest` 2 passed; `partially_reproduced` because the notebook was skipped per the instructions.
+- **6 UI:** Google/M3 style confirmed, ✓/✗ call rows.
+
+pwsh 7 paths remain unverified on real hardware.
+
+| # | Area | Finding | Status |
+|---|---|---|---|
+| 49 | stderr | 5.1 still renders native stderr under `2>&1` as NativeCommandError records in `stderr_tail` (`python : <string>:1: UserWarning: w`, `At line:1 char:391`, a `+ ... TCODE=$null;python -c …` code echo that leaks the prelude, CategoryInfo, FullyQualifiedErrorId) | **Fixed**: the `pwsh` tool post-processes stdout/stderr with `textio.strip_native_error_records`. It rewrites only *complete* records (head `name : msg`, optional `At line:` + `+ …` echo, then CategoryInfo + `FullyQualifiedErrorId : NativeCommandError`) back to the program's message, so the warning text survives, the prelude echo disappears, and ordinary `+ …` / `x : y` output is untouched. Exit code unchanged. (dsh avoids the records by running natives outside `2>&1` in its persistent host; post-processing gives the same visible result without changing user command semantics.) |
+| 50 | encoding docs | Tee-Object on 5.1.26100 writes UTF-8 **with BOM**: it follows `$PSDefaultParameterValues['Out-File:Encoding']='utf8'` | **Docs fixed** in `ps_prelude` and `textio` (and #41 above is superseded on this point). UTF-16/BOM decoders kept for files written outside the prelude or by older builds. |
+| 51 | UI | `sys.exit(3)` with `expect.exit_code=3`: `verified=true` but `outcome=failed` → red ✗, sr text 失败 | **Fixed**: `run_and_verify` reports `outcome=ok` when verified and the non-zero exit equals `expect.exit_code`; the web `callOutcome` treats a `{"verified": true …}` result as ok (old runs too). |
+| 52 | imports | `python .mo\readme_example.py` → `ModuleNotFoundError: micrograd` (`sys.path[0]` is `.mo`) | **Fixed**: `run_confined` puts the workspace root on `PYTHONPATH` for every sandbox shell (bash and pwsh; a single path, so no `;`/`:` separator issue); the caller's env still wins. The Landlock launcher now runs `python -I` so a workspace file can't shadow stdlib modules in the unconfined launcher; the Windows launcher already used `-I`. |
+
+Tests: `tests/unit/kernel/test_windows_retest3.py` covers record stripping (the exact retest3 text, multiple records with CRLF, and untouched ordinary output), `PYTHONPATH` in the defaults, and a real `python .mo/x.py` importing a repo package. `test_repro_units.py` covers an expected exit 3 → `ok`, and exit 4 → still failed. `reproView.test.ts` covers verified non-zero exit → ✓.

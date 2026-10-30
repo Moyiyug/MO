@@ -176,10 +176,12 @@ export function initialAnswer(q: ReproQuestion): string {
   return ''
 }
 
-/** dsh-style call outcome for the one-line tool row: running until a result arrives; failed when the result carries a kernel error code or a non-zero exit. */
+/** dsh-style call outcome for the one-line tool row: running until a result arrives; failed when the result carries a kernel error code or a non-zero exit — unless run_and_verify reports verified: true (an expected non-zero exit). */
 export function callOutcome(result?: string): 'running' | 'ok' | 'failed' {
   if (result === undefined) return 'running'
   const head = result.slice(0, 400)
+  // run_and_verify: verified wins over a non-zero exit (expect.exit_code=3 matched → success).
+  if (/^\s*\{\s*"verified"\s*:\s*true\b/.test(head)) return 'ok'
   if (/^\s*(error|错误)\b|INFRA_BROKEN|REPEATED_(FAILING_)?CALL|"ok"\s*:\s*false|exit(_code| code)?["\s:=]+[1-9]/i.test(head)) return 'failed'
   return 'ok'
 }
