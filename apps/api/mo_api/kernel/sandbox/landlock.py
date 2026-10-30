@@ -66,7 +66,9 @@ class LandlockBackend:
         pkg_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
         boot = ("import runpy,sys;sys.path.insert(0,%r);"
                 "runpy.run_module('mo_api.kernel.sandbox.landlock',run_name='__main__')" % pkg_root)
-        launcher = [sys.executable, "-c", boot, *roots, "--", *argv]
+        # -I: the launcher runs unconfined; ignore PYTHONPATH (= workspace root) so a workspace
+        # file cannot shadow stdlib modules here. The confined command still inherits it.
+        launcher = [sys.executable, "-I", "-c", boot, *roots, "--", *argv]
         return ConfinedArgv(launcher, self.enforcement, DENIALS, RUNNER_RULES, self.name, env)
 
 

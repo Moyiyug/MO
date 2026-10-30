@@ -16,6 +16,7 @@ from ...permissions.approvals import ApprovalRequest
 from ...sandbox.platform import current_os, ps_rewrite, select_shell, shell_argv
 from ...sandbox.policy import MODES, SessionSandboxState
 from ...sandbox.runner import ExecResult, run_confined
+from ...textio import strip_native_error_records
 from ...sandbox.seam import SandboxProvider
 from ..schema import ToolContext, ToolError, ToolSpec
 
@@ -56,6 +57,11 @@ async def _shell_handler(ctx: ToolContext, args: BashArgs, tool: str) -> dict:
     out = await _bash(ctx, args, tool)
     shell = select_shell(current_os())
     if shell is not None and shell.kind in ("pwsh", "powershell") and isinstance(out, dict):
+        # 5.1 renders native stderr under 2>&1 as NativeCommandError records (with the prelude
+        # echoed in the code line); give the model the program's own text. Exit code untouched.
+        for key in ("stdout", "stderr"):
+            if isinstance(out.get(key), str):
+                out[key] = strip_native_error_records(out[key])
         _, notes = ps_rewrite(shell, args.command)
         if notes:
             out["rewrites"] = notes

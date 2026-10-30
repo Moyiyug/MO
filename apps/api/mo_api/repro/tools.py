@@ -304,7 +304,10 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     for m in a.expect.metrics:
         checks[f"metric:{m}"] = m in metrics
     verified = bool(checks) and all(checks.values()) and ok is not None
-    payload = {"verified": verified, "checks": checks, "exit_code": exit_code, "outcome": result.get("outcome"),
+    outcome = result.get("outcome")
+    if verified and outcome == "failed" and a.expect.exit_code not in (None, 0) and exit_code == a.expect.exit_code:
+        outcome = "ok"  # the non-zero exit was the expectation (sys.exit(3) w/ expect 3): not a failure
+    payload = {"verified": verified, "checks": checks, "exit_code": exit_code, "outcome": outcome,
                "metrics": metrics, "stdout_tail": (result.get("stdout") or "")[-3000:],
                "stderr_tail": (result.get("stderr") or "")[-3000:]}
     for key in ("network_blocked", "escalation", "escalated_from", "detail"):

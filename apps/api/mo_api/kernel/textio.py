@@ -1,7 +1,8 @@
 """Text decoding that survives Windows PowerShell 5.1 output files.
 
-5.1's `>` / Tee-Object / Out-File write UTF-16LE with a BOM (FF FE); its `utf8` writes a UTF-8
-BOM. Reading those as plain UTF-8 yields `\\ufeff` / NUL-interleaved garbage, so regex checks
+By default 5.1's `>` / Out-File write UTF-16LE with a BOM (FF FE); its `utf8` writes a UTF-8
+BOM. MO's 5.1 prelude forces utf8, and Tee-Object follows it (EF BB BF on 5.1.26100, retest3),
+but files made outside the prelude (or by older builds) can still be UTF-16. Reading those as plain UTF-8 yields `\\ufeff` / NUL-interleaved garbage, so regex checks
 and the read tool missed `Test set results: ... accuracy= 0.8340` in run logs."""
 from __future__ import annotations
 
@@ -48,4 +49,46 @@ def clean_ps_noise(text: str) -> str:
         if _PS_NOISE.match(line):
             continue
         out.append(_PS_PREFIX.sub("", line, count=1))
+    return "\n".join(out)
+
+
+# A whole NativeCommandError record as 5.1 renders it (first stderr line carries position info,
+# later ones may appear bare as "python : msg" + the CategoryInfo/FullyQualifiedErrorId pair).
+_REC_HEAD = re.compile(r"^[\w.\-]+(?:\.exe)? : (.*)$")
+_REC_POS = re.compile(r"^At (?:line:\d+|.+:\d+) char:\d+$")
+_REC_CODE = re.compile(r"^\s*\+ (?:\.\.\. .*|.*)$")
+_REC_CAT = re.compile(r"^\s+\+ CategoryInfo\s+: .*$")
+_REC_FQID = re.compile(r"^\s+\+ FullyQualifiedErrorId : NativeCommandError\s*$")
+
+
+def strip_native_error_records(text: str) -> str:
+    """Turn PS 5.1 NativeCommandError renderings back into the native program's stderr text.
+
+    Only complete records (ending in `FullyQualifiedErrorId : NativeCommandError`) are rewritten,
+    so ordinary output that happens to start with "+ " or "x : " is left alone. The prelude
+    (`...TCODE=$null;python -c ...`) only ever appears in the record's code-echo lines, which
+    are dropped with the record."""
+    if "NativeCommandError" not in text:
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        m = _REC_HEAD.match(lines[i].rstrip("\r"))
+        if m:
+            j = i + 1
+            if j < len(lines) and _REC_POS.match(lines[j].rstrip("\r")):
+                j += 1
+                while j < len(lines) and _REC_CODE.match(lines[j].rstrip("\r")) and not _REC_CAT.match(lines[j]):
+                    j += 1
+            if (j + 1 < len(lines) and _REC_CAT.match(lines[j].rstrip("\r"))
+                    and _REC_FQID.match(lines[j + 1].rstrip("\r"))):
+                out.append(m.group(1))
+                j += 2
+                if j < len(lines) and lines[j].strip() == "" and j + 1 < len(lines):
+                    j += 1  # the record's trailing " " line
+                i = j
+                continue
+        out.append(lines[i])
+        i += 1
     return "\n".join(out)

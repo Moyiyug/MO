@@ -283,3 +283,27 @@ def test_background_launch_rejected_and_timeout_reasks(tmp_path, monkeypatch):
     with pytest.raises(ToolError) as e:  # ... so ask again before the next run
         rv("python train.py", timeout_s=600)
     assert e.value.code == "ASK_SCALE_FIRST"
+
+
+def test_run_and_verify_expected_nonzero_exit_is_ok(tmp_path, monkeypatch):
+    """Windows retest3: sys.exit(3) with expect.exit_code=3 was verified but outcome=failed (red ✗)."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from mo_api.repro import tools as T
+
+    code = {"v": 3}
+
+    async def fake_bash(ctx, args):
+        return {"outcome": "failed", "exit_code": code["v"], "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(T, "bash_handler", fake_bash)
+    run = SimpleNamespace(flow=SimpleNamespace(os_name="windows", stage="smoke", record=lambda e: None),
+                          begin_step=lambda *a: {}, end_step=lambda *a, **k: None)
+    ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c1", session_id="s")
+    args = T.RunVerifyArgs(cmd='python -c "import sys;sys.exit(3)"', expect={"exit_code": 3})
+    out = asyncio.run(T._run_and_verify(ctx, args))
+    assert out["verified"] is True and out["exit_code"] == 3 and out["outcome"] == "ok"
+    code["v"] = 4
+    out = asyncio.run(T._run_and_verify(ctx, args))
+    assert out["verified"] is False and out["outcome"] == "failed"
