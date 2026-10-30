@@ -49,6 +49,6 @@ def test_script_under_mo_imports_repo_package(tmp_path):
     (tmp_path / ".mo" / "readme_example.py").write_text("import micrograd; print(micrograd.X)\n")
     env = {**os.environ, **_tool_caches(str(tmp_path), "linux")}
     r = subprocess.run([sys.executable, os.path.join(".mo", "readme_example.py")], cwd=tmp_path, env=env,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr
     assert "24.7041" in r.stdout

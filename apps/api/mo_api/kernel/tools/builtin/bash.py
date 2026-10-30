@@ -16,8 +16,8 @@ from ...permissions.approvals import ApprovalRequest
 from ...sandbox.platform import current_os, ps_rewrite, select_shell, shell_argv
 from ...sandbox.policy import MODES, SessionSandboxState
 from ...sandbox.runner import ExecResult, run_confined
-from ...textio import strip_native_error_records
 from ...sandbox.seam import SandboxProvider
+from ...textio import strip_native_error_records
 from ..schema import ToolContext, ToolError, ToolSpec
 
 

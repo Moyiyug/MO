@@ -287,7 +287,6 @@ def test_background_launch_rejected_and_timeout_reasks(tmp_path, monkeypatch):
 
 def test_run_and_verify_expected_nonzero_exit_is_ok(tmp_path, monkeypatch):
     """Windows retest3: sys.exit(3) with expect.exit_code=3 was verified but outcome=failed (red ✗)."""
-    import asyncio
     from types import SimpleNamespace
 
     from mo_api.repro import tools as T
