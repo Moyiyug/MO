@@ -167,8 +167,10 @@ def ps_prelude(kind: str, version: str) -> str:
     Both: UTF-8 without BOM on the console pipes (cp936 console otherwise), ErrorAction Continue
     so a native program's stderr never aborts the script.
     5.1: `>` / Out-File / Set-Content / Add-Content default to UTF-16LE / ANSI -> force utf8
-         (5.1's utf8 writes a BOM; readers strip it). Tee-Object has no -Encoding in 5.1
-         (always UTF-16LE); readers detect the BOM.
+         (5.1's utf8 writes a BOM; readers strip it). Tee-Object has no -Encoding parameter in
+         5.1, but it follows $PSDefaultParameterValues['Out-File:Encoding'] and writes UTF-8 with
+         BOM (EF BB BF, confirmed on 5.1.26100 in Windows retest3); readers still decode
+         UTF-16LE/BOM in case an older build falls back to Unicode.
     7.x: redirects are already UTF-8 (no BOM); 7.2+: plain-text rendering (no ANSI from
          $PSStyle) and native stderr never turned into terminating errors."""
     major, minor = ShellSpec(kind, (), version).ps_major_minor  # type: ignore[arg-type]

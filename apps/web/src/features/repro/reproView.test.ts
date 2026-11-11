@@ -116,6 +116,9 @@ describe('callOutcome / toolMix', () => {
     expect(callOutcome('{"ok": false, "code": "INFRA_BROKEN"}')).toBe('failed')
     expect(callOutcome('exit_code: 2\nboom')).toBe('failed')
     expect(callOutcome('exit_code: 0')).toBe('ok')
+    // Windows retest3: sys.exit(3) with expect.exit_code=3 is a verified success, not a red ✗
+    expect(callOutcome('{"verified": true, "checks": {"exit_code": true}, "exit_code": 3, "outcome": "failed"}')).toBe('ok')
+    expect(callOutcome('{"verified": false, "checks": {"exit_code": false}, "exit_code": 3, "outcome": "failed"}')).toBe('failed')
     expect(toolMix([{ name: 'bash' }, { name: 'read' }, { name: 'bash' }])).toEqual([{ name: 'bash', count: 2 }, { name: 'read', count: 1 }])
   })
 })

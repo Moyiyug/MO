@@ -147,7 +147,11 @@ def _tool_caches(root: str, os_name: str) -> dict[str, str]:
     if not root:
         return {}
     j = (lambda *p: "\\".join((root.rstrip("\\/"), *p))) if os_name == "windows" else (lambda *p: os.path.join(root, *p))
-    out = {"UV_CACHE_DIR": j(".cache", "uv"), "UV_PYTHON_INSTALL_DIR": j(".cache", "uv-python"),
+    # Scripts the agent writes under .mo/ or runs/ (`python .mo\\readme_example.py`) get their own
+    # dir as sys.path[0], so the repo's packages were not importable (micrograd, Windows retest3).
+    # Workspace root on PYTHONPATH fixes it for bash and pwsh alike; os.pathsep is ';' on Windows.
+    out = {"PYTHONPATH": root.rstrip("\\/") or root,
+           "UV_CACHE_DIR": j(".cache", "uv"), "UV_PYTHON_INSTALL_DIR": j(".cache", "uv-python"),
            "PIP_CACHE_DIR": j(".cache", "pip")}
     if os_name == "windows":
         tmp = j(".cache", "tmp")
