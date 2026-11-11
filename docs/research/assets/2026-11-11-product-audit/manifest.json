@@ -1,0 +1,18 @@
+{
+  "application_commit": "39f09fb892716dda861bf1186e4c3858edc9e2f5",
+  "experiment_script_sha256": "d0041db411fcbd6e0dc819a5bc53722f1a9c290457b82f80423773e0b041f050",
+  "files": {
+    "digits-splits-and-predictions.npz": "e6e1f0cf736b58ce7f1f07d189c7aa2a884f6f8e196689b202cab5262d5caa8b",
+    "environment.txt": "02b6b40c889a8e3b2cd331cfe4238dcfa6736dff14cfa5925c042f5b748fdc89",
+    "experiment-overview.png": "992293be73c41db0f3eefacc4daaa499333bdae329c13da33556d1f928bc47c0",
+    "experiment.py": "d0041db411fcbd6e0dc819a5bc53722f1a9c290457b82f80423773e0b041f050",
+    "language-measurements.json": "2a205d0a1ab641bc5233ff714bc6a0a63ec5aac6ace2b297b5a2bfee7407a4f7",
+    "language-samples.json": "84050af6c494c966a2cd8bb876df870a7e2c01e88d22b064ff3e8b33ceba6924",
+    "proposal-countercheck.json": "a779e8609b9faf348b76ad205bf5a2339aaaec58d765a1f6b3bef57c39de7cd3",
+    "proposal_countercheck.py": "dad10d38c14fd0de372c9671cca7000b8a45e08f0f2f35843057077428a16908",
+    "requirements.txt": "b58a4f0e3cb649d3fa0ce2a410b7925a9dfc78d29e8bd418649cab7ceae399c8",
+    "results.json": "6c3041205186e72bc724c602d247d746a562c4e335f66f081bcd3998fb73f4be",
+    "summary.json": "bb6275433c7bd42753933ca91c2a358778060f1686ea6b20afe6173967515bdc",
+    "verification-summary.json": "01462e042332a013d355b45ff74891fb038c0ba65ee0447d47be0257b6bcf0ad"
+  }
+}

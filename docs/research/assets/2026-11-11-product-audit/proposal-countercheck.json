@@ -1,0 +1,26 @@
+{
+  "seed": 20261111,
+  "original_rows": 1797,
+  "queries": 200,
+  "available_disjoint_base_rows": 1597,
+  "k": 10,
+  "rows": [
+    {
+      "base_rows": 200,
+      "exact_subset_overlap_with_full_corpus_truth": 0.10850000000000001
+    },
+    {
+      "base_rows": 500,
+      "exact_subset_overlap_with_full_corpus_truth": 0.289
+    },
+    {
+      "base_rows": 1000,
+      "exact_subset_overlap_with_full_corpus_truth": 0.5995
+    },
+    {
+      "base_rows": 1597,
+      "exact_subset_overlap_with_full_corpus_truth": 1.0
+    }
+  ],
+  "interpretation": "Exactness is relative to the same candidate corpus; smaller corpora cannot recover excluded neighbors."
+}

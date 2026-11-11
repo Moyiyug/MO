@@ -1,2 +1,7 @@
 # Evaluation manifests hash exact bytes; keep their public fixtures identical on Windows and POSIX.
 /fixtures/lens/** text eol=lf
+# Published experiment checksums use LF text; binary artifacts keep their original bytes.
+/docs/research/assets/2026-11-11-product-audit/*.py text eol=lf
+/docs/research/assets/2026-11-11-product-audit/*.json text eol=lf
+/docs/research/assets/2026-11-11-product-audit/*.txt text eol=lf
+/docs/research/assets/2026-11-11-product-audit/*.md text eol=lf

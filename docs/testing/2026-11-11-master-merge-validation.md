@@ -23,7 +23,7 @@
 - 修正后的 kernel、repro 和 lens 定向套件：**380 passed、9 skipped**。跳过项为本机不提供的 bwrap 等能力。
 - 前端：契约 **54 passed**；单元 **161 个文件、920 passed**；修正组件导出后 lint/build 通过，会话页面关联用例 **37 passed**。
 
-最终提交前 testmon：**188 passed、1 个依赖弃用警告，278.06 秒**；显式排除上述两项已知 Windows 限制。原始 XML、日志和差异快照位于本机忽略目录 `output/product-audit-2026-11-11/regression/`。各次套件有重叠，不累计为独立用例数。最终 `git diff --cached --check` 通过。
+功能提交 `39f09fb` 前 testmon：**188 passed、1 个依赖弃用警告，278.06 秒**；显式排除上述两项已知 Windows 限制。原始 XML、日志和差异快照位于本机忽略目录 `output/product-audit-2026-11-11/regression/`。各次套件有重叠，不累计为独立用例数。该次 `git diff --cached --check` 通过。
 
 ## 实际命令与环境
 
@@ -41,3 +41,21 @@ apps/api/.venv/Scripts/python.exe -B -m pytest -o addopts= -q -ra --testmon --te
 ## 尚未因此消除的风险
 
 真实产品的首次语义模型下载仍可能等待较久。本次只修离线测试隔离，没有把下载逻辑改成后台任务或增加总时长限制。后续体验复用本机已有模型缓存，并明确记录这一准备条件。Linux/Docker 的目录传递经过命令构造测试，未在当前 Windows 主机上实际启动这两种运行环境。
+
+## 最终合并与回归：3c1384f
+
+本地 master 还与已记录的 origin/master 分叉：后者有 `cecc949`、`201eafb`、`798defa` 三条既有 Windows 修正。真实模型体验完成后合并这三条提交，最终代码提交为 `3c1384f81223bdd86b706c3761cdf6d2359edbc6`，未推送。
+
+- 保留 NativeCommandError 文本清理，以及子目录脚本的工作区 PYTHONPATH；Landlock 启动器同时保留 `-I`，不让工作区路径影响隔离前的启动器导入。
+- 两处冲突保留本轮的目标证据与显示逻辑。明确预期非零退出时，`verified=True` 和原始 `outcome=failed` 可以共存；前端按 verified 显示验证结果。适配远端新增用例的旧存储替身和断言，没有削弱目标检查。
+- 独立只读审查复核通过，未解决冲突为空，暂存差异检查通过。
+
+最终快速层 **3805 passed、9 skipped、5 warnings，1620.93秒**。9项跳过来自 Windows 缺少 bwrap、Linux/macOS 专属能力及符号链接权限；5条警告为 langchain-community 和 SQLite datetime adapter 弃用提示。两项已知 Windows 平台断言显式排除。此前启动的串行 kernel/repro 定向运行中止，改由更广的快速层覆盖；该次中止不记为通过。
+
+```powershell
+apps/api/.venv/Scripts/python.exe -B -m pytest -o addopts= -o faulthandler_timeout=60 -q -ra -m 'not slow and not live_model' -p no:cacheprovider -n 4 --deselect=apps/api/mo_api/tests/unit/test_api_key_settings.py::test_persisted_encrypted_with_private_permissions --deselect=apps/api/mo_api/tests/unit/test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only --junitxml=output/product-audit-2026-11-11/regression/merge-fast.xml
+```
+
+仍设 UTF-8、不写字节码和 `MO_PAPER_SEMANTIC=0`；runtime、数据库与两个 checkpoint 分别指向本次 `regression/merge-fast-*` 隔离路径。原始输出为 `regression/merge-fast.log`。前端在 `apps/web` 运行 `npm.cmd run test:unit -- --maxWorkers=2 src/features/repro/reproView.test.ts`，**15 passed**；生产前端冲突保留原实现，未以此声称另跑了一次全套前端检查。
+
+在同一合并代码上重启隔离 API 后，复现运行 `137aca079593` 的终态、验收目标、报告与当前列表保持一致；逐项读取日志，内容与记录的 SHA-256 一致，历史为只读，没有新增模型调用。真实模型体验以 `39f09fb` 为基准，完整发现见[体验与实验报告](../research/2026-11-11-MO-合并后真实体验与kNN实验报告.md)，没有重跑整套模型旅程。

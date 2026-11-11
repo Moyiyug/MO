@@ -1,0 +1,134 @@
+{
+  "application_commit": "39f09fb892716dda861bf1186e4c3858edc9e2f5",
+  "initial_run_id": "e19048a83745",
+  "recovered_run_id": "137aca079593",
+  "manual_interventions": [
+    "Installed the same pinned dependencies offline from local cache",
+    "Changed isolated venv home from the uv version alias to the same interpreter canonical directory"
+  ],
+  "verification": {
+    "target_verified": true,
+    "kind": "test_suite",
+    "description": "验证小型CPU机制实验的预先声明检查，不代表课程原题或论文性能复现",
+    "source_ref": "README.md:14",
+    "step_id": "933234df74a6",
+    "reason": null,
+    "downgrade_reason": null
+  },
+  "target_step": {
+    "id": "933234df74a6",
+    "status": "verified",
+    "exit_code": 0,
+    "outcome": "ok",
+    "checks": {
+      "exit_code": true,
+      "file:results/results.json": true,
+      "file:results/summary.json": true,
+      "file:results/experiment-overview.png": true,
+      "file:results/digits-splits-and-predictions.npz": true,
+      "file:results/hnsw-2000.bin": true,
+      "file:results/hnsw-20000.bin": true,
+      "regex": true,
+      "target:sources": true,
+      "target:assertion": true,
+      "target:approved_snapshot": true,
+      "target:environment": true,
+      "target:exit_code": true,
+      "target:stdout_complete": true
+    },
+    "target_checks": {
+      "target:sources": true,
+      "target:assertion": true,
+      "target:approved_snapshot": true,
+      "target:environment": true,
+      "target:exit_code": true,
+      "target:stdout_complete": true
+    }
+  },
+  "target_step_seconds": 16.394,
+  "results_countercheck": {
+    "run_id": "137aca079593",
+    "source_file_hashes_unchanged": {
+      "experiment.py": true,
+      "README.md": true,
+      "requirements.txt": true,
+      "pyproject.toml": true
+    },
+    "classification_matches_external_run": true,
+    "bandit_matches_external_run": true,
+    "retrieval_recall_matches_external_run": true,
+    "timings_expected_to_differ": true
+  },
+  "current_list_matches_detail": true,
+  "bundle": {
+    "status": 200,
+    "bytes": 8827,
+    "sha256": "3e2cec620a985db7e5f4d07c746a18408fddf0a6e1b05385874e2bd2d42eeb6d",
+    "files": [
+      "source.json",
+      "environment.json",
+      "experiment.json",
+      "evidence.json",
+      "changes.json",
+      "logs/f7dc5ac463e0.stdout.txt",
+      "logs/f7dc5ac463e0.stderr.txt",
+      "logs/9b023ffa9492.stdout.txt",
+      "logs/9b023ffa9492.stderr.txt",
+      "logs/b6ebe1060c75.stdout.txt",
+      "logs/b6ebe1060c75.stderr.txt",
+      "logs/933234df74a6.stdout.txt",
+      "logs/933234df74a6.stderr.txt",
+      "report.md"
+    ]
+  },
+  "model_totals": {
+    "attempts": 101,
+    "responses_with_usage": 99,
+    "prompt_tokens": 942353,
+    "completion_tokens": 60377,
+    "cache_hit_tokens": 833152,
+    "estimated_flash_usd": 0.110211612,
+    "sample_attempts": {
+      "qa-ml-default": 3,
+      "qa-ml-beginner-short": 3,
+      "plain-ml": 1,
+      "qa-stats-default": 3,
+      "qa-stats-beginner-short": 3,
+      "plain-stats": 1,
+      "qa-rl-default": 5,
+      "qa-rl-beginner-short": 3,
+      "plain-rl": 1,
+      "qa-ml-followup": 2,
+      "studio-ml-guide": 4,
+      "qa-ml-correction": 2,
+      "proposal-knn": 4,
+      "studio-rl-principles": 3,
+      "guided-rl": 4,
+      "fixed-task-hnsw": 2,
+      "repro-knn": 13,
+      "guided-rl-wrong": 2,
+      "browser": 2,
+      "guided-rl-correct": 1,
+      "proposal-knn-followup": 7,
+      "repro-manual-recovery": 2,
+      "repro-revised": 28
+    }
+  },
+  "restart_verification": {
+    "readonly": true,
+    "terminal_state_and_report_preserved": true,
+    "list_matches_detail": true,
+    "all_step_logs_match_recorded_sha256": true,
+    "new_model_attempts": 0
+  },
+  "final_code_commit": "3c1384f81223bdd86b706c3761cdf6d2359edbc6",
+  "merge_validation": {
+    "fast_backend_passed": 3805,
+    "skipped": 9,
+    "warnings": 5,
+    "seconds": 1620.93,
+    "scope": "not slow and not live_model; two documented Windows-only assertion failures deselected",
+    "frontend_repro_view_passed": 15,
+    "full_live_journeys_repeated_after_compatibility_merge": false
+  }
+}

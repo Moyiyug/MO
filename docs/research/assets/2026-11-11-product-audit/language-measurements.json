@@ -1,0 +1,47 @@
+[
+  {
+    "case": "qa-ml-default",
+    "seconds": 6.25,
+    "chars_with_markdown": 1086
+  },
+  {
+    "case": "qa-ml-beginner-short",
+    "seconds": 4.108,
+    "chars_with_markdown": 525
+  },
+  {
+    "case": "plain-ml",
+    "seconds": 2.678,
+    "chars_with_markdown": 511
+  },
+  {
+    "case": "qa-stats-default",
+    "seconds": 7.102,
+    "chars_with_markdown": 688
+  },
+  {
+    "case": "qa-stats-beginner-short",
+    "seconds": 4.073,
+    "chars_with_markdown": 381
+  },
+  {
+    "case": "plain-stats",
+    "seconds": 2.289,
+    "chars_with_markdown": 472
+  },
+  {
+    "case": "qa-rl-default",
+    "seconds": 15.248,
+    "chars_with_markdown": 725
+  },
+  {
+    "case": "qa-rl-beginner-short",
+    "seconds": 4.067,
+    "chars_with_markdown": 605
+  },
+  {
+    "case": "plain-rl",
+    "seconds": 7.441,
+    "chars_with_markdown": 2166
+  }
+]
