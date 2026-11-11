@@ -14,6 +14,7 @@
 | [MO_Tech](context/MO_Tech.md) | **当前架构总览**：主流程、目录地图、关键表、开关、缓存前缀与计划生成幂等规则、常见坑 |
 | [MO_Backend](context/MO_Backend.md) | API（含笔记本、API Key、计划生成状态）、workflow、存储、报告细则、模型/上游 adapter |
 | [MO_Frontend](context/MO_Frontend.md) | 路由、M3 视觉规范、笔记本与任务工作台、状态与展示规则 |
+| [MO_Repro](context/MO_Repro.md) | 本地复现实验的来源、计划审批、执行证据、环境修订、历史恢复与支持边界（2026-11-11 核对） |
 | [MO_DevPlan](context/MO_DevPlan.md) | 带日期的历史里程碑（当前待办见待办清单） |
 | [MO_Backend_Testing](context/MO_Backend_Testing.md) | 测试入口、隔离、覆盖、live 授权边界 |
 | [MO_Process](context/MO_Process.md) | 带日期的实现和验证记录，只记到 2026-10-17，之后看 git log；不要拿旧通过数当作当前证据 |

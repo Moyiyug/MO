@@ -7,18 +7,25 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import json
+import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urljoin
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..kernel.permissions.approvals import ApprovalRequest
-from ..kernel.tools.builtin.bash import BashArgs, bash_handler
+from ..kernel.tools.builtin.bash import BashArgs, repro_shell_handler as bash_handler
 from ..kernel.tools.schema import ToolContext, ToolError, ToolSpec
 from ..kernel.textio import clean_ps_noise
 from . import compare as cmp
 from . import errors, planner, probe
 from .flow import STAGE_ZH, STAGES, Evidence, FlowError
+from .contracts import CommandInput, checked_env_refs
+from .verification import (RunLogCapture, command_matches, evaluate_target, extract_metrics, logs_intact,
+                           resolve_observation, sources_intact, target_checks, target_of)
 
 SKILL_DIR = Path(__file__).parent / "skills"
 SKILLS = tuple(sorted(p.stem for p in SKILL_DIR.glob("*.md")))
@@ -147,34 +154,30 @@ async def _classify(ctx: ToolContext, a: ClassifyArgs) -> dict:
 # ---------------------------------------------------------------- run & verify
 
 class Expect(BaseModel):
-    exit_code: int | None = Field(0, description="expected exit code (null = any)")
+    exit_code: int | None = Field(0, description="Expected exit code; null omits this check but never permits failed execution")
     files: list[str] = Field(default_factory=list, description="workspace-relative files that must exist after the run")
     regex: str | None = Field(None, description="regex that must match stdout+stderr")
     metrics: list[str] = Field(default_factory=list, description="metric names to extract, e.g. ['accuracy','loss']")
 
 
-class RunVerifyArgs(BaseModel):
-    cmd: str = Field(description="command (bash on Linux/macOS, PowerShell on Windows)")
-    cwd: str = Field(".", description="workspace-relative directory; default and recommended: the repo root. "
-                                      "Ignored when cmd itself starts with cd")
+class RunVerifyArgs(CommandInput):
     timeout_s: float = Field(600, ge=1, le=1800)
     expect: Expect = Field(default_factory=Expect)
-    env_refs: dict[str, str] = Field(default_factory=dict,
+    env_refs: dict[str, str] = Field(default_factory=dict, max_length=16,
                                      description="env var -> credential reference, e.g. {'HF_TOKEN':'cred:hf_token'}")
     purpose: str = Field("", description="one line: what this run proves")
-    estimated_s: float | None = Field(None, description="estimated wall time of this run in seconds (from smoke timing, "
+    estimated_s: float | None = Field(None, ge=0, allow_inf_nan=False,
+                                     description="estimated wall time of this run in seconds (from smoke timing, "
                                                          "e.g. s/epoch x epochs). Required for full experiment runs")
+    _valid_env = field_validator("env_refs")(checked_env_refs)
+
+    @property
+    def long_run(self) -> bool:
+        return self.timeout_s >= LONG_RUN_S or (self.estimated_s is not None and self.estimated_s >= LONG_RUN_S)
 
 
 def _metrics(text: str, names: list[str]) -> dict[str, float]:
-    out: dict[str, float] = {}
-    for name in names:
-        pat = re.compile(re.escape(name) + r"[^\n\d-]{0,20}?(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*(%)?", re.I)
-        hits = pat.findall(text)
-        if hits:
-            val, pct = hits[-1]  # last reported value (final epoch / final eval)
-            out[name] = float(val)
-    return out
+    return {o["metric"]: o["value"] for o in extract_metrics(text, names)}
 
 
 LONG_RUN_S = float(os.environ.get("MO_REPRO_LONG_RUN_S") or 900)
@@ -221,20 +224,26 @@ def _ensure_redirect_dirs(ws: Path, cwd: Path, cmd: str) -> list[str]:
 
 async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     run = _run(ctx)
-    ws = Path(ctx.workspace or ".")
+    if a.expect.regex:
+        try:
+            re.compile(a.expect.regex)
+        except re.error as exc:
+            raise ToolError("BAD_REGEX", str(exc), retryable=True) from exc
+    ws = Path(ctx.workspace or ".").resolve()
     cwd = _inside(ws, a.cwd)
+    cmd = a.cmd or ""
+    display = cmd if a.cmd is not None else json.dumps(a.argv, ensure_ascii=False)
+    env = {}
     if a.env_refs:
         from .credentials import get_credentials
 
         creds = get_credentials()
-        env = {}
         for var, ref in a.env_refs.items():
             val = creds.get(ref)
             if val is None:
                 raise ToolError("CREDENTIAL_MISSING", f"{ref} 未保存", resolution="用 ask_user 的 secret 卡片向用户索取")
             env[var] = val
-        ctx.services["exec_env_once"] = (ctx.call_id, env)
-    if _BACKGROUND.search(a.cmd):
+    if _BACKGROUND.search(cmd):
         raise ToolError("BACKGROUND_UNSUPPORTED", "沙箱里每次调用结束会结束全部子进程，后台（& / nohup / setsid）启动的任务会被立即杀掉。",
                         resolution="前台运行；预计超过单次上限就先用 ask_user 发 scale 卡缩小规模")
     if not getattr(run, "_scale_asked", False):
@@ -243,7 +252,7 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         too_long = a.estimated_s is not None and (a.estimated_s > a.timeout_s * 0.9 or a.estimated_s >= LONG_RUN_S)
         # Estimates are unreliable (pyGAT e2e #2: "600s" for --epochs 10000 ran >1400s); asking for a
         # long ceiling in the experiment stage is itself the signal that the run may be long.
-        too_long = too_long or (a.timeout_s >= LONG_RUN_S and getattr(run.flow, "stage", None) == "experiment")
+        too_long = too_long or a.long_run
         if too_long or getattr(run, "_need_scale_card", False):
             why = (f"预计耗时 {a.estimated_s or a.timeout_s:.0f}s（单次上限 {a.timeout_s:.0f}s，超过 {LONG_RUN_S:.0f}s 算长任务）" if too_long
                    else "上一次实验已超时")
@@ -251,7 +260,7 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
                             resolution="先用 ask_user 发 kind=scale、topic=scale_down 的卡，给 2~3 个规模方案（写清预计耗时与可比性），"
                                        "按用户选择再跑。")
     notes: list[str] = []
-    if _LEADING_CD.match(a.cmd) and a.cwd not in (".", "", "./"):
+    if _LEADING_CD.match(cmd) and a.cwd not in (".", "", "./"):
         # cwd + a leading `cd` stack up (runs/x/runs/x...): anchor at the repo root and let the cmd's cd decide.
         cwd = ws
         notes.append(f"命令自带 cd，已忽略 cwd='{a.cwd}'，从仓库根目录执行")
@@ -259,25 +268,50 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         raise ToolError("CWD_MISSING", f"工作目录不存在：{a.cwd}",
                         resolution="不传 cwd（默认仓库根目录），或先建目录；输出请用参数/重定向分开，不要 cd 进新目录")
     rel = os.path.relpath(cwd, ws)
-    if run.flow.os_name == "windows":
-        command = a.cmd if rel == "." else f"Set-Location -LiteralPath '{rel}'; {a.cmd}"
-    else:
-        command = a.cmd if rel == "." else f"cd '{rel}' && {a.cmd}"
-    for made in _ensure_redirect_dirs(ws, cwd, a.cmd):
+    for made in _ensure_redirect_dirs(ws, cwd, cmd):
         notes.append(f"重定向目标目录不存在，已自动创建：{made}")
-    step = run.begin_step("command", a.cmd, a.purpose)
+    step = run.begin_step("command", display, a.purpose)
+    step.setdefault("id", uuid.uuid4().hex[:12])
+    target = target_of(run)
+    matched = bool(target and command_matches(target, a.cmd, a.argv, rel))
     try:
-        result = await bash_handler(ctx, BashArgs(command=command, timeout_s=a.timeout_s))
+        bound_sources = matched and sources_intact(run)
+        approved_source_intact = getattr(run, "approved_source_intact", None)
+        approved_snapshot = matched and (approved_source_intact is None or approved_source_intact())
+        with RunLogCapture(ws, step["id"]) as capture:
+            step.update(logs=capture.refs, cwd=rel, argv=a.argv)
+            run._db_step(step)
+            run._db_run()
+            ctx.services["exec_output_once"] = (ctx.call_id, capture.write)
+            if env:
+                ctx.services["exec_env_once"] = (ctx.call_id, env)
+            if a.argv is not None:
+                from ..kernel.tools.builtin.bash import argv_handler
+
+                result = await argv_handler(ctx, a.argv, cwd=rel, timeout_s=a.timeout_s, tool="run_and_verify")
+            else:
+                result = await bash_handler(ctx, BashArgs(command=cmd, cwd=rel, timeout_s=a.timeout_s))
+        logs = capture.finalize(result)
     except BaseException as exc:  # denied approval / sandbox error / cancel: close the step, never leave it spinning
-        if isinstance(exc, ToolError):
-            tail = f"{exc.code}: {exc.message}"
+        error = ToolError("EVIDENCE_IO_FAILED", "无法保存工作区日志") if isinstance(exc, OSError) else exc
+        if isinstance(error, ToolError):
+            tail = f"{error.code}: {error.message}"
         else:  # NotImplementedError() etc. stringify to '' — keep the type and where it came from
             from ..kernel.loop import infra_error
 
             tail = infra_error(exc).message if isinstance(exc, Exception) else type(exc).__name__
-        run.end_step(step, exit_code=None, verified=False, outcome=getattr(exc, "code", type(exc).__name__),
+        run.end_step(step, exit_code=None, verified=False, outcome=getattr(error, "code", type(error).__name__),
                      checks={}, metrics={}, tail=tail[-1500:], diagnosis=None)
+        if matched:
+            run.flow.record(Evidence(run.flow.stage, display, None, False, step_id=step["id"],
+                                     target_checks={"target:execution": False}))
+        if error is not exc:
+            raise error from exc
         raise
+    finally:
+        for key in ("exec_env_once", "exec_output_once"):
+            if (once := ctx.services.get(key)) and once[0] == ctx.call_id:
+                ctx.services.pop(key)
     out_text = (result.get("stdout") or "") + "\n" + (result.get("stderr") or "")
     # PS 5.1 under 2>&1 interleaves ErrorRecord noise ("python : ...", "At line:", "+ ~~~");
     # match against raw and cleaned text so a correct pattern is never defeated by it.
@@ -286,28 +320,42 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         notes.append(result["note"])
     checks: dict[str, Any] = {}
     exit_code = result.get("exit_code")
-    ok = result.get("outcome") == "ok" or (result.get("outcome") == "failed" and a.expect.exit_code not in (None, 0))
-    if a.expect.exit_code is not None:
-        checks["exit_code"] = exit_code == a.expect.exit_code
-    if result.get("outcome") in ("timeout", "denied", "unavailable"):
+    expected_exit_code = target.expected_exit_code if matched else a.expect.exit_code
+    ok = (result.get("outcome") == "ok" and exit_code == 0) or (
+        result.get("outcome") == "failed" and expected_exit_code not in (None, 0) and exit_code == expected_exit_code)
+    if expected_exit_code is not None:
+        checks["exit_code"] = exit_code == expected_exit_code
+    if not ok:
         checks["outcome"] = False
     for f in a.expect.files:
-        checks[f"file:{f}"] = _inside(ws, f).exists() if not os.path.isabs(f) else False
-    if a.expect.regex:
         try:
-            checks["regex"] = any(re.search(a.expect.regex, t, re.M) for t in texts)
-        except re.error as exc:
-            raise ToolError("BAD_REGEX", str(exc), retryable=True)
-    metrics = {}
-    for t in texts:
-        metrics = {**_metrics(t, a.expect.metrics), **metrics}
+            checks[f"file:{f}"] = not os.path.isabs(f) and _inside(ws, f).is_file()
+        except (OSError, ToolError):
+            checks[f"file:{f}"] = False
+    if a.expect.regex:
+        checks["regex"] = any(re.search(a.expect.regex, t, re.M) for t in texts)
+    target_metrics = tuple(target.metrics) if matched else ()
+    names = [*a.expect.metrics, *(m.name for m in target_metrics)]
+    observations = extract_metrics(result.get("stdout") or "", names, targets=target_metrics)
+    for index, obs in enumerate(observations):
+        obs.update(id=f"{step['id']}:{index}", step_id=step["id"], log=logs["stdout"])
+    metrics = {o["metric"]: o["value"] for o in observations}
     for m in a.expect.metrics:
         checks[f"metric:{m}"] = m in metrics
-    verified = bool(checks) and all(checks.values()) and ok is not None
+    acceptance = target_checks(run, target, result.get("stdout") or "", observations) if matched else {}
+    if matched:
+        acceptance["target:sources"] = bound_sources and acceptance["target:sources"]
+        acceptance["target:approved_snapshot"] = approved_snapshot
+        acceptance["target:environment"] = target.env_refs == a.env_refs
+        acceptance["target:exit_code"] = exit_code == target.expected_exit_code
+        acceptance["target:stdout_complete"] = not result.get("stdout_at_limit", False)
+    checks.update(acceptance)
+    verified = bool(checks) and all(checks.values()) and ok
     payload = {"verified": verified, "checks": checks, "exit_code": exit_code, "outcome": result.get("outcome"),
+               "logs": logs, "observations": observations,
                "metrics": metrics, "stdout_tail": (result.get("stdout") or "")[-3000:],
                "stderr_tail": (result.get("stderr") or "")[-3000:]}
-    for key in ("network_blocked", "escalation", "escalated_from", "detail"):
+    for key in ("network_blocked", "escalation", "escalated_from", "detail", "stdout_at_limit"):
         if key in result:
             payload[key] = result[key]
     if result.get("outcome") == "timeout":
@@ -317,11 +365,11 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         notes.append("超时：下一次长跑前必须先用 ask_user 问用户缩小规模方案（附上实测速度）；不要改成后台运行绕过上限")
     # pyGAT e2e #2: `cd runs/smoke && python ../../train.py` + "FileNotFoundError: ./data/cora/..." (no quote)
     # got no hint and the agent blamed the sandbox; relative data paths resolve against the process cwd.
-    if not verified and (rel != "." or _LEADING_CD.match(a.cmd)) and _REL_PATH_ERR.search(out_text):
+    if not verified and (rel != "." or _LEADING_CD.match(cmd)) and _REL_PATH_ERR.search(out_text):
         notes.append("报错是相对路径找不到：脚本按进程当前目录解析 ./data 等路径（不是沙箱问题）。"
                      "多数仓库按 README 从根目录运行：去掉 cwd/开头的 cd，用参数或重定向把输出写到 runs/ 下")
-    if not verified and run.flow.os_name == "windows" and "&&" in a.cmd and "token '&&'" in out_text.replace('"', "'"):
-        notes.append("Windows PowerShell 5.1 不支持 `&&`：改用 `;` 分隔，或 `cmd1; if ($?) { cmd2 }`")
+    if not verified and run.flow.os_name == "windows" and "&&" in cmd and "token '&&'" in out_text.replace('"', "'"):
+        notes.append("Windows PowerShell 5.1 不支持此命令链：请拆成独立步骤并先验证前一步。")
     if not verified and _DIR_MISSING.search(out_text):
         notes.append("重定向/输出文件的父目录不存在（DirectoryNotFoundException）：先 `New-Item -ItemType Directory -Force runs\\xxx`"
                      "（bash: `mkdir -p`），或把输出写到已存在的目录")
@@ -332,15 +380,17 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
                      "看 stdout_tail 里真实的输出格式，修正 expect.regex / expect.metrics / expect.files 后再验证"
                      "（例如 `Test set results: loss= 0.7166 accuracy= 0.8340` 用 metrics=['accuracy']）；"
                      "日志若在文件里，用 read 读（UTF-16/BOM 会自动解码）")
-    if not verified and _UV_VENV.search(a.cmd):
+    if not verified and _UV_VENV.search(cmd):
         notes.append(_UV_VENV_HINT_WIN if run.flow.os_name == "windows" else _UV_VENV_HINT)
     if notes:
         payload["notes"] = notes
     if not verified:
-        payload["diagnosis"] = errors.classify(out_text[-12_000:], a.cmd)
+        payload["diagnosis"] = errors.classify(out_text[-12_000:], display)
+    step.update(logs=logs, observations=observations, target_checks=acceptance, cwd=rel, argv=a.argv)
     run.end_step(step, exit_code=exit_code, verified=verified, outcome=result.get("outcome"), checks=checks,
                  metrics=metrics, tail=out_text[-4000:], diagnosis=payload.get("diagnosis"))
-    run.flow.record(Evidence(run.flow.stage, a.cmd, exit_code, verified, checks, metrics))
+    run.flow.record(Evidence(run.flow.stage, display, exit_code, verified, checks, metrics,
+                             step["id"], logs, observations, acceptance))
     return payload
 
 
@@ -355,15 +405,36 @@ class AssetArgs(BaseModel):
     sha256: str | None = None
 
 
+@asynccontextmanager
+async def _asset_response(client, method: str, url: str):
+    from ..services.notebook_ingest import MAX_REDIRECTS, SourceIngestError, _guard_host, validate_url_shape
+
+    current = url
+    for _ in range(MAX_REDIRECTS + 1):
+        try:
+            host, port = validate_url_shape(current)
+            await _guard_host(host, port)
+        except SourceIngestError as exc:
+            raise ToolError(exc.code, "无法访问该文件地址，请提供可公开下载的链接") from exc
+        async with client.stream(method, current) as response:
+            if response.status_code not in (301, 302, 303, 307, 308):
+                yield response
+                return
+            location = response.headers.get("location")
+            if not location:
+                break
+            current = urljoin(current, location)
+    raise ToolError("DOWNLOAD_REDIRECT_FAILED", "下载地址重定向无效")
+
+
 async def _head_size(client, url: str) -> int | None:
+    import httpx
+
     try:
-        r = await client.head(url, follow_redirects=True)
-        if r.status_code < 400 and r.headers.get("content-length"):
-            return int(r.headers["content-length"])
-        r = await client.get(url, headers={"Range": "bytes=0-0"}, follow_redirects=True)
-        cr = r.headers.get("content-range", "")
-        return int(cr.split("/")[-1]) if "/" in cr and cr.split("/")[-1].isdigit() else None
-    except Exception:  # noqa: BLE001
+        async with _asset_response(client, "HEAD", url) as response:
+            size = response.headers.get("content-length", "")
+            return int(size) if response.status_code < 400 and size.isdigit() else None
+    except httpx.HTTPError:
         return None
 
 
@@ -371,6 +442,7 @@ async def _fetch_asset(ctx: ToolContext, a: AssetArgs) -> dict:
     import hashlib
 
     import httpx
+    from ..services import network_config
 
     run = _run(ctx)
     ws = Path(ctx.workspace or ".")
@@ -384,12 +456,13 @@ async def _fetch_asset(ctx: ToolContext, a: AssetArgs) -> dict:
         url = f"{base}/{repo}/resolve/main/{a.hf_file}"
     if not re.match(r"^https?://", url or ""):
         raise ToolError("BAD_ASSET", "only http(s) URLs")
-    async with httpx.AsyncClient(timeout=30, trust_env=True) as client:
-        size = await _head_size(client, url)
     approvals = ctx.services.get("approvals")
     kind_zh = {"dataset": "数据集", "weights": "模型权重", "other": "文件"}[a.kind]
     if approvals is None:
         raise ToolError("APPROVAL_UNAVAILABLE", "downloads need the user's approval")
+    headers = {"Accept-Encoding": "identity"}
+    async with httpx.AsyncClient(**network_config.httpx_kwargs(timeout=30, trust_env=False, headers=headers)) as client:
+        size = await _head_size(client, url)
     outcome = await approvals.request(ApprovalRequest(
         ctx.session_id, "fetch_asset", ctx.call_id,
         f"下载{kind_zh}：{url}，大小 {_human(size)}，保存到工作区 {a.dest}。是否允许？", "tool",
@@ -408,22 +481,31 @@ async def _fetch_asset(ctx: ToolContext, a: AssetArgs) -> dict:
     dest.parent.mkdir(parents=True, exist_ok=True)
     h = hashlib.sha256()
     total = 0
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), trust_env=True, follow_redirects=True) as client:
-        async with client.stream("GET", url) as resp:
-            if resp.status_code >= 400:
-                raise ToolError("DOWNLOAD_FAILED", f"HTTP {resp.status_code} for {url}",
-                                resolution="401/403 通常需要凭据（ask_user secret）；404 说明链接失效")
-            with tmp.open("wb") as fh:
-                async for chunk in resp.aiter_bytes(1 << 20):
-                    fh.write(chunk)
-                    h.update(chunk)
-                    total += len(chunk)
-    tmp.replace(dest)
-    digest = h.hexdigest()
-    ok = a.sha256 is None or a.sha256.lower() == digest
+    tmp = dest.parent / f".mo-asset-{uuid.uuid4().hex}.part"
+    try:
+        async with httpx.AsyncClient(**network_config.httpx_kwargs(
+                timeout=httpx.Timeout(60, read=120), trust_env=False, headers=headers)) as client:
+            async with _asset_response(client, "GET", url) as resp:
+                if resp.status_code >= 400:
+                    raise ToolError("DOWNLOAD_FAILED", f"文件服务返回 HTTP {resp.status_code}",
+                                    resolution="401/403 通常需要凭据（ask_user secret）；404 说明链接失效")
+                with tmp.open("xb") as fh:
+                    async for chunk in resp.aiter_bytes(1 << 20):
+                        total += len(chunk)
+                        if size is not None and total > size:
+                            raise ToolError("DOWNLOAD_SIZE_CHANGED", "下载大小超过已批准的范围，请重新确认")
+                        fh.write(chunk)
+                        h.update(chunk)
+        digest = h.hexdigest()
+        if a.sha256 is not None and a.sha256.lower() != digest:
+            raise ToolError("DOWNLOAD_HASH_MISMATCH", "文件校验失败，未写入目标路径")
+        tmp.replace(dest)
+    except httpx.HTTPError as exc:
+        raise ToolError("DOWNLOAD_FAILED", "下载连接失败，请检查网络或提供本地文件") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
     run.add_artifact(a.kind, a.dest, digest, total)
-    return {"downloaded": True, "path": a.dest, "size_bytes": total, "sha256": digest, "sha256_ok": ok}
+    return {"downloaded": True, "path": a.dest, "size_bytes": total, "sha256": digest, "sha256_ok": True}
 
 
 # ---------------------------------------------------------------- paper / compare
@@ -450,34 +532,59 @@ async def _paper_numbers(ctx: ToolContext, a: PaperArgs) -> dict:
 
 
 class CompareRow(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     metric: str
     paper: float | None = None
-    ours: float | None = Field(None, description="omit to take the last verified run's metric of the same name")
-    setting: str | None = None
-    tolerance: float | None = Field(None, description="absolute tolerance; default 5% of paper value")
+    ours: float | None = Field(None, description="Deprecated hint; actual value always comes from a verified observation")
+    observation_id: str | None = Field(None, description="ID returned by run_and_verify; omit to use the latest verified observation")
+    unit: Literal["number", "percent"] = "number"
+    setting: str | None = Field(None, description="Omit to use the reviewed target setting. If supplied, it must match that setting exactly.")
+    tolerance: float | None = Field(None, ge=0, description="Deprecated hint; tolerance comes from the reviewed target")
     higher_is_better: bool | None = None
 
 
 class CompareArgs(BaseModel):
-    rows: list[CompareRow]
-    scale_note: str | None = Field(None, description="set when the run was scaled down (not directly comparable)")
+    rows: list[CompareRow] = Field(max_length=32)
+    scale_note: str | None = Field(None, description="Set only when the run actually used reduced scale (not directly comparable). Omit/null for unchanged scale; never write 'no scale down' here.")
+
+
+def _build_comparison(run, a: CompareArgs, *, target_observations: dict[str, dict] | None = None) -> dict:
+    rows = []
+    target = target_of(run)
+    expected = {m.name: m for m in target.metrics} if target else {}
+    for r in a.rows:
+        d = r.model_dump()
+        metric = expected.get(r.metric)
+        bound = bool(metric and (r.setting is None or r.setting == target.setting))
+        d.update(paper=metric.value if bound else None, tolerance=metric.tolerance if bound else None,
+                 setting=target.setting if bound else r.setting, source_ref=target.source_ref if bound else None,
+                 unit=metric.unit if bound else r.unit, higher_is_better=None)
+        if target_observations is not None:
+            obs = target_observations.get(r.metric)
+        else:
+            obs = resolve_observation(run, r.metric, r.observation_id, bound=bound)
+        d["ours"] = obs["value"] if obs and obs["unit"] == d["unit"] else None
+        d["observation_id"] = obs["id"] if obs else None
+        d["evidence"] = obs
+        rows.append(d)
+    logged_scale = next((f.get("change") or "已缩小实验规模"
+                         for f in run.fixes if f.get("kind") == "scale_down"), None)
+    scale_note = a.scale_note or (run.comparison or {}).get("scale_note") or logged_scale
+    out = cmp.compare(rows, scale_note)
+    for row, measured in zip(out["rows"], rows):
+        row.update(observation_id=measured["observation_id"], evidence=measured["evidence"],
+                   unit=measured["unit"], source_ref=measured["source_ref"])
+        if measured["ours"] is None:
+            row["note"] = "没有单位一致且日志有效的实测证据，模型填写的数值不作为测量结果"
+    out["comparable"] = bool(rows) and not scale_note and all(r["within_tol"] is not None for r in out["rows"])
+    return out
 
 
 async def _compare(ctx: ToolContext, a: CompareArgs) -> dict:
     run = _run(ctx)
-    rows = []
-    for r in a.rows:
-        d = r.model_dump()
-        if d["ours"] is None:
-            for ev in reversed(run.flow.evidence):
-                if ev.verified and r.metric in ev.metrics:
-                    d["ours"] = ev.metrics[r.metric]
-                    break
-        rows.append(d)
-    out = cmp.compare(rows, a.scale_note)
-    run.comparison = out
-    run.persist_event("compare", out)
-    return out
+    run.comparison = _build_comparison(run, a)
+    run.persist_event("compare", run.comparison)
+    return run.comparison
 
 
 # ---------------------------------------------------------------- ask / fix / report
@@ -536,16 +643,37 @@ class ReportArgs(BaseModel):
 
 async def _repro_report(ctx: ToolContext, a: ReportArgs) -> dict:
     run = _run(ctx)
+    verification = evaluate_target(run)
+    run.verification = verification
+    target = target_of(run)
+    if target and target.metrics:
+        evidence = next((item for item in reversed(run.flow.evidence)
+                         if verification["target_verified"] and item.step_id == verification["step_id"]), None)
+        observations = {item["metric"]: item for item in evidence.observations} if evidence else {}
+        rows = [CompareRow(metric=metric.name) for metric in target.metrics]
+        run.comparison = _build_comparison(run, CompareArgs(rows=rows), target_observations=observations)
+        run.persist_event("compare", run.comparison)
     try:
         cmp = run.comparison or {}
-        scaled = any(f.get("kind") == "scale_down" for f in run.fixes) or cmp.get("comparable") is False
+        scaled = any(f.get("kind") == "scale_down" for f in run.fixes) or bool(cmp.get("scale_note"))
         off = bool(cmp.get("compared")) and (cmp.get("within_tol") or 0) < cmp.get("compared", 0)
-        verdict, why = run.flow.judge(a.verdict, scaled=scaled, off_tolerance=off)
+        verdict, why = run.flow.judge(a.verdict, scaled=scaled, off_tolerance=off,
+                                      target_verified=verification["target_verified"], target_reason=verification["reason"],
+                                      evidence=[e for e in run.flow.evidence if logs_intact(run.workspace, e.logs)])
     except FlowError as exc:
         raise ToolError("BAD_VERDICT", str(exc), retryable=True)
-    md = run.finish(verdict, a.summary, a.next_steps, downgrade=why)
+    verification["downgrade_reason"] = why
+    if why:
+        summary = why
+    elif verdict == "reproduced":
+        summary = f"已确认的验收目标通过验证。执行步骤：{verification['step_id']}。"
+    else:
+        summary = {"partially_reproduced": "已取得局部运行证据。", "not_reproduced": "本次未达到验收目标。",
+                   "blocked": "本次运行受阻。", "diagnosed": "本次完成静态诊断。"}[verdict]
+    md = run.finish(verdict, summary, a.next_steps, downgrade=why)
     return {"verdict": verdict, "downgraded_from": a.verdict if why else None, "downgrade_reason": why,
-            "report_path": ".mo/report.md", "chars": len(md),
+            "verification": verification,
+            "report_path": getattr(run, "report_path", ".mo/report.md"), "chars": len(md),
             "note": "报告已生成。最后用 2~4 句中文回复用户结论，不要再调用工具。"}
 
 
@@ -564,13 +692,16 @@ def repro_tools() -> list[ToolSpec]:
         ToolSpec("classify_error", "Classify an error (rules first): category, evidence lines, ranked fixes with "
                  "risk and rollback.", ClassifyArgs, _classify, "read"),
         ToolSpec("run_and_verify", "Run one command in the sandbox and verify it against expectations (exit code, files, "
-                 "regex, metrics). Only verified runs count as evidence. Failed runs include a diagnosis.",
+                 "regex, metrics). Prefer argv (program + literal arguments) with separate cwd for portable execution. "
+                 "Only verified runs count as execution evidence; full reproduction additionally requires the caller's fixed target. "
+                 "Returns log references and measured observation IDs. Failed runs include a diagnosis.",
                  RunVerifyArgs, _run_and_verify, "exec", timeout_s=1900, spill_chars=10_000),
         ToolSpec("fetch_asset", "Download a dataset/weights file into the workspace. Reports the size and asks the user "
                  "first (second confirmation over 2 GB).", AssetArgs, _fetch_asset, "network", timeout_s=3600),
         ToolSpec("paper_numbers", "Expected numbers from README result tables and the paper (PaperQA when the paper is "
                  "in the notebook).", PaperArgs, _paper_numbers, "read", timeout_s=120),
-        ToolSpec("compare_results", "Compare paper values with ours (deterministic deltas, tolerance).", CompareArgs,
+        ToolSpec("compare_results", "Compare reviewed target values with verified observations and their log references.",
+                 CompareArgs,
                  _compare, "read"),
         ToolSpec("ask_user", "Pause the run and ask the user up to 3 structured question cards (choice/text/path/secret/"
                  "confirm/scale). Never ask what env_probe can detect. Secrets come back as a credential reference.",

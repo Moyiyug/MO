@@ -9,15 +9,24 @@ from ..sandbox.policy import SessionSandboxState
 from ..tools.schema import ToolError, ToolSpec
 from .approvals import ApprovalRequest, ApprovalService
 from .network import unlisted_hosts
-from .tiers import PermissionTable
+from .tiers import PermissionTable, command_needs_download_approval, command_text
 
 
 def _detail(effect: str, arguments: dict[str, Any], hosts: list[str]) -> dict[str, Any]:
     """What the approval dialog shows: the exact command / arguments (long values clipped)."""
     detail: dict[str, Any] = {"effect": effect}
-    cmd = arguments.get("command") if isinstance(arguments.get("command"), str) else arguments.get("cmd")
+    cmd = command_text(arguments)
     if isinstance(cmd, str):
         detail["command"] = cmd[:2000]
+        if arguments.get("argv") is not None:
+            detail["argv"] = arguments["argv"]
+        if arguments.get("cwd"):
+            detail["cwd"] = arguments["cwd"]
+        if arguments.get("env_refs"):
+            detail["env_refs"] = arguments["env_refs"]
+        for field in ("timeout_s", "estimated_s"):
+            if arguments.get(field) is not None:
+                detail[field] = arguments[field]
     else:
         detail["args"] = {k: (v[:400] + "…" if isinstance(v, str) and len(v) > 400 else v)
                           for k, v in arguments.items()}
@@ -32,18 +41,32 @@ class PermissionGate:
         self.table = table or PermissionTable()
 
     async def __call__(self, session: Any, spec: ToolSpec, args: Any, call: Any) -> ToolError | None:
-        arguments = call.arguments
+        # Inspect exactly the arguments the handler receives: ignored raw fields must not
+        # shadow an argv/cmd with a harmless-looking `command` in policy matching.
+        arguments = args.model_dump() if hasattr(args, "model_dump") else call.arguments
         decision, reason = self.table.decide(spec.name, spec.effect, arguments)
+        run = session.services.get("repro_run")
+        if (decision == "allow" and run is not None and spec.name in ("bash", "pwsh")
+                and command_needs_download_approval(command_text(arguments))):
+            decision, reason = "ask", "安装依赖或下载资源需要确认"
+        if (decision == "allow" and spec.name == "run_and_verify"
+                and getattr(run, "_scale_asked", False) and getattr(args, "long_run", False)):
+            decision, reason = "ask", "长时间运行需要确认具体命令与时限"
+        if (decision == "allow" and spec.name == "paper_numbers"
+                and arguments.get("source") != "readme"
+                and getattr(run, "notebook_id", None)):
+            decision, reason = "ask", "调用论文问答服务读取论文指标需要确认"
         sandbox: SessionSandboxState | None = session.services.get("sandbox_state")
         if decision != "deny" and spec.effect == "write" and sandbox is not None and sandbox.mode == "read-only":
             decision, reason = "ask", "当前会话为只读，写入文件需要你确认"
         hosts: list[str] = []
-        if decision == "allow" and spec.effect == "exec":
+        if decision != "deny" and spec.effect == "exec":
             granted = session.services.get("net_granted_hosts") or set()
-            hosts = [h for h in unlisted_hosts(str(arguments.get("command") or arguments.get("cmd") or ""))
+            hosts = [h for h in unlisted_hosts(command_text(arguments) or "")
                      if h not in granted]
             if hosts:
-                decision, reason = "ask", f"要访问白名单以外的主机：{'、'.join(hosts)}"
+                host_reason = f"要访问白名单以外的主机：{'、'.join(hosts)}"
+                decision, reason = "ask", f"{reason}；{host_reason}" if reason else host_reason
         if decision == "allow":
             return None
         if decision == "deny":

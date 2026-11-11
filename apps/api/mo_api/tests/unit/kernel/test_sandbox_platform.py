@@ -51,7 +51,14 @@ def test_long_path_and_unc():
     assert P.is_unc("\\\\srv\\s") and P.is_unc("\\\\?\\UNC\\srv\\s") and not P.is_unc("\\\\?\\C:\\x")
 
 
-def test_shell_selection_per_os():
+@pytest.fixture
+def no_host_shell_fallback(monkeypatch):
+    """A simulated PATH must not discover PowerShell from the host's install folders."""
+    monkeypatch.setattr(P.os.path, "isfile", lambda _: False)
+    monkeypatch.setattr(P.os.path, "exists", lambda _: False)
+
+
+def test_shell_selection_per_os(no_host_shell_fallback):
     found = {"pwsh": "C:\\pwsh.exe", "powershell": "C:\\ps.exe", "bash": "/bin/bash", "sh": "/bin/sh"}
     w = P.select_shell("windows", which=found.get)
     assert w.kind == "pwsh"
@@ -276,7 +283,7 @@ def test_windows_runner_rule_only_matches_the_launcher_itself():
     assert classify(2, launcher, w)[0] == "runner_failure"
 
 
-def test_windows_shell_skips_windowsapps_alias(monkeypatch):
+def test_windows_shell_skips_windowsapps_alias(monkeypatch, no_host_shell_fallback):
     paths = {"pwsh": "C:\\Users\\k\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe",
              "powershell": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}
     spec = P.select_shell("windows", which=paths.get)
@@ -329,20 +336,20 @@ def test_runner_works_on_selector_loop_via_threads(tmp_path, monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", boom)  # as on the Windows selector loop
 
     async def scenario():
-        ok = await run_confined(["bash", "-c", "echo hi; echo err >&2; exit 3"], pol, prov)
+        ok = await run_confined([sys.executable, "-c", "import sys;print('hi');print('err',file=sys.stderr);sys.exit(3)"], pol, prov)
         assert (ok.exit_code, ok.stdout.strip(), ok.stderr.strip(), ok.outcome) == (3, "hi", "err", "failed")
         t = time.monotonic()
-        to = await run_confined(["bash", "-c", "sleep 30"], pol, prov, timeout_s=1)
+        to = await run_confined([sys.executable, "-c", "import time;time.sleep(30)"], pol, prov, timeout_s=1)
         assert to.outcome == "timeout" and time.monotonic() - t < 10
         tok = CancelToken()
-        task = asyncio.ensure_future(run_confined(["bash", "-c", "sleep 30"], pol, prov, token=tok))
+        task = asyncio.ensure_future(run_confined([sys.executable, "-c", "import time;time.sleep(30)"], pol, prov, token=tok))
         await asyncio.sleep(0.5)
         tok.cancel("user")
         with pytest.raises(BaseException):
             await task
         assert time.monotonic() - t < 15
-        with pytest.raises(RuntimeError, match="process not started"):
-            await run_confined(["/nonexistent/bin"], pol, prov)
+        missing = await run_confined([str(tmp_path / "missing-program")], pol, prov)
+        assert missing.outcome == "runner_failure" and "process not started" in missing.stderr
 
     loop = asyncio.SelectorEventLoop()
     try:
@@ -361,7 +368,7 @@ def test_tool_caches_default_into_workspace_and_caller_env_wins(tmp_path):
 
 
 async def test_run_confined_passes_uv_cache(tmp_path):
-    res = await run_confined(["bash", "-c", "echo $UV_CACHE_DIR"], SandboxPolicy("danger-full-access", str(tmp_path)),
+    res = await run_confined([sys.executable, "-c", "import os;print(os.environ['UV_CACHE_DIR'])"], SandboxPolicy("danger-full-access", str(tmp_path)),
                              SandboxProvider([]))
     assert res.stdout.strip() == str(tmp_path / ".cache" / "uv")
 
@@ -381,7 +388,7 @@ def test_probe_reports_real_shell_kind(monkeypatch):
 
 @pytest.mark.parametrize("cmd,want", [
     ("uv venv .venv && uv pip install torch", "uv venv .venv; if ($?) { uv pip install torch }"),
-    ("a && b || c", "a; if ($?) { b; if (-not $?) { c } }"),
+    ("a && b || c", "a && b || c"),
     ("echo 'x && y'", "echo 'x && y'"),
     ("if (1) { a && b }", "if (1) { a && b }"),
     ("python t.py 2>&1", "python t.py 2>&1"),
@@ -393,8 +400,8 @@ def test_ps51_chain(cmd, want):
 def test_shell_argv_rewrites_only_for_windows_powershell_51():
     ps = P.ShellSpec("powershell", ("powershell.exe", "-Command", "PRE;"))
     pw = P.ShellSpec("pwsh", ("pwsh.exe", "-Command", "PRE;"))
-    assert P.shell_argv(ps, "a && b")[-1] == "PRE;a; if ($?) { b }" + P.PS_EXIT_SUFFIX
-    assert P.shell_argv(pw, "a && b")[-1] == "PRE;a && b" + P.PS_EXIT_SUFFIX
+    assert P.shell_argv(ps, "a && b")[-1] == "PRE;" + P.PS_COMMAND_PREFIX + "a; if ($?) { b }" + P.PS_EXIT_SUFFIX
+    assert P.shell_argv(pw, "a && b")[-1] == "PRE;" + P.PS_COMMAND_PREFIX + "a && b" + P.PS_EXIT_SUFFIX
 
 
 # ---- version-aware PowerShell profile (5.1 vs 7.x)
@@ -403,7 +410,7 @@ def _spec(kind, ver):
     return P.ShellSpec(kind, ("x.exe", "-Command", P.ps_prelude(kind, ver)), ver)
 
 
-def test_select_shell_probes_version_once_and_builds_matching_prelude():
+def test_select_shell_probes_version_once_and_builds_matching_prelude(no_host_shell_fallback):
     calls = []
     probe = lambda path, kind: calls.append(path) or ("5.1.22621.4391" if kind == "powershell" else "7.4.6")
     ps = P.select_shell("windows", which={"powershell": "ps.exe"}.get, probe=probe)
@@ -433,12 +440,11 @@ def test_prelude_pwsh70_has_no_psstyle_but_both_force_utf8_console_and_continue(
     assert "$PSStyle" not in P.ps_prelude("pwsh", "7.1")
 
 
-def test_exit_suffix_prefers_native_exit_code_over_dollar_question():
-    # dsh rule: $LASTEXITCODE when a native command ran, else $?. Under 5.1 + 2>&1, python's
-    # stderr warning flips $? to False although python exited 0 -> must exit 0.
+def test_exit_suffix_observes_error_records_before_using_native_status():
+    # Real process semantics are exercised in test_command_execution_windows.py.
     s = P.PS_EXIT_SUFFIX
-    assert s.startswith("\n$__mo_ok=$?")
-    assert s.index("LASTEXITCODE") < s.index("$__mo_ok) { exit 0 }")
+    assert "System.Management.Automation.ErrorRecord" in s
+    assert s.index("if ($script:__mo_failed)") < s.index("exit [int]$script:__mo_native")
 
 
 @pytest.mark.parametrize("ver", ["5.1", "7.4"])
@@ -465,6 +471,6 @@ def test_curl_alias_only_rewritten_on_51_and_chain_only_on_51():
     assert P.ps_rewrite(_spec("powershell", "5.1"), "curl.exe -s x")[0] == "curl.exe -s x"
 
 
-def test_cmd_fallback_when_no_powershell():
+def test_cmd_fallback_when_no_powershell(no_host_shell_fallback):
     s = P.select_shell("windows", which={"cmd": "C:\\Windows\\System32\\cmd.exe"}.get)
     assert s.kind == "cmd" and P.shell_argv(s, "dir") == ["C:\\Windows\\System32\\cmd.exe", "/d", "/s", "/c", "dir"]

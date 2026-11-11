@@ -83,6 +83,10 @@ JSON 中历史 `default_routes` 已不控制生产绑定；运行时由四个角
 - 提供种子并不自动关闭补充搜索。`allow_web_search` 控制执行中的网络资料研究，不控制 PlanMode 的 GitHub 发现。
 - `GITHUB_TOKEN` 主要用于访问额度；填写 token 不等于获得私有仓库授权。失效 token 可能使公开查询也失败。
 
+### 本地复现实验
+
+`/repro` 支持预览本机目录或 HTTPS 仓库，导入快照后先生成计划；批准与开始执行是两个动作。可以固定 README 数值或测试断言，查看实测日志并导出资料包。Windows 工作区需要满足内核隔离权限；若配置目录不可用，界面会提示使用了用户目录工作区。接口、支持矩阵、历史恢复边界见 [MO_Repro](docs/context/MO_Repro.md)，本轮结果见 [验证记录](docs/testing/2026-11-11-repro-development.md)。
+
 ### 其他配置要点
 
 完整逐项解释见[后端示例](.env.example)与[前端示例](apps/web/.env.example)。特别注意：

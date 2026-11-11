@@ -1,0 +1,435 @@
+"""Bounded local source snapshots and credential-free HTTPS checkout."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import socket
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
+from time import monotonic, time
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+_EXCLUDED_NAMES = {
+    ".git", ".hg", ".svn", ".mo", ".env", ".venv", "venv", "env", "__pycache__",
+    ".cache", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules",
+    ".tox", ".nox", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc", "_netrc", "runtime",
+    ".pypirc", ".envrc", ".git-credentials", "secrets", "credentials", "id_rsa", "id_ed25519", "credentials.json",
+}
+_EXCLUDED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".pt", ".pth", ".onnx", ".ckpt", ".safetensors"}
+
+
+class SourceError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _reject_link(info: os.stat_result) -> None:
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise SourceError("SOURCE_UNSUPPORTED", "源目录包含符号链接、联接点或其他重解析点。")
+
+
+def _local_root(raw: str | Path) -> Path:
+    text = str(raw)
+    if text.replace("\\", "/").startswith("//"):
+        raise SourceError("SOURCE_UNSUPPORTED", "暂不支持 UNC 或设备路径。")
+    path = Path(text)
+    if not path.is_absolute() or ".." in path.parts:
+        raise SourceError("SOURCE_INVALID", "请提供本机目录的绝对路径。")
+    for item in (*reversed(path.parents), path):
+        info = item.lstat()
+        _reject_link(info)
+        if not stat.S_ISDIR(info.st_mode):
+            raise SourceError("SOURCE_INVALID", "指定路径不是目录。")
+    return path
+
+
+def _fingerprint(entries: list[dict]) -> str:
+    payload = json.dumps(entries, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _open_source_file(path: Path):
+    """Open a file without following a substituted ancestor into another directory."""
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    if os.name != "nt":
+        # Pin each ancestor with openat; O_NOFOLLOW on only the last file is insufficient.
+        parent = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in path.parts[1:-1]:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                os.close(parent)
+                parent = child
+            fd = os.open(path.name, flags | os.O_NOFOLLOW, dir_fd=parent)
+        finally:
+            os.close(parent)
+    else:
+        import ctypes
+        from ctypes import wintypes
+        import msvcrt
+
+        fd = os.open(path, flags)
+        try:
+            get_path = ctypes.WinDLL("kernel32", use_last_error=True).GetFinalPathNameByHandleW
+            get_path.argtypes = (wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD)
+            get_path.restype = wintypes.DWORD
+            buffer = ctypes.create_unicode_buffer(32768)
+            count = get_path(msvcrt.get_osfhandle(fd), buffer, len(buffer), 0)
+            actual = buffer.value.removeprefix("\\\\?\\")
+            if (not count or count >= len(buffer)
+                    or os.path.normcase(actual) != os.path.normcase(os.path.abspath(path))):
+                raise SourceError("SOURCE_CHANGED", "源目录已变化，请重新预览。")
+        except BaseException:
+            os.close(fd)
+            raise
+    return os.fdopen(fd, "rb")
+
+
+class SourceStore:
+    """Preview tokens are short-lived. Imported snapshots can be reopened after restart."""
+
+    def __init__(self, root: Path, *, max_bytes: int = 128 * 1024**2, max_files: int = 10_000) -> None:
+        self.root = Path(root).absolute()
+        self.max_bytes = max_bytes
+        self.max_files = max_files
+        self._previews: dict[str, tuple[float, Path, str]] = {}
+        self._lock = Lock()
+
+    def _scan(self, source: Path, destination: Path | None = None, *, environment: bool = False) -> dict:
+        entries: list[dict] = []
+        total_bytes = 0
+        visited = 0
+        excluded = 0
+        ancestors: list[tuple[Path, os.stat_result]] = []
+
+        def verify_ancestors() -> None:
+            for directory, before in ancestors:
+                latest = directory.lstat()
+                _reject_link(latest)
+                if not os.path.samestat(before, latest):
+                    raise SourceError("SOURCE_CHANGED", "源目录已变化，请重新预览。")
+
+        def scan_directory(directory: Path, depth: int = 0) -> None:
+            nonlocal total_bytes, visited, excluded
+            if depth > 64:
+                raise SourceError("SOURCE_TOO_LARGE", "源目录层级超过导入限制。")
+            before = directory.lstat()
+            _reject_link(before)
+            ancestors.append((directory, before))
+            with os.scandir(directory) as items:
+                verify_ancestors()
+                for item in items:
+                    verify_ancestors()
+                    visited += 1
+                    if visited > self.max_files:
+                        raise SourceError("SOURCE_TOO_LARGE", "源目录条目数超过导入限制。")
+                    path = Path(item.path)
+                    name = item.name.lower()
+                    if not environment and (name in _EXCLUDED_NAMES or name.startswith(".env.")
+                            or path.suffix.lower() in _EXCLUDED_SUFFIXES):
+                        excluded += 1
+                        continue
+                    relative = path.relative_to(source)
+                    info = path.lstat()
+                    if (environment and os.name != "nt" and relative.as_posix() == "lib64"
+                            and stat.S_ISLNK(info.st_mode) and os.readlink(path) == "lib"):
+                        # CPython creates this alias even with venv --copies. Its target
+                        # is scanned independently as an ordinary directory below.
+                        entries.append({"path": "lib64", "type": "link", "target": "lib"})
+                        continue
+                    _reject_link(info)
+                    if stat.S_ISDIR(info.st_mode):
+                        entries.append({"path": relative.as_posix(), "type": "directory"})
+                        if destination is not None:
+                            (destination / relative).mkdir()
+                        scan_directory(path, depth + 1)
+                        continue
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+                        raise SourceError("SOURCE_UNSUPPORTED", "暂不支持硬链接或特殊文件。")
+                    if total_bytes + info.st_size > self.max_bytes:
+                        raise SourceError("SOURCE_TOO_LARGE", "源文件总大小超过导入限制。")
+                    digest = hashlib.sha256()
+                    size = 0
+                    with _open_source_file(path) as stream:
+                        verify_ancestors()
+                        opened = os.fstat(stream.fileno())
+                        if not os.path.samestat(info, opened) or not stat.S_ISREG(opened.st_mode):
+                            raise SourceError("SOURCE_CHANGED", "源目录已变化，请重新预览。")
+                        target = (destination / relative).open("xb") if destination is not None else None
+                        try:
+                            while chunk := stream.read(1024 * 1024):
+                                size += len(chunk)
+                                if total_bytes + size > self.max_bytes:
+                                    raise SourceError("SOURCE_TOO_LARGE", "源文件总大小超过导入限制。")
+                                digest.update(chunk)
+                                if target is not None:
+                                    target.write(chunk)
+                        finally:
+                            if target is not None:
+                                target.close()
+                        latest = path.lstat()
+                        _reject_link(latest)
+                        if (not os.path.samestat(opened, latest) or size != info.st_size
+                                or latest.st_mtime_ns != info.st_mtime_ns):
+                            raise SourceError("SOURCE_CHANGED", "源目录已变化，请重新预览。")
+                    total_bytes += size
+                    executable = bool(info.st_mode & stat.S_IXUSR)
+                    if destination is not None and executable:
+                        (destination / relative).chmod(0o755)
+                    entries.append({"path": relative.as_posix(), "type": "file", "size": size,
+                                    "sha256": digest.hexdigest(), "executable": executable})
+                verify_ancestors()
+            ancestors.pop()
+
+        try:
+            source = _local_root(source)
+            scan_directory(source)
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, SourceError):
+                raise
+            raise SourceError("SOURCE_UNREADABLE", "无法读取指定源目录或写入快照。") from exc
+        entries.sort(key=lambda entry: entry["path"])
+        return {"entries": entries, "entry_count": len(entries), "excluded_count": excluded,
+                "total_bytes": total_bytes, "manifest_hash": _fingerprint(entries)}
+
+    def preview(self, path: str | Path) -> dict:
+        try:
+            source = _local_root(path)
+        except OSError as exc:
+            raise SourceError("SOURCE_UNREADABLE", "无法读取指定源目录。") from exc
+        if source == self.root or source in self.root.parents or self.root in source.parents:
+            raise SourceError("SOURCE_INVALID", "源目录与快照存储目录必须分开。")
+        result = self._scan(source)
+        preview_id = uuid4().hex
+        now = monotonic()
+        with self._lock:
+            self._previews = {key: val for key, val in self._previews.items() if val[0] > now}
+            if len(self._previews) >= 128:
+                self._previews.pop(next(iter(self._previews)))
+            self._previews[preview_id] = (now + 15 * 60, source, result["manifest_hash"])
+        return {"preview_id": preview_id, "display_name": source.name,
+                "kind": "local", "repo_url": None, "commit": None, **result}
+
+    def workspace_manifest(self, workspace: Path) -> dict:
+        """Hash current source using the same exclusions as the approved import."""
+        return self._scan(workspace)
+
+    def workspace_manifest_hash(self, workspace: Path) -> str:
+        return self.workspace_manifest(workspace)["manifest_hash"]
+
+    def workspace_environment_manifest(self, workspace: Path) -> dict:
+        """Fingerprint the entire workspace venv with its own bounded scan budget."""
+        scanner = SourceStore(self.root, max_bytes=4 * 1024**3, max_files=100_000)
+        return scanner._scan(workspace / ".venv", environment=True)
+
+    def preview_https(self, repo_url: str) -> dict:
+        repo_url = _https_url(repo_url)[0]
+        previews = self.root / ".remote-previews"
+        previews.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            now = time()
+            live = 0
+            for candidate in previews.iterdir():
+                if candidate.name.startswith("."):
+                    continue
+                if now - candidate.stat().st_mtime > 15 * 60:
+                    shutil.rmtree(candidate)
+                else:
+                    live += 1
+            if live >= 16:
+                raise SourceError("SOURCE_PREVIEW_LIMIT", "待确认的远程预览过多，请稍后重试。")
+        preview_id = uuid4().hex
+        with TemporaryDirectory(dir=self.root, prefix=".checkout-") as temporary:
+            checkout = Path(temporary) / "checkout"
+            commit = clone_https(repo_url, checkout)
+            staged = Path(temporary) / "preview"
+            staged.mkdir()
+            content = staged / "content"
+            content.mkdir()
+            result = self._scan(checkout, content)
+            result.update(preview_id=preview_id, display_name=urlsplit(repo_url).path.rstrip("/").split("/")[-1],
+                          kind="https", repo_url=repo_url, commit=commit)
+            (staged / "manifest.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            staged.rename(previews / preview_id)
+        return result
+
+    def _publish(self, staged: Path, source_id: str, manifest_hash: str) -> dict:
+        try:
+            staged.rename(self.root / source_id)
+        except OSError:
+            existing = self.get(source_id)
+            if existing["manifest_hash"] != manifest_hash:
+                raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
+            return existing
+        return self.get(source_id)
+
+    def _import_https(self, preview_id: str, manifest_hash: str) -> dict:
+        if not self._valid_id(preview_id):
+            raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
+        preview = self.root / ".remote-previews" / preview_id
+        try:
+            if time() - preview.stat().st_mtime > 15 * 60:
+                raise ValueError
+            manifest = json.loads((preview / "manifest.json").read_text(encoding="utf-8"))
+            if manifest["manifest_hash"] != manifest_hash:
+                raise ValueError
+        except (OSError, ValueError, KeyError) as exc:
+            raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。") from exc
+        source_id = preview_id
+        with TemporaryDirectory(dir=self.root, prefix=".import-") as temporary:
+            staged = Path(temporary) / "snapshot"
+            staged.mkdir()
+            content = staged / "content"
+            content.mkdir()
+            result = self._scan(preview / "content", content)
+            if result["manifest_hash"] != manifest_hash:
+                raise SourceError("SOURCE_CHANGED", "远程预览快照校验失败，请重新预览。")
+            manifest.pop("preview_id")
+            manifest["source_id"] = source_id
+            (staged / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            return self._publish(staged, source_id, manifest_hash)
+
+    def import_source(self, preview_id: str, manifest_hash: str) -> dict:
+        try:
+            existing = self.get(preview_id)
+        except SourceError:
+            pass
+        else:
+            if existing["manifest_hash"] != manifest_hash:
+                raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
+            return existing
+        with self._lock:
+            preview = self._previews.get(preview_id)
+        if preview is None:
+            return self._import_https(preview_id, manifest_hash)
+        if preview[0] <= monotonic() or preview[2] != manifest_hash:
+            raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
+        _, source, expected = preview
+        self.root.mkdir(parents=True, exist_ok=True)
+        source_id = preview_id
+        with TemporaryDirectory(dir=self.root, prefix=".import-") as temporary:
+            staged = Path(temporary) / "snapshot"
+            staged.mkdir()
+            content = staged / "content"
+            content.mkdir()
+            result = self._scan(source, content)
+            if result["manifest_hash"] != expected:
+                raise SourceError("SOURCE_CHANGED", "源目录已变化，请重新预览。")
+            result.update(source_id=source_id, display_name=source.name, kind="local", repo_url=None, commit=None)
+            (staged / "manifest.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            result = self._publish(staged, source_id, manifest_hash)
+        with self._lock:
+            self._previews.pop(preview_id, None)
+        return result
+
+    @staticmethod
+    def _valid_id(value: str) -> bool:
+        try:
+            return UUID(hex=value).hex == value
+        except (ValueError, AttributeError, TypeError):
+            return False
+
+    def _snapshot(self, source_id: str) -> Path:
+        if self._valid_id(source_id):
+            return self.root / source_id
+        raise SourceError("SOURCE_NOT_FOUND", "未找到源快照。")
+
+    def get(self, source_id: str) -> dict:
+        try:
+            return json.loads((self._snapshot(source_id) / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SourceError("SOURCE_NOT_FOUND", "未找到可读取的源快照。") from exc
+
+    def copy_to(self, source_id: str, destination: Path) -> Path:
+        snapshot = self._snapshot(source_id)
+        manifest = self.get(source_id)
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=destination.parent, prefix=".source-") as temporary:
+            staged = Path(temporary) / "content"
+            staged.mkdir()
+            copied = self._scan(snapshot / "content", staged)
+            if copied["manifest_hash"] != manifest["manifest_hash"]:
+                raise SourceError("SOURCE_CHANGED", "源快照校验失败，请重新导入。")
+            if destination.exists() or destination.is_symlink():
+                raise SourceError("SOURCE_DESTINATION_EXISTS", "运行目录已存在。")
+            staged.rename(destination)
+        return destination
+
+
+def _https_url(url: str) -> tuple[str, str, int]:
+    from ..services.notebook_ingest import SourceIngestError, validate_url_shape
+
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme != "https" or parts.username is not None or parts.password is not None
+                or parts.query or parts.fragment or any(c.isspace() or ord(c) < 32 for c in url)
+                or "\\" in url or not parts.path or parts.path == "/"):
+            raise SourceError("REPO_URL_INVALID", "请输入不含凭据的 HTTPS 仓库地址。")
+        host, port = validate_url_shape(url)
+        if not host.isascii() or "." not in host.rstrip(".") or "%" in host:
+            raise SourceError("REPO_URL_INVALID", "请输入有效的公网域名。")
+        return url, host, port
+    except SourceIngestError as exc:
+        raise SourceError(exc.code, "无法安全访问指定的 HTTPS 仓库地址。") from exc
+    except ValueError as exc:
+        if isinstance(exc, SourceError):
+            raise
+        raise SourceError("REPO_URL_INVALID", "HTTPS 仓库地址格式无效。") from exc
+
+
+async def _pinned_addresses(host: str, port: int) -> list[str]:
+    from ..services.notebook_ingest import _is_public_ip, _resolve_public
+
+    await _resolve_public(host, port)
+    loop = asyncio.get_running_loop()
+    rows = await asyncio.wait_for(loop.getaddrinfo(host, port, type=socket.SOCK_STREAM), timeout=5)
+    addresses = sorted({row[4][0] for row in rows})
+    if not addresses or not all(_is_public_ip(address) for address in addresses):
+        raise SourceError("URL_BLOCKED", "HTTPS 仓库必须解析到公网地址。")
+    return addresses
+
+
+def clone_https(url: str, destination: Path) -> str:
+    """Checkout a public HTTPS repository without redirects or recursive submodules."""
+    from ..services.notebook_ingest import SourceIngestError
+
+    url, host, port = _https_url(url)
+    try:
+        addresses = asyncio.run(_pinned_addresses(host, port))
+    except SourceIngestError as exc:
+        raise SourceError(exc.code, "无法安全访问指定的 HTTPS 仓库地址。") from exc
+    except (OSError, TimeoutError) as exc:
+        raise SourceError("URL_UNREACHABLE", "无法解析 HTTPS 仓库地址。") from exc
+    git = shutil.which("git")
+    if git is None:
+        raise SourceError("GIT_MISSING", "本机没有 git。")
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith(("GIT_", "GCM_")) and not key.upper().endswith("_PROXY")}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_ALLOW_PROTOCOL="https", GIT_LFS_SKIP_SMUDGE="1",
+               GIT_CEILING_DIRECTORIES=str(destination.parent.absolute()))
+    pinned = ",".join(f"[{address}]" if ":" in address else address for address in addresses)
+    command = [git, "-c", "http.followRedirects=false", "-c", "credential.helper=",
+               "-c", f"http.curloptResolve={host}:{port}:{pinned}",
+               "-c", "core.hooksPath=" + os.devnull]
+    try:
+        config = subprocess.run([git, "help", "-c"], capture_output=True, timeout=5, check=True, env=env)
+        if b"http.curloptResolve" not in config.stdout.splitlines():
+            raise SourceError("GIT_TOO_OLD", "当前 Git 版本缺少安全 HTTPS 传输能力。")
+        subprocess.run([*command, "clone", "--depth", "1", "--no-recurse-submodules", "--",
+                        url, str(destination)], capture_output=True, timeout=300, check=True, env=env)
+        head = subprocess.run([*command, "-C", str(destination), "rev-parse", "HEAD"],
+                              capture_output=True, timeout=10, check=True, env=env)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SourceError("CLONE_FAILED", "HTTPS 仓库克隆失败，请核对地址和网络。") from exc
+    return head.stdout.decode("ascii").strip()

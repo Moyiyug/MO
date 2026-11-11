@@ -2,6 +2,8 @@
 
 > 2026-10-21 按 master 代码核对。给本地编码智能体用的入口文档，产品要求以 `MO_PRD.md` 为准。这里只写代码里已有的东西，不代表真实供应商或整链验收已通过。API 与报告细则在 `MO_Backend.md`，前端细则在 `MO_Frontend.md`，未完成事项在 `../MO_待办清单.md`。
 
+> 2026-11-11 局部校准：本地复现实验、内核开关与迁移链已按当前分支核对，见 [MO_Repro](MO_Repro.md)。其余章节保留各自核对日期，不应把整份文档视作最新验收记录。当前 `kernel/flags.py` 的 `MO_AGENT_KERNEL` 默认 `on`；笔记本旧 `agents/runtime.py` 是可回退路径。
+
 ## 1. 产品与两条主流程
 
 MO 帮研究者学懂代码仓库，有两条共享领域服务的产品路径。
@@ -47,6 +49,10 @@ POST /api/tasks（PLANNING）
 - **引用可信度（P1）**：P1-1 待核实的说法在气泡里可见（`conversation_messages.meta`，迁移 0011）；P1-2 删除来源后 S 序号不复用，旧引用冻结标题、页码，显示「来源已删除」（`GET /{id}/deleted-sources`）；P1-3 长对话只带最新的历史窗口；P1-4 Studio 产出对被引句子做一次语义核对（`services/citation_faithfulness.py`，配方 `notebook.faithcheck`，`MO_FAITH_CHECK=0` 可关），不支持的句子标「待核实」并在笔记顶部提示。
 - 设置页的关注视角可以保存，并且只作为之后新建笔记本的默认；全局水平、回答长度和导师模式仍只读。
 
+### 1.3 本地复现实验（`/repro`）
+
+来源预览与快照导入 → 静态环境预检 → `awaiting_approval` → 批准变为 `approved` → 显式执行。目标绑定来源、解释器、命令与验证条件；额外安装/下载仍单独审批。`repro/service.py` 编排现有 kernel，`repro/persistence.py` 保存详情、报告与执行权。历史 GET 不补生成，不能确认命令状态时拒绝自动重跑。README 成功仅表示“示例已验证”。接口、支持范围与已知边界见 [MO_Repro](MO_Repro.md)。
+
 ## 2. 技术栈
 
 | 层 | 当前实现 | 入口 |
@@ -70,7 +76,8 @@ POST /api/tasks（PLANNING）
 | `agents/` | `runtime.py`（AgentTurnRuntime）、`skills/catalog.py`（7 个 skill）、`tools/domain_tools.py`（28 个工具）+ `registry.py` + `result_budget.py`、`policy.py`（审批判定）、`guards.py`（每轮 6 次有效调用预算、重复/失误防护） |
 | `workflows/` | 计划图 `graph.py`、执行图 `execute_graph.py`、节点在 `nodes/` |
 | `adapters/` | `model_gateway/`、`repo_discovery/`、`repo_ingest/`（worker 子进程）、`embeddings/`、`paper_research/`（PaperQA、gpt-researcher、research worker）、`paper_sources/`、`sandbox/` |
-| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、各 repository、`alembic/versions/0001…0009`、`migrate.py` |
+| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、`repro_memory_tables.py`、各 repository、`alembic/versions/0001…0020`、`migrate.py` |
+| `repro/` | 来源 `sources`、环境 `planner/probe/profiles/environment`、目标 `contracts`、执行 `service/tools/lifecycle`、证据 `verification/compare`、历史 `persistence`、资料包 `bundle` |
 | `models/` | Pydantic API / 领域模型与枚举 |
 | `prompts/` | 模型提示词文件 |
 | `tests/` | `unit/`、`integration/`、`evals/`（真实模型 Agent 评测，不被 pytest 收集）、`slow_tests.txt` |
@@ -88,8 +95,9 @@ POST /api/tasks（PLANNING）
 | 仓库摄取 / 论文 / 机制 | `repo_ingest_records`、`paper_records`、`paper_cards`、`paper_scout_results`、`mechanism_explainers` |
 | Agent | `conversations`、`conversation_messages`、`conversation_events`、`agent_turns`、`agent_tool_calls`、`agent_approvals` |
 | 笔记本 | `notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`（含 `revision`）、`learning_preferences`、`notebook_concept_mastery`、`notebook_learning_sessions`（含 `preference_snapshot`）、`notebook_learning_events` |
+| 本地复现实验 | `repro_projects`、`repro_runs`、`repro_steps`、`repro_artifacts`、`repro_checkpoints`（公开快照、追加报告与执行权） |
 
-运行时文件都在 `runtime/` 下，不入库：
+常规运行时文件在 `runtime/` 下，不入库；内核工作区由 `MO_KERNEL_WORKSPACE_ROOT` 决定，Windows 可使用用户目录回退，详见 [MO_Repro](MO_Repro.md)：
 
 - `mo.db`、`mo_checkpoints.db`、`mo_execute_checkpoints.db`
 - `indexes/`（Chroma 与 `indexes/paper`）

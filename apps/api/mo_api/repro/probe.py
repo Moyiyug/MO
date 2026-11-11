@@ -3,6 +3,7 @@ needed: it only reads versions), never asks the user what it can detect itself."
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import re
@@ -19,6 +20,8 @@ def _run(argv: list[str], timeout: float = 8.0) -> str | None:
         out = subprocess.run(argv, capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
+    if out.returncode != 0:
+        return None
     data = out.stdout or out.stderr
     for enc in ("utf-8", "gbk"):
         try:
@@ -29,25 +32,40 @@ def _run(argv: list[str], timeout: float = 8.0) -> str | None:
 
 
 def _pythons(which=shutil.which) -> list[dict]:
-    seen: dict[str, dict] = {}
-    names = ["python3.13", "python3.12", "python3.11", "python3.10", "python3.9", "python3", "python", "py"]
-    for name in names:
-        path = which(name)
+    names = [*(f"python3.{minor}" for minor in range(15, 7, -1)), "python3", "python"]
+    paths = [sys.executable, *(which(name) for name in names)]
+    launcher = which("py") if os.name == "nt" else None
+    if launcher:
+        listing = _run([launcher, "-0p"]) or ""
+        for line in listing.splitlines():
+            match = re.search(r"([A-Za-z]:[\\/].+?\.exe)\s*$", line, re.I)
+            if match:
+                paths.append(match[1])
+    seen: set[str] = set()
+    matches = []
+    code = ("import json, platform, sys; "
+            "print(json.dumps({'path':sys.executable, 'version':platform.python_version(),"
+            " 'implementation':platform.python_implementation(), 'arch':platform.machine()}))")
+    for path in paths:
         if not path:
             continue
-        real = os.path.realpath(path)
-        if real in seen:
+        absolute = os.path.abspath(path)
+        key = os.path.normcase(absolute)
+        if key in seen or "windowsapps" in Path(absolute).as_posix().lower().split("/"):
             continue
-        argv = [path, "-3", "--version"] if name == "py" else [path, "--version"]
-        ver = _run(argv) or ""
-        m = re.search(r"(\d+\.\d+(?:\.\d+)?)", ver)
-        seen[real] = {"path": path, "version": m.group(1) if m else None}
-    uv = which("uv")
-    managed = []
-    if uv:
-        listing = _run([uv, "python", "list", "--only-installed"], timeout=10) or ""
-        managed = sorted({m.group(1) for m in re.finditer(r"cpython-(\d+\.\d+)\.\d+", listing)})
-    return [*seen.values(), *([{"path": "uv-managed", "versions": managed}] if managed else [])]
+        seen.add(key)
+        result = _run([absolute, "-I", "-S", "-c", code], timeout=3)
+        if not result:
+            continue
+        try:
+            data = json.loads(result)
+        except ValueError:
+            continue
+        if (isinstance(data, dict) and isinstance(data.get("version"), str)
+                and re.fullmatch(r"\d+\.\d+\.\d+(?:[a-z0-9]+)?", data["version"])
+                and isinstance(data.get("path"), str) and Path(data["path"]).is_absolute()):
+            matches.append(data)
+    return matches
 
 
 def _gpu(which=shutil.which) -> list[dict]:

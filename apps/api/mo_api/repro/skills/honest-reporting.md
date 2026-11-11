@@ -1,6 +1,8 @@
 # skill: honest-reporting
 - 结论只由证据决定：run_and_verify 的 verified=true 才算通过；口头“应该能跑”不算。
-- 结论四档：reproduced（实验步骤验证通过且数值在容差内或无可对照数值但实验跑通）、partially_reproduced（只有冒烟/缩小规模通过，或部分指标偏差大）、not_reproduced（跑通但数值明显不符，或跑不通）、blocked（缺硬件/数据/凭据且用户无法提供）。
+- reproduced 必须通过已确认的目标、命令、来源哈希与验收条件。README 示例或指定测试通过只说明对应范围，不代表论文结果复现。没有固定目标、只有 exit 0、模型自述、无关输出均不能支持完整复现。
+- partially_reproduced 表示有局部有效证据；not_reproduced 表示目标尚未验证；blocked 表示缺少明确资源或当前环境不支持；diagnosed 只用于只读诊断。缩小规模不能冒充原设定结果。
 - 缩小规模、改过源码、换过依赖版本都要写进报告；没验证的项写“未验证”。
-- 数值对比用 compare_results；不要自己心算偏差。
+- 数值对比用 compare_results 的 observation_id 引用 run_and_verify 返回的实测观测。不得手填 ours；参考值来自已批准目标。单位、split/设置、来源不匹配时标明不可比，不拿训练指标替代验证指标。
+- 预期非零退出测试可能验证通过；超时、取消、策略拒绝和未通过验证分别说明，不把未执行的工具当作运行证据。
 - 报告语言：中文，简洁；先结论，再证据（命令+退出码+关键输出），再问题与修复，再未完成项与下一步建议。

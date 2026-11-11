@@ -66,13 +66,13 @@ class AgentLoop:
         self.session.messages.append(message)
         await self._emit(event, message=message.to_json())
 
-    async def run(self, user_text: str | None) -> RunResult:
+    async def run(self, user_text: str | None, *, budget: LimitTracker | None = None) -> RunResult:
         tracker = LimitTracker(self.limits)
         self.control.mark_busy()
         try:
             if user_text is not None:
                 await self._append(Message("user", user_text), "user/message")
-            return await self._steps(tracker)
+            return await self._steps(tracker, budget)
         except Cancelled as exc:
             await self._close_open_calls("cancelled")
             await self._emit("loop/cancel", reason=str(exc))
@@ -80,7 +80,7 @@ class AgentLoop:
         finally:
             self.control.mark_idle()
 
-    async def _steps(self, tracker: LimitTracker) -> RunResult:
+    async def _steps(self, tracker: LimitTracker, budget: LimitTracker | None = None) -> RunResult:
         token = self.control.token
         while True:
             token.raise_if_cancelled()
@@ -89,11 +89,11 @@ class AgentLoop:
                 await self._emit("loop/interject", text=text)
             if self.compactor is not None:
                 await self.compactor.maybe_compact(self.session, self.hooks)
-            stop = tracker.exceeded()
+            stop = (budget.exceeded() if budget is not None else None) or tracker.exceeded()
             if stop is not None:
                 await self._emit("loop/limit", kind=stop)
                 return RunResult(None, f"limit:{stop}", tracker.steps, tracker.usage)
-            tools_off = tracker.near()
+            tools_off = tracker.near() or (budget is not None and budget.near())
             messages = self.session.request_messages(keep_reasoning=self.thinking)
             if tools_off:
                 messages.append({"role": "user", "content": FINISH_NOTE})
@@ -103,6 +103,8 @@ class AgentLoop:
                 tool_choice="none" if tools_off else "auto",
                 model=self.session.model, thinking=self.thinking))
             tracker.add(reply.usage)
+            if budget is not None:
+                budget.add(reply.usage)
             await self._emit("request/usage", step=tracker.steps, prompt=reply.usage.prompt_tokens,
                              completion=reply.usage.completion_tokens,
                              cache_hit=reply.usage.cache_hit_tokens, cache_miss=reply.usage.cache_miss_tokens)

@@ -51,6 +51,7 @@ def test_rejects_bad_input(env):
 
 def test_pause_answer_resume_verified_report(env, tmp_path):
     py = sys.executable.replace("\\", "/")
+    experiment = [py, "-c", "import os;print('tok', os.environ.get('HF_TOKEN'));exec(open('train.py').read())"]
     provider = ScriptedProvider([
         call("c1", "repro_stage", {"stage": "plan"}),
         call("c2", "ask_user", {"cards": [
@@ -61,10 +62,10 @@ def test_pause_answer_resume_verified_report(env, tmp_path):
         call("c3", "repro_stage", {"stage": "probe"}),
         call("c4", "repro_stage", {"stage": "setup"}),
         call("c5", "repro_stage", {"stage": "smoke"}),
-        call("c6", "run_and_verify", {"cmd": f'"{py}" train.py', "expect": {"regex": "accuracy", "metrics": ["accuracy"]},
+        call("c6", "run_and_verify", {"argv": [py, "train.py"], "expect": {"regex": "accuracy", "metrics": ["accuracy"]},
                                       "env_refs": {"HF_TOKEN": "cred:q_tok"}}),
         call("c7", "repro_stage", {"stage": "experiment"}),
-        call("c8", "run_and_verify", {"cmd": f'"{py}" -c "import os;print(\'tok\', os.environ.get(\'HF_TOKEN\'))"',
+        call("c8", "run_and_verify", {"argv": experiment,
                                       "expect": {"exit_code": 0}, "env_refs": {"HF_TOKEN": "cred:q_tok"}}),
         call("c9", "compare_results", {"rows": [{"metric": "accuracy", "paper": 0.9}]}),
         call("c10", "fix_log", {"kind": "fact", "change": "实验室服务器 gpu01 用 ssh 登录"}),
@@ -77,7 +78,11 @@ def test_pause_answer_resume_verified_report(env, tmp_path):
 
         get_credentials()._kr = None
         s = ReproService()
-        run = await s.create("local:demo", provider=provider, store=SessionStore(tmp_path / "s", fsync=False))
+        run = await s.create("local:demo", provider=provider, store=SessionStore(tmp_path / "s", fsync=False),
+            verification_target={"kind": "readme_example", "description": "demo accuracy", "argv": experiment,
+                "source_ref": "README.md", "source_files": ["README.md", "train.py"],
+                "env_refs": {"HF_TOKEN": "cred:q_tok"},
+                "metrics": [{"name": "accuracy", "value": 0.9, "tolerance": 0.02}]})
         await asyncio.wait_for(run.task, 10)
         assert run.status == "needs_user" and len(run.pending_questions()) == 2
         msgs_before = len(run.session.messages)
@@ -94,7 +99,14 @@ def test_pause_answer_resume_verified_report(env, tmp_path):
     assert all("hf_SECRET123" not in json.dumps(m.to_json(), ensure_ascii=False) for m in run.session.messages)
     assert run.steps[1]["tail"].count("***") >= 1  # secret value injected but redacted
     assert run.comparison["rows"][0]["ours"] == 0.91 and run.comparison["rows"][0]["within_tol"] is True
-    assert (run.workspace / ".mo" / "report.md").read_text(encoding="utf-8").count("已复现") >= 1
+    assert run.verification["target_verified"] is True
+    assert run.comparison["rows"][0]["observation_id"]
+    for step in run.steps:
+        for ref in step.get("logs", {}).values():
+            assert "hf_SECRET123" not in (run.workspace / ref["path"]).read_text(encoding="utf-8")
+    report = (run.workspace / ".mo" / "report.md").read_text(encoding="utf-8")
+    assert "示例已验证" in report
+    assert "| 参考值 | 实测值 |" in report
     assert "gpu01" in (run.workspace / ".mo" / "facts.md").read_text(encoding="utf-8")
     # one system prompt + one frozen tool array for every request (stable cache prefix)
     sys0 = provider.requests[0]["messages"][0]
@@ -110,7 +122,7 @@ def test_unbacked_success_is_downgraded(env, tmp_path):
     provider = ScriptedProvider([
         call("c1", "repro_stage", {"stage": "plan"}),
         call("c2", "repro_report", {"verdict": "reproduced", "summary": "应该能跑"}),
-        ProviderReply("完成"),
+        ProviderReply("成功复现，所有指标已达标。"),
     ])
 
     async def scenario():
@@ -122,6 +134,32 @@ def test_unbacked_success_is_downgraded(env, tmp_path):
     run = asyncio.run(scenario())
     assert run.status == "done" and run.verdict == "not_reproduced"
     assert "降级" in run.report_md
+    assert "成功复现，所有指标已达标" not in (run.last_text or "")
+    assert "成功复现，所有指标已达标" not in json.dumps(run.timeline, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("target", [
+    {},
+    {"kind": "readme_example", "description": "demo", "cmd": "python train.py", "source_ref": "README.md",
+     "source_files": ["train.py"]},
+])
+def test_invalid_target_is_rejected_before_preparation(env, target):
+    with pytest.raises(ReproError) as caught:
+        asyncio.run(ReproService().create("local:demo", verification_target=target, provider=ScriptedProvider([])))
+    assert caught.value.code == "BAD_VERIFICATION_TARGET"
+
+
+def test_missing_target_source_stops_before_model(env, tmp_path):
+    provider = ScriptedProvider([])
+    async def scenario():
+        run = await ReproService().create("local:demo", provider=provider, store=SessionStore(tmp_path / "s"),
+            verification_target={"kind": "test_suite", "description": "missing", "argv": ["python", "train.py"],
+                "source_ref": "README.md", "source_files": ["missing.py"], "stdout_regex": "passed"})
+        await run.task
+        return run
+    run = asyncio.run(scenario())
+    assert run.status == "failed" and "TARGET_SOURCE_UNAVAILABLE" in run.error
+    assert not provider.requests
 
 
 def test_cancel_and_continue(env, tmp_path):

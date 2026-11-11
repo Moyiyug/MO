@@ -10,10 +10,13 @@ Flow (dsh bash-sandbox behaviour, reimplemented):
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+import ntpath
+import os
+
+from pydantic import BaseModel, Field, field_validator
 
 from ...permissions.approvals import ApprovalRequest
-from ...sandbox.platform import current_os, ps_rewrite, select_shell, shell_argv
+from ...sandbox.platform import current_os, is_within, ps_rewrite, select_shell, shell_argv
 from ...sandbox.policy import MODES, SessionSandboxState
 from ...sandbox.runner import ExecResult, run_confined
 from ...sandbox.seam import SandboxProvider
@@ -27,6 +30,19 @@ class BashArgs(BaseModel):
     command: str = Field(description="Shell command run in the workspace: bash on Linux/macOS, "
                                      "PowerShell on Windows")
     timeout_s: float = Field(120, ge=1, le=1800, description="Wall-clock limit in seconds")
+    cwd: str = Field(".", description="Working directory relative to the workspace root")
+
+    @field_validator("cwd")
+    @classmethod
+    def relative_cwd(cls, value: str) -> str:
+        return _relative_cwd(value)
+
+
+def _relative_cwd(value: str) -> str:
+    if (not value or "\x00" in value or ntpath.splitdrive(value)[0]
+            or value.startswith(("/", "\\")) or ".." in value.replace("\\", "/").split("/")):
+        raise ValueError("cwd must be a workspace-relative path without parent traversal")
+    return value
 
 
 def _payload(res: ExecResult, *, escalated_from: str | None = None) -> dict:
@@ -35,6 +51,8 @@ def _payload(res: ExecResult, *, escalated_from: str | None = None) -> dict:
            "stdout": res.stdout, "stderr": res.stderr}
     if res.detail:
         out["detail"] = res.detail
+    if res.stdout_at_limit:
+        out["stdout_at_limit"] = True
     if escalated_from:
         out["escalated_from"] = escalated_from
     return out
@@ -52,6 +70,10 @@ async def pwsh_handler(ctx: ToolContext, args: BashArgs) -> dict:
     return await _shell_handler(ctx, args, "pwsh")
 
 
+async def repro_shell_handler(ctx: ToolContext, args: BashArgs) -> dict:
+    return await _shell_handler(ctx, args, "run_and_verify")
+
+
 async def _shell_handler(ctx: ToolContext, args: BashArgs, tool: str) -> dict:
     out = await _bash(ctx, args, tool)
     shell = select_shell(current_os())
@@ -64,6 +86,30 @@ async def _shell_handler(ctx: ToolContext, args: BashArgs, tool: str) -> dict:
 
 
 async def _bash(ctx: ToolContext, args: BashArgs, tool: str = "bash") -> dict:
+    shell = select_shell(current_os())
+    if shell is None:
+        raise ToolError("SHELL_UNAVAILABLE", "No supported shell (bash/sh, or pwsh/powershell on Windows)")
+    return await _execute(ctx, shell_argv(shell, args.command), cwd=args.cwd,
+                          timeout_s=args.timeout_s, tool=tool, request={"command": args.command})
+
+
+async def argv_handler(ctx: ToolContext, argv: list[str], *, cwd: str = ".",
+                       timeout_s: float = 120, tool: str = "run_and_verify") -> dict:
+    """Internal direct execution seam; never parse argv through a shell."""
+    if (not argv or not all(isinstance(arg, str) and "\x00" not in arg for arg in argv)
+            or not argv[0].strip()):
+        raise ToolError("INVALID_ARGV", "argv must contain a nonempty executable and string arguments")
+    if not 1 <= timeout_s <= 1800:
+        raise ToolError("INVALID_TIMEOUT", "timeout_s must be between 1 and 1800")
+    pinned_python = ctx.services.get("repro_python_executable")
+    program = argv[0].lower()
+    actual = [pinned_python, *argv[1:]] if pinned_python and program in {"python", "python.exe", "python3", "python3.exe", "py", "py.exe"} else list(argv)
+    return await _execute(ctx, actual, cwd=cwd, timeout_s=timeout_s, tool=tool,
+                          request={"argv": list(argv)})
+
+
+async def _execute(ctx: ToolContext, argv: list[str], *, cwd: str, timeout_s: float,
+                   tool: str, request: dict) -> dict:
     state: SessionSandboxState | None = ctx.services.get("sandbox_state")
     provider: SandboxProvider | None = ctx.services.get("sandbox_provider")
     if state is None or provider is None:
@@ -74,10 +120,16 @@ async def _bash(ctx: ToolContext, args: BashArgs, tool: str = "bash") -> dict:
         raise ToolError("SANDBOX_UNAVAILABLE",
                         "No usable sandbox backend on this machine; commands cannot run (read-only mode)",
                         resolution="Use read/grep/glob instead, or ask the user to enable a sandbox")
-    shell = select_shell(current_os())
-    if shell is None:
-        raise ToolError("SHELL_UNAVAILABLE", "No supported shell (bash/sh, or pwsh/powershell on Windows)")
-    argv = shell_argv(shell, args.command)
+    try:
+        _relative_cwd(cwd)
+    except ValueError as exc:
+        raise ToolError("INVALID_CWD", str(exc)) from exc
+    execution_cwd = os.path.realpath(os.path.join(policy.workspace_root, cwd))
+    if not is_within(execution_cwd, policy.workspace_root, current_os()):
+        raise ToolError("INVALID_CWD", "cwd must resolve inside the workspace")
+    if not os.path.isdir(execution_cwd):
+        raise ToolError("INVALID_CWD", "cwd must be an existing directory inside the workspace")
+    request = {**request, "cwd": cwd}
     egress = ctx.services.get("egress")
     grant = ctx.services.pop("net_grant_once", None)
     extra = tuple(grant[1]) if grant and grant[0] == ctx.call_id else ()
@@ -91,20 +143,28 @@ async def _bash(ctx: ToolContext, args: BashArgs, tool: str = "bash") -> dict:
     if once and once[0] == ctx.call_id:
         base_env.update(once[1])
     secrets = [v for k, v in (once[1].items() if once and once[0] == ctx.call_id else ())]
+    capture = ctx.services.pop("exec_output_once", None)
+    output_sink = capture[1] if capture and capture[0] == ctx.call_id and not secrets else None
 
     async def run(pol, hosts):
+        retain_cancelled_output = tool == "run_and_verify"
         if egress is None:
-            r = await run_confined(argv, pol, provider, timeout_s=args.timeout_s, token=token, env=base_env or None)
+            r = await run_confined(argv, pol, provider, timeout_s=timeout_s, token=token,
+                                   env=base_env or None, cwd=execution_cwd, retain_cancelled_output=retain_cancelled_output,
+                                   output_sink=output_sink)
             return _redact(r, secrets), []
         tok = egress.open_call(hosts)
         try:
-            r = await run_confined(argv, pol, provider, timeout_s=args.timeout_s, token=token,
-                                   env={**base_env, **egress.env(tok)})
+            r = await run_confined(argv, pol, provider, timeout_s=timeout_s, token=token,
+                                   env={**base_env, **egress.env(tok)}, cwd=execution_cwd,
+                                   retain_cancelled_output=retain_cancelled_output, output_sink=output_sink)
         finally:
             used = egress.close_call(tok)
         return _redact(r, secrets), sorted(set(used.denied))
 
     res, blocked = await run(policy, extra)
+    if res.outcome == "cancelled":
+        return _payload(res)
     approvals = ctx.services.get("approvals")
     if blocked and res.outcome != "runner_failure":
         # egress denial: same one-shot escalation shape as a sandbox denial
@@ -115,7 +175,7 @@ async def _bash(ctx: ToolContext, args: BashArgs, tool: str = "bash") -> dict:
         outcome = await approvals.request(ApprovalRequest(
             ctx.session_id, tool, ctx.call_id,
             f"网络白名单拦截了：{'、'.join(blocked)}。是否仅本次放行这些主机并重试？",
-            "escalation", {"network": blocked, "command": args.command}))
+            "escalation", {"network": blocked, **request}))
         if outcome == "allowed-once":
             granted.update(blocked)
         if outcome != "allowed-once":
@@ -128,7 +188,7 @@ async def _bash(ctx: ToolContext, args: BashArgs, tool: str = "bash") -> dict:
         if blocked:
             payload["network_blocked"] = blocked
         return payload
-    if res.outcome == "runner_failure":
+    if res.outcome == "runner_failure" and tool != "run_and_verify":
         tail = (res.stderr or "").strip()[-1500:]
         raise ToolError("SANDBOX_RUNNER_FAILED", f"Sandbox runner failed before the command ran: {res.detail}"
                         + (f"\nstderr:\n{tail}" if tail and tail != (res.detail or "").strip() else ""),
@@ -142,7 +202,7 @@ async def _bash(ctx: ToolContext, args: BashArgs, tool: str = "bash") -> dict:
     outcome = await approvals.request(ApprovalRequest(
         ctx.session_id, tool, ctx.call_id,
         f"沙箱（{_MODE_ZH.get(policy.mode, policy.mode)}）拦截了这条命令：{res.detail}。是否仅本次以「{_MODE_ZH.get(wider, wider)}」权限重试？",
-        "escalation", {"from": policy.mode, "to": wider, "command": args.command}))
+        "escalation", {"from": policy.mode, "to": wider, **request}))
     if outcome != "allowed-once":
         payload = _payload(res)
         payload["escalation"] = outcome
@@ -157,8 +217,8 @@ def _redact(res: ExecResult, secrets: list[str]) -> ExecResult:
     from dataclasses import replace
 
     def clean(text: str | None) -> str | None:
-        for s in secrets:
-            if text and s and len(s) >= 4:
+        for s in sorted(set(secrets), key=len, reverse=True):
+            if text and s:
                 text = text.replace(s, "***")
         return text
     return replace(res, stdout=clean(res.stdout) or "", stderr=clean(res.stderr) or "", detail=clean(res.detail))

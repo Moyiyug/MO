@@ -184,12 +184,21 @@ def ps_prelude(kind: str, version: str) -> str:
     return p + "$global:LASTEXITCODE=$null;"
 
 
-# dsh tool-pwsh-persistent: the status is $LASTEXITCODE of the last native command when there
-# was one, else $? of the script. 5.1 sets $? = $false when a native command merely wrote to
-# stderr under `2>&1` (NativeCommandError records), which made `python train.py 2>&1 | Tee`
-# report exit 1 although python exited 0 (pygcn UserWarning, real Windows 11).
-PS_EXIT_SUFFIX = ("\n$__mo_ok=$?;if ($null -ne $global:LASTEXITCODE) { exit [int]$global:LASTEXITCODE }"
-                  " elseif ($__mo_ok) { exit 0 } else { exit 1 }")
+# Observe the emitted error stream, rather than $Error (which also contains errors caught
+# by the caller). PS 5.1 turns redirected native stderr into RemoteException records even
+# when the program exits zero; these remain diagnostics, not PowerShell command failures.
+PS_COMMAND_PREFIX = ("$script:__mo_failed=$false;$script:__mo_native=$null;"
+                     "$script:__mo_ok=$false;& {\n")
+PS_EXIT_SUFFIX = (
+    "\n$script:__mo_ok=$?;$script:__mo_native=$LASTEXITCODE;\n} 2>&1 | ForEach-Object {"
+    "if ($_ -is [System.Management.Automation.ErrorRecord]) {"
+    "if (-not (($_.Exception -is [System.Management.Automation.RemoteException]) -and "
+    "($_.FullyQualifiedErrorId -in @('NativeCommandError','NativeCommandErrorMessage')))) "
+    "{$script:__mo_failed=$true};[Console]::Error.WriteLine($_.ToString())"
+    "} else {$_}};"
+    "if ($script:__mo_failed) {exit 1}"
+    " elseif ($null -ne $script:__mo_native) {exit [int]$script:__mo_native}"
+    " elseif ($script:__mo_ok) {exit 0} else {exit 1}")
 
 _UNIX_LS = re.compile(r"(^|[;|{]\s*|\bif\s*\([^)]*\)\s*\{\s*)(ls|dir)\s+-([lartRhS1]+)\b(?=\s|$|;|\|)")
 
@@ -251,7 +260,9 @@ def ps51_chain(command: str) -> str:
             buf.append(ch)
         i += 1
     parts.append("".join(buf).strip())
-    if not ops or quote or depth != 0 or not all(parts):
+    # Mixed operators are left to the caller to split into steps. Nesting these
+    # conditions right-to-left would change which commands actually run.
+    if not ops or len(set(ops)) > 1 or quote or depth != 0 or not all(parts):
         return command
     out = parts[-1]
     for part, op in zip(reversed(parts[:-1]), reversed(ops)):
@@ -276,7 +287,7 @@ def shell_argv(spec: ShellSpec, command: str) -> list[str]:
     if spec.kind in ("pwsh", "powershell"):
         command, _ = ps_rewrite(spec, command)
         *head, prelude = spec.argv_prefix
-        return [*head, prelude + command + PS_EXIT_SUFFIX]
+        return [*head, prelude + PS_COMMAND_PREFIX + command + PS_EXIT_SUFFIX]
     return spec.argv(command)
 
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ReproQuestion, ReproTimelineItem } from '@/api/repro'
 
-import { argSummary, buildLog, callError, collapseSteps, initialAnswer, stageStates, stepError, stepsByStage } from './reproView'
+import { argSummary, buildLog, callError, callOutcome, collapseSteps, initialAnswer, stageStates, stepError, stepsByStage } from './reproView'
 
 describe('repro view helpers', () => {
   it('folds reasoning and tool calls, keeps final text open', () => {
@@ -102,6 +102,13 @@ describe('windows retest 2: stage states after a blocked run', () => {
 })
 
 describe('callOutcome / toolMix', () => {
+  it('uses verification instead of the process exit code', () => {
+    expect(callOutcome(JSON.stringify({ verified: false, exit_code: 0, outcome: 'ok', checks: { regex: false } }))).toBe('failed')
+    expect(callOutcome(JSON.stringify({ verified: true, exit_code: 3, outcome: 'failed' }))).toBe('ok')
+    expect(callOutcome(JSON.stringify({ outcome: 'timeout', exit_code: 0 }))).toBe('failed')
+    expect(callError(JSON.stringify({ verified: false, checks: { regex: false } }))).toContain('regex')
+    expect(argSummary('run_and_verify', JSON.stringify({ argv: ['python', 'train.py'] }))).toBe('python train.py')
+  })
   it('classifies results', async () => {
     const { callOutcome, toolMix } = await import('./reproView')
     expect(callOutcome(undefined)).toBe('running')
@@ -123,4 +130,8 @@ describe('P3/P5 call rows', () => {
     expect(callError(JSON.stringify({ exit_code: 1, stderr: '\n  Traceback x\nline2' }))).toBe('Traceback x')
     expect(callError(undefined)).toBe('')
   })
+})
+it('renders persisted assistant notes when raw tool calls were removed', () => {
+  const blocks = buildLog([{ type: 'assistant', text: '已保存结论', ts: 1 } as ReproTimelineItem])
+  expect(blocks).toEqual([{ kind: 'text', text: '已保存结论', ts: 1 }])
 })

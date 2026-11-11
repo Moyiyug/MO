@@ -6,6 +6,8 @@
 
 ## 0. Context Check
 
+2026-11-11 复现实验补充：当前 `/repro` API 与固定任务 `/api/tasks` 分开。来源快照、版本审批、显式执行、日志读取、环境计划修订、历史和资料包的契约集中在 [MO_Repro](MO_Repro.md)。新增迁移为 `0020_repro_checkpoints`，不在 `db.py` 追加 ALTER。该局部校准不代表旧章节全部重新验收。
+
 后端改动前，智能体 MUST 回答：
 
 ```text

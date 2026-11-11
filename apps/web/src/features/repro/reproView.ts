@@ -8,6 +8,7 @@ export const STAGE_ZH: Record<string, string> = {
 export const STATUS_ZH: Record<string, string> = {
   pending: '排队中', preparing: '准备中', running: '运行中', needs_user: '等你回答', blocked: '受阻',
   done: '已完成', failed: '失败', cancelled: '已取消', stale: '历史记录',
+  awaiting_approval: '等待审阅计划', approved: '已批准，待执行', interrupted: '运行已中断',
 }
 export const VERDICT_ZH: Record<string, string> = {
   reproduced: '已复现', partially_reproduced: '部分复现', not_reproduced: '未复现', blocked: '受阻', diagnosed: '已诊断',
@@ -46,7 +47,7 @@ export function stageStates(
   // A run that ended blocked / not reproduced did not "finish" the stage it stopped in, and a
   // run where every command failed did not get past anything (Windows retest: 探测环境 green
   // while all commands failed in the sandbox).
-  const finished = ['done', 'failed', 'cancelled', 'stale'].includes(run.status)
+  const finished = ['done', 'failed', 'cancelled', 'stale', 'interrupted'].includes(run.status)
   const badEnd = finished && (run.status === 'failed' || (!!run.verdict && !GOOD_VERDICTS.includes(run.verdict)))
   const all = (run.steps ?? []).filter((x) => x.status !== 'running')
   const nothingRan = all.length > 0 && !all.some((x) => x.status === 'verified')
@@ -65,7 +66,7 @@ export function stageStates(
 function stageStatesRaw(run: Pick<ReproRun, 'stage' | 'visited' | 'status' | 'mode'>): Record<string, StageState> {
   const visited = new Set(run.visited ?? [])
   const cur = STAGES.indexOf(run.stage as (typeof STAGES)[number])
-  const finished = ['done', 'failed', 'cancelled', 'stale'].includes(run.status)
+  const finished = ['done', 'failed', 'cancelled', 'stale', 'interrupted'].includes(run.status)
   const out: Record<string, StageState> = {}
   STAGES.forEach((s, i) => {
     if (s === run.stage) out[s] = finished ? 'done' : 'active'
@@ -129,13 +130,13 @@ export function buildLog(timeline: ReproTimelineItem[] = []): LogBlock[] {
     } else if (it.type === 'assistant') {
       const p = ensure(it.ts)
       if (it.reasoning) p.reasoning.push(it.reasoning)
-      if (it.text && !it.tool_calls.length) {
+      if (it.text && !it.tool_calls?.length) {
         flush()
         blocks.push({ kind: 'text', text: it.text, ts: it.ts })
         continue
       }
       if (it.text) p.reasoning.push(it.text)
-      for (const c of it.tool_calls) {
+      for (const c of it.tool_calls ?? []) {
         const call = { id: c.id, name: c.name, args: c.args }
         byId.set(c.id, call)
         p.calls.push(call)
@@ -164,6 +165,7 @@ export function argSummary(name: string, args: string): string {
     if (d) return d.length > 120 ? `${d.slice(0, 120)}…` : d
     const v = a.cmd ?? a.command ?? a.stage ?? a.name ?? a.path ?? a.url ?? a.pattern ?? a.change
     if (typeof v === 'string') return v.length > 120 ? `${v.slice(0, 120)}…` : v
+    if (Array.isArray(a.argv)) return a.argv.join(' ').slice(0, 120)
     if (name === 'ask_user' && Array.isArray(a.cards)) return `${a.cards.length} 个问题`
   } catch { /* partial json */ }
   return ''
@@ -179,7 +181,15 @@ export function initialAnswer(q: ReproQuestion): string {
 /** dsh-style call outcome for the one-line tool row: running until a result arrives; failed when the result carries a kernel error code or a non-zero exit. */
 export function callOutcome(result?: string): 'running' | 'ok' | 'failed' {
   if (result === undefined) return 'running'
+  try {
+    const value = JSON.parse(result) as Record<string, unknown>
+    if (value.error || value.ok === false) return 'failed'
+    if (typeof value.verified === 'boolean') return value.verified ? 'ok' : 'failed'
+    if (value.outcome && value.outcome !== 'ok') return 'failed'
+  } catch { /* truncated or plain text: inspect the available prefix */ }
   const head = result.slice(0, 400)
+  if (/"verified"\s*:\s*false/.test(head)) return 'failed'
+  if (/"verified"\s*:\s*true/.test(head)) return 'ok'
   if (/^\s*(error|错误)\b|INFRA_BROKEN|REPEATED_(FAILING_)?CALL|"ok"\s*:\s*false|exit(_code| code)?["\s:=]+[1-9]/i.test(head)) return 'failed'
   return 'ok'
 }
@@ -199,6 +209,11 @@ export function callError(result?: string): string {
     const o = JSON.parse(result) as Record<string, unknown>
     const e = o.error as { code?: string; message?: string } | undefined
     if (e && (e.message || e.code)) return clip([e.code, e.message].filter(Boolean).join(': '))
+    if (typeof o.stderr_tail === 'string' && o.stderr_tail.trim()) return clip(o.stderr_tail)
+    if (o.verified === false && o.checks && typeof o.checks === 'object') {
+      const failed = Object.entries(o.checks).filter(([, passed]) => !passed).map(([name]) => name)
+      if (failed.length) return clip(`未通过验收：${failed.join('、')}`)
+    }
     if (typeof o.stderr === 'string' && o.stderr.trim()) return clip(o.stderr)
     if (typeof o.detail === 'string' && o.detail.trim()) return clip(o.detail)
   } catch { /* plain text result */ }

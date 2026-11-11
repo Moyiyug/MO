@@ -2,19 +2,114 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from typing import Literal
 
-from fastapi import APIRouter
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi import APIRouter, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .bundle import build_bundle
+from .contracts import VerificationTarget
+from .persistence import clean_text, read_verified_log
 from .service import ReproError, get_repro_service
+from .sources import SourceError
 
-router = APIRouter(prefix="/repro", tags=["repro"])
+class ReproRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def validate(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                fields = [{k: error[k] for k in ("loc", "type")} for error in exc.errors()]
+                return JSONResponse(status_code=422, content={"error": "INVALID_REQUEST",
+                                    "detail": "复现请求格式无效", "fields": fields})
+
+        return validate
 
 
-def _err(exc: ReproError, status: int = 400) -> JSONResponse:
-    code = 404 if exc.code == "RUN_NOT_FOUND" else (409 if exc.code in ("RUN_BUSY", "NOT_WAITING", "RUN_DONE", "RUN_STALE") else status)
-    return JSONResponse(status_code=code, content={"error": exc.code, "message": str(exc)})
+router = APIRouter(prefix="/repro", tags=["repro"], route_class=ReproRoute)
+
+
+class SourcePreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str | None = Field(None, min_length=1, max_length=4000)
+    repo_url: str | None = Field(None, min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def one_source(self):
+        if (self.path is None) == (self.repo_url is None):
+            raise ValueError("provide exactly one source")
+        return self
+
+
+class SourceImportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    manifest_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class CreateRunBody(BaseModel):
+    source_id: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
+    repo_url: str | None = Field(None, max_length=2000)
+    paper_ref: str | None = Field(None, max_length=2000)
+    notes: str = Field("", max_length=10000)
+    mode: Literal["reproduce", "diagnose"] = "reproduce"
+    notebook_id: str | None = None
+    verification_target: VerificationTarget | None = None
+
+
+class PlanBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_version: int = Field(ge=1)
+    plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class PlanResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    version: int
+    hash: str
+    source_id: str
+    source_manifest_hash: str
+    environment: dict
+    target: dict | None
+    authorization: dict
+    blockers: list[str]
+
+
+class SourceResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    preview_id: str | None = None
+    source_id: str | None = None
+    manifest_hash: str
+    display_name: str
+    entries: list[dict]
+    total_bytes: int
+
+
+class RunResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str
+    project_id: str
+    status: str
+    readonly: bool = False
+    plan: PlanResponse | None = None
+    preflight: dict | None = None
+
+
+def _err(exc: ReproError | SourceError, status: int = 400) -> JSONResponse:
+    if exc.code in {"RUN_NOT_FOUND", "SOURCE_NOT_FOUND"}:
+        status = 404
+    elif exc.code in {"RUN_BUSY", "NOT_WAITING", "RUN_DONE", "RUN_STALE", "PLAN_MISMATCH",
+                      "PLAN_NOT_APPROVED", "RECOVERY_UNSAFE", "SOURCE_CHANGED", "SOURCE_PREVIEW_INVALID",
+                      "WORKSPACE_ENV_UNAVAILABLE", "WORKSPACE_ENV_INCOMPATIBLE"}:
+        status = 409
+    return JSONResponse(status_code=status, content={"error": exc.code, "message": str(exc), "detail": str(exc)})
 
 
 @router.get("/runs")
@@ -51,18 +146,69 @@ def repair_workspace_root(body: dict):
     return {**result.to_dict(), "workspace_root": resolve().to_dict()}
 
 
-@router.post("/runs")
-async def create_run(body: dict):
+@router.post("/sources/preview", response_model=SourceResponse, response_model_exclude_none=True)
+async def preview_source(body: SourcePreviewBody):
     try:
-        run = await get_repro_service().create(
-            str(body.get("repo_url", "")), paper_ref=(body.get("paper_ref") or None), notes=str(body.get("notes") or ""),
-            mode=str(body.get("mode") or "reproduce"), notebook_id=body.get("notebook_id") or None)
+        sources = get_repro_service().sources()
+        if body.path is not None:
+            return await asyncio.to_thread(sources.preview, body.path)
+        return await asyncio.to_thread(sources.preview_https, body.repo_url)
+    except (ReproError, SourceError) as exc:
+        return _err(exc)
+
+
+@router.post("/sources/import", response_model=SourceResponse, response_model_exclude_none=True)
+async def import_source(body: SourceImportBody):
+    try:
+        return await asyncio.to_thread(get_repro_service().sources().import_source, body.preview_id, body.manifest_hash)
+    except (ReproError, SourceError) as exc:
+        return _err(exc)
+
+
+@router.post("/runs", response_model=RunResponse)
+async def create_run(body: CreateRunBody):
+    options = body.model_dump(exclude={"source_id", "repo_url"})
+    try:
+        svc = get_repro_service()
+        if body.source_id:
+            if body.repo_url:
+                return _err(ReproError("AMBIGUOUS_SOURCE", "请只提供一种复现来源"))
+            run = await svc.create_planned(body.source_id, **options)
+        else:
+            run = await svc.create(body.repo_url or "", **options)
+    except (ReproError, SourceError) as exc:
+        return _err(exc)
+    return run.to_dict(full=True)
+
+
+@router.post("/runs/{run_id}/plan/approve", response_model=RunResponse)
+async def approve_plan(run_id: str, body: PlanBinding):
+    try:
+        run = get_repro_service().approve(run_id, body.plan_version, body.plan_hash)
     except ReproError as exc:
         return _err(exc)
     return run.to_dict(full=True)
 
 
-@router.get("/runs/{run_id}")
+@router.post("/runs/{run_id}/plan/revise-environment", response_model=RunResponse)
+async def revise_environment(run_id: str, body: PlanBinding):
+    try:
+        run = await get_repro_service().revise_environment(run_id, body.plan_version, body.plan_hash)
+    except (ReproError, SourceError) as exc:
+        return _err(exc)
+    return run.to_dict(full=True)
+
+
+@router.post("/runs/{run_id}/execute", response_model=RunResponse)
+async def execute_plan(run_id: str, body: PlanBinding):
+    try:
+        run = await get_repro_service().execute(run_id, body.plan_version, body.plan_hash)
+    except ReproError as exc:
+        return _err(exc)
+    return run.to_dict(full=True)
+
+
+@router.get("/runs/{run_id}", response_model=RunResponse)
 def get_run(run_id: str):
     try:
         return get_repro_service().get(run_id).to_dict(full=True)
@@ -104,3 +250,38 @@ def report(run_id: str):
     if not run.report_md:
         return JSONResponse(status_code=404, content={"error": "NO_REPORT"})
     return PlainTextResponse(run.report_md, media_type="text/markdown; charset=utf-8")
+
+
+@router.get("/runs/{run_id}/bundle")
+def bundle(run_id: str):
+    svc = get_repro_service()
+    try:
+        run = svc.get(run_id)
+    except ReproError as exc:
+        return _err(exc)
+    plan = run.to_dict().get("plan")
+    source = None
+    if plan:
+        try:
+            source = svc.sources().get(plan["source_id"])
+        except (ReproError, SourceError):
+            pass
+        if source is not None and source["manifest_hash"] != plan["source_manifest_hash"]:
+            source = None
+    return Response(build_bundle(run, source), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="repro-{run_id}.zip"'})
+
+
+@router.get("/runs/{run_id}/steps/{step_id}/logs/{stream}", response_class=PlainTextResponse)
+def step_log(run_id: str, step_id: str, stream: Literal["stdout", "stderr"]):
+    try:
+        run = get_repro_service().get(run_id)
+    except ReproError as exc:
+        return _err(exc)
+    steps = run.to_dict(full=True).get("steps") or []
+    step = next((entry for entry in steps if entry["id"] == step_id), {})
+    ref = (step.get("logs") or {}).get(stream, {})
+    data = read_verified_log(run.workspace, step_id, stream, ref, 4 * 1024 * 1024)
+    if data is not None:
+        return PlainTextResponse(clean_text(data.decode("utf-8", "replace")))
+    return _err(ReproError("EVIDENCE_UNAVAILABLE", "日志不可用或校验失败"), status=404)

@@ -57,6 +57,6 @@ class BwrapBackend:
                 real = os.path.realpath(root)
                 args += ["--bind", real, real]
         # read-only: the ro root already covers /tmp
-        args += ["--chdir", os.path.realpath(policy.workspace_root), "--"]
+        args += ["--chdir", os.path.realpath(policy.execution_cwd or policy.workspace_root), "--"]
         return ConfinedArgv(args + list(argv), "full", DENIALS, RUNNER_RULES, self.name,
                             {"TMPDIR": "/tmp"})

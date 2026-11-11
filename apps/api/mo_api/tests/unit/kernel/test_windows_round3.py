@@ -106,6 +106,6 @@ def test_workspace_root_reads_repo_dotenv_only_when_env_lacks_key(tmp_path, monk
     W.reset_cache()
     try:
         info = W.resolve(windows=False)
-        assert str(tmp_path / "from-dotenv") in str(info.root if hasattr(info, "root") else info)
+        assert info.effective == str((tmp_path / "from-dotenv").resolve())
     finally:
         W.reset_cache()

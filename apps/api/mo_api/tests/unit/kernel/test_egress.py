@@ -79,4 +79,6 @@ async def test_bash_egress_denial_escalates_once(tmp_path):
         await proxy.close()
         srv.close()
     assert len(asked) == 1 and asked[0].detail["network"] == ["127.0.0.1"]
-    assert out["stdout"] == "hello" and "network_blocked" not in out
+    # PowerShell's output pipeline appends a newline; the runner now preserves it
+    # as evidence instead of stripping both ends of all command output.
+    assert out["stdout"].rstrip("\r\n") == "hello" and "network_blocked" not in out

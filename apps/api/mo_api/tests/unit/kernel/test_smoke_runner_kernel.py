@@ -1,5 +1,7 @@
 """Task smoke-test commands run through the kernel sandbox + UI approvals when the kernel is on."""
 
+import sys
+
 import pytest
 
 from mo_api.adapters.sandbox import runner as legacy
@@ -41,6 +43,10 @@ async def test_unlisted_host_needs_approval_and_rejection_blocks(run, monkeypatc
 async def test_kernel_runs_confined_or_fails_closed(run, monkeypatch):
     monkeypatch.setenv("MO_AGENT_KERNEL", "on")
     from mo_api.kernel.sandbox.seam import default_provider
+
+    # Exercise the real interpreter, not Windows' non-runnable python3 Store alias.
+    which = legacy.shutil.which
+    monkeypatch.setattr(legacy.shutil, "which", lambda name: sys.executable if name == "python3" else which(name))
 
     r, wd = run
     res = await r.run("python3 --version", wd)

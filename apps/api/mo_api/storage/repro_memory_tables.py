@@ -116,3 +116,15 @@ class SessionIndexTable(SQLModel, table=True):
     compacted_until_message_id: str | None = None
     last_message_at: datetime | None = Field(default=None, sa_column=Column(UTCDateTime(), nullable=True))
     updated_at: datetime = _ts()
+
+class ReproCheckpointTable(SQLModel, table=True):
+    """Durable public projection and execution ownership for each attempt."""
+
+    __tablename__ = "repro_checkpoints"
+    run_id: str = Field(primary_key=True, foreign_key="repro_runs.id")
+    snapshot: dict = Field(sa_column=Column(JSON, nullable=False))
+    reports: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    plan_hash: str | None = None
+    owner: str | None = None
+    heartbeat: float | None = None
+    checkpoint: str = "created"

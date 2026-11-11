@@ -4,6 +4,8 @@
 
 ## 零、P1 缺陷（优先于新功能修复）
 
+2026-11-11 局部更新：本地复现已有来源快照、预检与版本审批、结构化执行、目标证据核验、持久历史、受控的未开始工具恢复、环境修订与资料包。当前边界和实测见 [MO_Repro](context/MO_Repro.md)、[本轮验收](testing/2026-11-11-repro-development.md)。仍待补：安装器求解/wheel 可用性、CPU ML 与 GPU 实测、真实论文指标、已执行训练的通用断点恢复、Git 获取字节硬限额。不要把本地示例成功写成普遍支持所有论文仓库。
+
 来源：`docs/research/2026-10-21-agent-product-architecture-reference.md` 第 43–46 行（讨论优先级，已在 `6ffa94f` 代码上核对）。每项的分步开发文档见 `docs/dev/p1-next4/`。**状态：已全部修复**（P1-1~3 `a71f7e5`，P1-4 `bf2e9ad`），下列仅留作记录。
 
 - **P1-1 降级结论正文不同步**：`runtime._prepare_content` 在 claim 无证据时把 label 改为 `pending`，但返回的正文不变，`ConversationMessage` 也不保存 claim 标签，用户看不到结论已降级。→ `docs/dev/p1-next4/P1-1-pending-claim-visibility.md`
@@ -60,7 +62,7 @@
 | 22 | **研究报告废话太多、有效信息不足** | 部分：`299d617`（Phase B WIP 去套话/定向重写）已在 master，未完成；仍待讨论 |
 | — | **主对话 / 开题缓存**：DSH 对齐后加权约 95%+；首轮与大纲尾部仍弱（见 11、12） | 基本达标：内核 e2e r7 除报告外各流程高命中（`8519613`）；报告大纲尾部见 12 |
 | — | **认证与部署** | **仍延后**（Postgres 选项随部署做，见数据库计划） |
-| — | **新内核默认开启** | 待做：`MO_AGENT_KERNEL` 仍默认关，已定为下一步（R0） |
+| — | **新内核默认开启** | 已实现；2026-11-11 核对 `kernel/flags.py` 默认 `on`，显式 `MO_AGENT_KERNEL=0` 回退旧路径 |
 
 已修复不再列入：报告模板句、意图判断、失败任务恢复额度、Key 与网页搜索并发、前端研究计时乱序等（分支 `fix/known-issues-1023`）。
 

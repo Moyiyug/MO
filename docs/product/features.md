@@ -116,11 +116,11 @@ MO 是面向科研学习者的研究助手：把论文、代码仓库、网页�
 
 ## 10. 复现智能体（repro）
 
-- **用户能做什么**：给一个仓库/论文，选「复现」或「诊断」模式。智能体按 intake → plan → probe → setup → smoke → experiment → compare → report 推进，在沙箱里装依赖、跑命令、对比论文数字，最后给出诚实结论（reproduced / partially_reproduced / diagnosed 等，缩减规模的运行会如实降级）。过程中可能弹出问题卡（回答可记成项目事实或用户偏好）、规模缩减卡（预计 ≥900 秒的运行）、命令/网络审批卡。
-- **界面**：`/repro`（`ReproHome`）、`/repro/:runId`（`ReproWorkbench`：时间线 / 日志 / 问题与审批卡）。
-- **后端**：`/repro/runs`（创建、列表、详情、answers、continue、cancel、report）；`mo_api/repro/`（`flow.py` 阶段、`tools.py`、`planner.py`、`probe.py`、`compare.py`、`service.py`）；表结构为迁移 0017。开关 `MO_REPRO_LONG_RUN_S`（默认 900）。依赖内核沙箱与审批。
-- **状态**：Beta。真实仓库 e2e 共 6 批，已修复：重复调用死循环、诊断预算、瞬时模型错误重试、cwd/相对路径、后台启动被拒并重问规模等。
-- **限制**：诊断模式在大仓库上费用偏高（stable-diffusion 一次 ¥0.25–0.56）；需要 GPU 的项目只能缩减规模；后台启动的进程会被沙箱 pid 命名空间杀掉，所以已禁止后台运行（见实测文档）。
+- **用户能做什么**：预览 HTTPS 仓库或服务主机普通目录，复制为来源快照；审阅环境、目标、命令与预算后批准，再显式执行。支持 README 示例和测试目标；安装、下载与额外命令单独审批。模型手填数值、无关 exit 0、超时和错误设置不能作为目标验证成功的证据。
+- **界面**：`/repro`（来源与目标）、`/repro/:runId`（计划 / 步骤与日志 / 问题与审批 / 结果）。可点击实测值定位日志、下载资料包；服务重启后历史报告仍可读。示例通过标为“示例已验证”，不代表完整论文复现。
+- **后端**：`/repro/sources/*`、`/repro/runs/*`，包括计划批准、显式执行、工作区虚拟环境计划修订、证据日志与 bundle。`mo_api/repro/`；迁移 0017 + 0020，开关 `MO_REPRO_LONG_RUN_S`（默认 900），复用内核沙箱与审批。
+- **状态**：Beta。2026-11-11 当前实现与验收分别见 [MO_Repro](../context/MO_Repro.md) 和 [本轮验证](../testing/2026-11-11-repro-development.md)；历史批次不累计成当前通过率。
+- **限制**：依赖解析是静态预检；真实安装、CPU ML/GPU 训练与论文指标仍需各自验收。恢复只覆盖可确认未开始工具的执行权，未知命令状态不自动重跑。缺硬件或资源应受阻；缩减规模不能当作原目标匹配。
 
 ## 11. 长期记忆与会话压缩
 
@@ -162,7 +162,7 @@ MO 是面向科研学习者的研究助手：把论文、代码仓库、网页�
 
 ## 14. 数据与存储
 
-- SQLite（`DATABASE_URL=sqlite:///./runtime/mo.db`），启动时自动升级（`DB_AUTO_UPGRADE=true`），迁移链到 0019；`busy_timeout`。
+- SQLite（`DATABASE_URL=sqlite:///./runtime/mo.db`），启动时自动升级（`DB_AUTO_UPGRADE=true`），迁移链到 0020；`busy_timeout`。
 - 每日备份：每 6 小时检查一次，每个 UTC 日最多一份 `VACUUM INTO` 快照，默认保留 7 份（`db_backup_keep`），目录默认在数据库旁边的 `backups/`（`db_backup_dir`）。
 - 运行目录 `runtime/`：检查点库、Chroma/论文索引、记忆冻结快照 `runtime/memory_snapshots/`、密钥 `runtime/secrets/`，都不入库。
 - 演示：`DEMO_MODE=false`，`POST /api/demo/seed` 可灌入演示数据。

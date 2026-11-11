@@ -42,7 +42,7 @@ class DockerBackend:
         root = os.path.realpath(policy.workspace_root)
         rw = "rw" if policy.mode == "workspace-write" else "ro"
         args = [self.binary or "docker", "run", "--rm", "-i", "--read-only", "--tmpfs", "/tmp",
-                "-v", f"{root}:{root}:{rw}", "-w", root]
+                "-v", f"{root}:{root}:{rw}", "-w", os.path.realpath(policy.execution_cwd or root)]
         for extra in policy.extra_writable_roots if policy.mode == "workspace-write" else ():
             real = os.path.realpath(extra)
             args += ["-v", f"{real}:{real}:rw"]

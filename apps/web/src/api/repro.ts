@@ -1,11 +1,45 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { api } from './client'
+import { api, getApiBaseUrl } from './client'
 
 export type ReproStatus =
   | 'pending' | 'preparing' | 'running' | 'needs_user' | 'blocked' | 'done' | 'failed' | 'cancelled' | 'stale'
+  | 'awaiting_approval' | 'approved' | 'interrupted'
+
+export interface ReproSourcePreview {
+  preview_id: string; display_name: string; manifest_hash: string; total_bytes: number
+  entry_count?: number; excluded_count?: number; commit?: string | null
+  entries: { path: string; type: 'directory' | 'file'; size?: number; sha256?: string }[]
+}
+export interface ReproSourceSnapshot extends Omit<ReproSourcePreview, 'preview_id'> { source_id: string }
+export interface ReproPlan {
+  version: number; hash: string; source_id?: string; source_manifest_hash?: string
+  target?: ReproVerificationTarget | null
+  authorization: Record<string, unknown>
+  environment?: {
+    python?: { executable: string; version: string } | null
+    os?: { system?: string; arch?: string }
+    profile?: { id?: string; unsupported?: string[] } | null
+    unsupported?: string[]
+    dependencies?: { resolution_status?: string; requirements?: { name: string; specifier?: string }[]; unresolved?: { reason?: string; code?: string; source?: string }[] }
+  }
+  source_commit?: string | null
+  blockers: string[]
+  scope?: string
+  limitations?: string[]
+}
 
 export interface ReproOption { value: string; label: string }
+export interface ReproLogRef { path: string; sha256: string }
+export interface ReproObservation {
+  id: string; metric: string; value: number; unit: 'number' | 'percent'; step_id: string
+  line: number; text: string; stream: 'stdout'; log: ReproLogRef
+}
+export type ReproVerificationTarget = ({ cmd: string; argv?: never } | { cmd?: never; argv: string[] }) & {
+  kind: 'readme_example' | 'test_suite'; description: string; source_ref: string; source_files: string[]; cwd?: string
+  expected_exit_code?: number; setting?: string | null
+  metrics?: { name: string; value: number; tolerance?: number; unit?: 'number' | 'percent'; stdout_line?: number | null }[]; stdout_regex?: string
+}
 export interface ReproQuestion {
   id: string
   kind: 'choice' | 'text' | 'path' | 'secret' | 'confirm' | 'scale'
@@ -33,6 +67,11 @@ export interface ReproStep {
   verified?: boolean
   checks?: Record<string, boolean>
   metrics?: Record<string, number>
+  observations?: ReproObservation[]
+  logs?: Record<'stdout' | 'stderr', ReproLogRef>
+  target_checks?: Record<string, boolean>
+  cwd?: string
+  argv?: string[] | null
   tail?: string
   diagnosis?: ReproDiagnosis
   started: number
@@ -51,13 +90,14 @@ export interface ReproDiagnosis {
 export type ReproTimelineItem =
   | { type: 'stage'; stage: string; stage_zh: string; note: string; ts: number }
   | { type: 'note'; kind: string; text: string; ts: number }
-  | { type: 'assistant'; text: string; reasoning?: string; tool_calls: { id: string; name: string; args: string }[]; ts: number }
+  | { type: 'assistant'; text: string; reasoning?: string; tool_calls?: { id: string; name: string; args: string }[]; ts: number }
   | { type: 'tool'; call_id: string; name: string | null; result: string; ts: number }
   | { type: 'approval'; approval_id: string; reason: string; tool: string; ts: number }
   | { type: 'approval_decided'; approval_id: string; outcome: string; ts: number }
 
 export interface ReproComparisonRow {
   metric: string; paper: number | null; ours: number | null; delta: number | null; within_tol: boolean | null; setting?: string | null
+  observation_id?: string | null; evidence?: ReproObservation | null; unit?: string; note?: string
 }
 export interface ReproRun {
   id: string
@@ -85,6 +125,13 @@ export interface ReproRun {
   error?: string | null
   last_text?: string | null
   readonly?: boolean
+  recoverable?: boolean
+  can_revise_environment?: boolean
+  plan?: ReproPlan | null
+  attempt?: number
+  preflight?: Record<string, unknown>
+  unavailable_evidence?: string[]
+  evidence_notice?: string
   steps?: ReproStep[]
   timeline?: ReproTimelineItem[]
   questions?: ReproQuestion[]
@@ -95,6 +142,8 @@ export interface ReproRun {
   summary?: string | null
   report_md?: string | null
   loaded_skills?: string[]
+  verification_target?: ReproVerificationTarget | null
+  verification?: { target_verified?: boolean; kind?: string; description?: string; source_ref?: string; step_id?: string | null; reason?: string | null }
 }
 
 export const reproKeys = {
@@ -121,12 +170,22 @@ export function useReproRun(id: string | undefined) {
   })
 }
 
-export interface CreateReproInput { repo_url: string; paper_ref?: string; notes?: string; mode: 'reproduce' | 'diagnose' }
+export interface CreateReproInput { repo_url?: string; source_id?: string; paper_ref?: string; notes?: string; mode: 'reproduce' | 'diagnose'; verification_target?: ReproVerificationTarget }
+
+export function usePreviewReproSource() {
+  return useMutation({ mutationFn: (input: { path: string } | { repo_url: string }) =>
+    api<ReproSourcePreview>('/repro/sources/preview', { method: 'POST', body: JSON.stringify(input) }, undefined, 120_000) })
+}
+
+export function useImportReproSource() {
+  return useMutation({ mutationFn: (input: { preview_id: string; manifest_hash: string }) =>
+    api<ReproSourceSnapshot>('/repro/sources/import', { method: 'POST', body: JSON.stringify(input) }, undefined, 120_000) })
+}
 
 export function useCreateRepro() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (input: CreateReproInput) => api<ReproRun>('/repro/runs', { method: 'POST', body: JSON.stringify(input) }),
+    mutationFn: (input: CreateReproInput) => api<ReproRun>('/repro/runs', { method: 'POST', body: JSON.stringify(input) }, undefined, 120_000),
     onSuccess: (run) => {
       client.setQueryData(reproKeys.run(run.id), run)
       void client.invalidateQueries({ queryKey: reproKeys.list() })
@@ -156,6 +215,23 @@ export function useContinueRepro() {
 
 export function useCancelRepro() {
   return useRunAction<null>((id) => `/repro/runs/${encodeURIComponent(id)}/cancel`, () => ({}))
+}
+
+export interface ReproPlanDecision { plan_version: number; plan_hash: string }
+export function useApproveReproPlan() {
+  return useRunAction<ReproPlanDecision>((id) => `/repro/runs/${encodeURIComponent(id)}/plan/approve`, (input) => input)
+}
+export function useExecuteRepro() {
+  return useRunAction<ReproPlanDecision>((id) => `/repro/runs/${encodeURIComponent(id)}/execute`, (input) => input)
+}
+export function useReviseReproEnvironment() {
+  return useRunAction<ReproPlanDecision>((id) => `/repro/runs/${encodeURIComponent(id)}/plan/revise-environment`, (input) => input)
+}
+export function reproBundleUrl(id: string) {
+  return `${getApiBaseUrl()}/repro/runs/${encodeURIComponent(id)}/bundle`
+}
+export function reproLogUrl(id: string, step: string, stream = 'stdout') {
+  return `${getApiBaseUrl()}/repro/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(step)}/logs/${encodeURIComponent(stream)}`
 }
 
 export interface RootRepairResult { ok: boolean; root: string; message: string; backup?: string | null; rolled_back?: boolean; steps?: { step: string; cmd: string; exit: number | null; output: string }[] }

@@ -14,6 +14,8 @@
 
 ## 1. 技术与路由
 
+2026-11-11 复现实验：`/repro` 支持 Git/服务主机目录预览、导入生成计划，`/repro/:runId` 先显示来源、环境、目标命令、检查条件和预算，再分别提供批准与执行。服务端返回 `can_revise_environment` 时可用工作区虚拟环境生成新版计划，仍需重新批准。详情区分退出状态、验证结果、目标等级；数值关联执行步骤与完整日志；历史记录可读，证据缺失显示提示。Markdown 使用 `SafeMarkdown`。接口与范围见 [MO_Repro](MO_Repro.md)，本轮桌面/窄屏验收见 [验证记录](../testing/2026-11-11-repro-development.md)。
+
 React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/routePaths.ts`；TanStack Query v5 + Zustand；Tailwind CSS v4（`@theme inline` 在 `src/index.css`）+ Radix primitives；`@xyflow/react` + elkjs（工作流、调用路径流程图）；mermaid（调用路径导出）；`react-markdown` + `remark-gfm` + `remark-cjk-friendly` + `rehype-sanitize`；`motion`；`sonner` toast。
 
 配置：`apps/web/.env` 的 `VITE_API_BASE_URL` 是浏览器可访问的 API origin，不带 `/api` 或尾斜杠；Vite 没有 API proxy，改环境文件后要重启 dev server 或重新 build。`api/client.ts` REST 超时默认 10 秒（`DEFAULT_API_TIMEOUT_MS`），长动作（如引导学习）单独放宽，SSE 独立处理。

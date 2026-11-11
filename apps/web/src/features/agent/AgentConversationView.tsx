@@ -24,7 +24,8 @@ import { ApprovalCard } from './components/ApprovalCard'
 import { ApprovalModal } from './components/ApprovalModal'
 import { MessageTimeline } from './components/MessageTimeline'
 import { ThinkingLevelPicker } from './components/ThinkingLevelPicker'
-import { ConversationMemoryStatus, useConversationMemoryLayer } from './memory/useConversationMemoryLayer'
+import { useConversationMemoryLayer } from './memory/useConversationMemoryLayer'
+import { ConversationMemoryStatus } from './memory/ConversationMemoryStatus'
 
 function parseCursor(cursor: string | null): number | undefined {
   if (cursor === null || !/^\d+$/.test(cursor)) return undefined

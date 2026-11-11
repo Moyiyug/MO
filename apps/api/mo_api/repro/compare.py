@@ -10,7 +10,9 @@ METRIC_WORDS = r"(acc(?:uracy)?|top-?1|top-?5|f1|bleu|rouge(?:-l)?|map|miou|iou|
                r"precision|recall|rmse|mae|mse|r2|em|exact match|wer|cer|fid|准确率|召回率)"
 _ROW = re.compile(r"^\s*\|(.+)\|\s*$")
 _NUM = re.compile(r"^-?\d+(?:\.\d+)?%?$")
-_INLINE = re.compile(METRIC_WORDS + r"[^\n\d]{0,25}?(-?\d+(?:\.\d+)?)\s*(%)?", re.I)
+_INLINE = re.compile(r"(?<![\w.])" + METRIC_WORDS + r"(?![\w.])"
+                     r"(?:\s*[:=：]\s*|\s+(?:(?:was|is|of|at|为|达到)\s*)?)"
+                     r"(-?\d+(?:\.\d+)?)(?!\w|[.,]\d)\s*(%)?", re.I)
 
 
 def _tables(text: str) -> list[list[list[str]]]:
@@ -43,7 +45,7 @@ def numbers_from_text(text: str, source: str, hint: str = "") -> list[dict]:
                     if not re.search(METRIC_WORDS, metric, re.I) and not re.search(METRIC_WORDS, " ".join(header), re.I):
                         continue
                     claims.append({"table": " | ".join(header)[:120], "setting": row[0][:80], "metric": metric[:40],
-                                   "value": float(cell.rstrip("%").replace(",", "")), "percent": cell.endswith("%"),
+                                   "value": float(cell.rstrip("%").replace(",", "")), "percent": cell.endswith("%") or "%" in metric,
                                    "source": source})
     for m in _INLINE.finditer(text):
         line_start = text.rfind("\n", 0, m.start()) + 1
@@ -78,7 +80,9 @@ def compare(rows: list[dict], scale_note: str | None = None) -> dict:
         paper, ours = r.get("paper"), r.get("ours")
         tol = r.get("tolerance")
         row = {"metric": r.get("metric"), "paper": paper, "ours": ours, "setting": r.get("setting")}
-        if paper is None or ours is None:
+        if scale_note:
+            row.update(delta=None, rel_delta=None, within_tol=None, note="缩小规模运行，数值不可直接对比")
+        elif paper is None or ours is None:
             row.update(delta=None, rel_delta=None, within_tol=None, note="缺少一侧数值，无法对比")
         else:
             delta = float(ours) - float(paper)

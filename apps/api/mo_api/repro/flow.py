@@ -44,6 +44,10 @@ class Evidence:
     verified: bool
     checks: dict[str, Any] = field(default_factory=dict)
     metrics: dict[str, float] = field(default_factory=dict)
+    step_id: str | None = None
+    logs: dict = field(default_factory=dict)
+    observations: list[dict] = field(default_factory=list)
+    target_checks: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -93,14 +97,21 @@ class Flow:
     def verified_in(self, stages: tuple[str, ...]) -> bool:
         return any(e.verified and e.stage in stages for e in self.evidence)
 
-    def judge(self, claimed: str, *, scaled: bool = False, off_tolerance: bool = False) -> tuple[str, str | None]:
+    def judge(self, claimed: str, *, scaled: bool = False, off_tolerance: bool = False,
+              target_verified: bool = False, target_reason: str | None = None,
+              evidence: list[Evidence] | None = None) -> tuple[str, str | None]:
         """Return (verdict, downgrade_reason). Evidence caps what the model may claim."""
         if claimed not in VERDICTS:
             raise FlowError(f"verdict must be one of {', '.join(VERDICTS)}")
         if self.mode == "diagnose":
             return ("diagnosed", None if claimed == "diagnosed" else "diagnose 模式的结论只能是 diagnosed")
-        exp = self.verified_in(("experiment",))
-        smoke = self.verified_in(("smoke", "setup"))
+        recorded = self.evidence if evidence is None else evidence
+        def meaningful(stages):
+            return any(e.verified and e.stage in stages and
+                       (e.metrics or e.checks.get("regex") or e.target_checks.get("target:assertion"))
+                       for e in recorded)
+        exp = target_verified or meaningful(("experiment",))
+        smoke = meaningful(("smoke", "setup"))
         if claimed == "reproduced" and not exp:
             if smoke:
                 return "partially_reproduced", "没有通过验证的实验步骤（只有冒烟测试），降级为部分复现"
@@ -109,6 +120,8 @@ class Flow:
             return "partially_reproduced", "缩小了规模/配置运行，原始设定下的数值没有被复现，只能算部分复现"
         if claimed == "reproduced" and off_tolerance:
             return "partially_reproduced", "有指标超出容差，只能算部分复现"
+        if claimed == "reproduced" and not target_verified:
+            return "partially_reproduced", target_reason or "尚未固定并验证验收目标，不能判定完整复现"
         if claimed == "partially_reproduced" and not (exp or smoke):
             return "not_reproduced", "没有任何通过验证的运行证据，不能判定为部分复现"
         return claimed, None

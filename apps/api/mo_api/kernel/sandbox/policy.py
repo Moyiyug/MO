@@ -27,6 +27,8 @@ class SandboxPolicy:
     workspace_root: str
     extra_writable_roots: tuple[str, ...] = ()
     session_id: str | None = None
+    # Execution location is independent of the filesystem permission grant.
+    execution_cwd: str | None = None
 
     @property
     def confined(self) -> bool:
@@ -35,6 +37,11 @@ class SandboxPolicy:
     def validate(self) -> None:
         if not os.path.isabs(self.workspace_root):
             raise ValueError("workspace_root must be absolute")
+        if self.execution_cwd is not None:
+            root = os.path.normcase(os.path.realpath(self.workspace_root))
+            cwd = os.path.normcase(os.path.realpath(self.execution_cwd))
+            if not os.path.isabs(self.execution_cwd) or os.path.commonpath((root, cwd)) != root:
+                raise ValueError("execution_cwd must resolve inside the workspace root")
         for root in self.extra_writable_roots:
             if not os.path.isabs(root) or os.path.islink(root) or not os.path.isdir(root):
                 raise ValueError(f"extra writable root must be an existing real directory: {root}")

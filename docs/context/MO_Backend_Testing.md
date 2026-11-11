@@ -2,6 +2,10 @@
 
 > 2026-10-21 校准（命令与存量失败）。默认验证不调用真实模型、不克隆外部仓库、不污染业务 runtime。测试通过数必须附本次命令与范围；历史计数见 DevPlan/Process，不作为当前验收。
 
+> 2026-11-11 补充：复现实验当前代码/命令/结果见 [本轮验证记录](../testing/2026-11-11-repro-development.md)。下方 10-22 失败清单是历史基线，不能代替当前分支的实际结果。本轮不安装依赖，真实模型仅在用户明确授权的固定样本、独立测试数据库与有限预算下调用。`scripts/kernel/verify_repro_local.py` 要求 `--live --source --output`，默认不调用；每例最多 24 次模型响应、估算 $0.05 和 210 秒。Windows 使用单独的用户目录工作区，位置写入输出证据。
+
+上一轮在未修改的 `8be80bc` checkout 对照发现的 9 个失败是历史记录。11-11 后续合并验收已用 UTF-8 运行、固定 lens 夹具 LF 换行、修复前端组件导出，并补上 slot 离线重放的直接 embedder 隔离；当前结果见 [合并验收记录](../testing/2026-11-11-master-merge-validation.md)。旧清单不能用于豁免未对照的新失败。新增迁移时同步所有 head 断言，固定历史迁移的断言保持原版本。
+
 ## 1. 命令与收集范围
 
 仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`）。按需逐级扩大范围。**CI 分钟已用完**，`.github/workflows/ci.yml` 仍在，但推送后不能指望它把关，所以快速层和全量都要在本地跑：

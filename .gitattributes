@@ -1,0 +1,2 @@
+# Evaluation manifests hash exact bytes; keep their public fixtures identical on Windows and POSIX.
+/fixtures/lens/** text eol=lf

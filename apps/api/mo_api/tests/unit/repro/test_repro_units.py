@@ -65,8 +65,10 @@ def test_dep_resolve_platform_layout(repo):
     win = planner.resolve(repo, python="3.12", os_name="windows", has_gpu=False)
     lin = planner.resolve(repo, python="3.12", os_name="linux", has_gpu=False)
     assert win["venv_python"].endswith(r"Scripts\python.exe") and lin["venv_python"] == ".venv/bin/python"
-    assert any("whl/cpu" in s for s in lin["lock_plan"])
-    assert {c["pkg"] for c in lin["conflicts"]} >= {"numpy", "torch"}
+    assert lin["environment"]["resolution_status"] == "unchecked"
+    assert lin["environment"]["package_indexes"] == []
+    assert lin["conflicts"] == []
+    assert lin["profile"]["id"] == "python-ml-cpu" and lin["profile"]["unsupported"]
     assert win["windows_risks"] and not lin["windows_risks"]
     assert lin["python_wanted"] == "3.9"
 
@@ -87,11 +89,12 @@ def test_flow_requires_evidence_and_downgrades():
         f.enter("experiment")  # no verified smoke yet
     assert "scale-down" in f.enter("smoke")
     assert f.judge("reproduced") == ("not_reproduced", f.judge("reproduced")[1])
-    f.record(Evidence("smoke", "python -c 1", 0, True))
+    f.record(Evidence("smoke", "python smoke.py", 0, True, {"regex": True}))
     assert f.judge("reproduced")[0] == "partially_reproduced"
     f.enter("experiment")
     f.record(Evidence("experiment", "python train.py", 0, True, metrics={"acc": 0.9}))
-    assert f.judge("reproduced") == ("reproduced", None)
+    assert f.judge("reproduced")[0] == "partially_reproduced"
+    assert f.judge("reproduced", target_verified=True) == ("reproduced", None)
     with pytest.raises(FlowError):
         Flow().enter("experiment")
 
@@ -108,13 +111,17 @@ def test_numbers_and_compare(repo):
     claims = compare.readme_numbers(repo, "accuracy ours")
     vals = {(c["metric"], c["value"]) for c in claims}
     assert ("Accuracy", 92.3) in vals and ("F1", 0.88) in vals
-    out = compare.compare([{"metric": "Accuracy", "paper": 92.3, "ours": 91.0},
+    sample = [{"metric": "Accuracy", "paper": 92.3, "ours": 91.0},
                            {"metric": "F1", "paper": 0.88, "ours": 0.5, "higher_is_better": True},
-                           {"metric": "x", "paper": 1.0}], scale_note="1 epoch")
+                           {"metric": "x", "paper": 1.0}]
+    out = compare.compare(sample)
     rows = {r["metric"]: r for r in out["rows"]}
     assert rows["Accuracy"]["within_tol"] is True and rows["F1"]["within_tol"] is False
     assert rows["F1"]["direction"] == "worse" and rows["x"]["within_tol"] is None
-    assert out["comparable"] is False and "1/2" in out["summary"]
+    assert out["comparable"] is True and "1/2" in out["summary"]
+    scaled = compare.compare(sample, scale_note="1 epoch")
+    assert scaled["comparable"] is False and scaled["compared"] == 0
+    assert all(r["within_tol"] is None for r in scaled["rows"])
 
 
 def test_credentials_memory_and_redact():
@@ -142,8 +149,8 @@ def test_judge_downgrades_scaled_or_off_tolerance():
     from mo_api.repro.flow import Evidence, Flow
 
     f = Flow(mode="reproduce", os_name="linux", has_gpu=False)
-    f.evidence.append(Evidence(stage="experiment", cmd="python train.py", exit_code=0, verified=True))
-    assert f.judge("reproduced") == ("reproduced", None)
+    f.evidence.append(Evidence(stage="experiment", cmd="python train.py", exit_code=0, verified=True, metrics={"acc": .9}))
+    assert f.judge("reproduced", target_verified=True) == ("reproduced", None)
     assert f.judge("reproduced", scaled=True)[0] == "partially_reproduced"
     assert f.judge("reproduced", off_tolerance=True)[0] == "partially_reproduced"
 
@@ -169,21 +176,22 @@ def test_run_and_verify_anchors_leading_cd_at_repo_root(tmp_path, monkeypatch):
     seen = []
 
     async def fake_bash(ctx, args):
-        seen.append(args.command)
+        seen.append((args.command, args.cwd))
         return {"outcome": "failed", "exit_code": 1, "stdout": "",
                 "stderr": "FileNotFoundError: [Errno 2] No such file or directory: '../data/cora/cora.content'"}
 
     monkeypatch.setattr(T, "bash_handler", fake_bash)
     steps = []
     run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="experiment", record=lambda e: None),
-                          begin_step=lambda *a: steps.append(a) or {}, end_step=lambda *a, **k: None)
+                          begin_step=lambda *a: steps.append(a) or {}, end_step=lambda *a, **k: None,
+                          _db_step=lambda step: None, _db_run=lambda: None)
     ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c1", session_id="s")
     (tmp_path / "sub").mkdir()
     out = asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="cd sub && python x.py", cwd="sub")))
-    assert seen[-1] == "cd sub && python x.py"  # not "cd 'sub' && cd sub && ..."
+    assert seen[-1] == ("cd sub && python x.py", ".")
     assert any("忽略 cwd" in n for n in out["notes"])
     out = asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="python x.py", cwd="sub")))
-    assert seen[-1] == "cd 'sub' && python x.py" and any("相对路径" in n for n in out["notes"])
+    assert seen[-1] == ("python x.py", "sub") and any("相对路径" in n for n in out["notes"])
     with pytest.raises(ToolError):
         asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="python x.py", cwd="nope")))
 
@@ -205,7 +213,7 @@ def test_long_run_requires_scale_card(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "bash_handler", fake_bash)
     run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="experiment", record=lambda e: None),
                           begin_step=lambda *a: {}, end_step=lambda *a, **k: None, ask=lambda cards: None,
-                          _scale_asked=False, _need_scale_card=False)
+                          _scale_asked=False, _need_scale_card=False, _db_step=lambda step: None, _db_run=lambda: None)
     ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c", session_id="s")
     rv = lambda **k: asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="python train.py", **k)))
     with pytest.raises(ToolError) as e:  # estimate over the per-call limit: ask first
@@ -242,7 +250,8 @@ def test_relative_path_hint_for_unquoted_error_and_cmd_cd(tmp_path, monkeypatch)
 
     monkeypatch.setattr(T, "bash_handler", fake_bash)
     run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="smoke", record=lambda e: None),
-                          begin_step=lambda *a: {}, end_step=lambda *a, **k: None)
+                          begin_step=lambda *a: {}, end_step=lambda *a, **k: None,
+                          _db_step=lambda step: None, _db_run=lambda: None)
     ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c1", session_id="s")
     (tmp_path / "runs" / "smoke").mkdir(parents=True)
     out = asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="cd runs/smoke && python ../../train.py")))
@@ -273,7 +282,7 @@ def test_background_launch_rejected_and_timeout_reasks(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "bash_handler", fake_bash)
     run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="experiment", record=lambda e: None),
                           begin_step=lambda *a: {}, end_step=lambda *a, **k: None,
-                          _scale_asked=True, _need_scale_card=False)
+                          _scale_asked=True, _need_scale_card=False, _db_step=lambda step: None, _db_run=lambda: None)
     ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c", session_id="s")
     rv = lambda cmd, **k: asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd=cmd, **k)))
     with pytest.raises(ToolError) as e:

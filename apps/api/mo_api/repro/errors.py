@@ -8,7 +8,8 @@ from dataclasses import dataclass
 
 CATEGORIES = ("dep_conflict", "missing_pkg", "cuda_driver_mismatch", "no_gpu", "oom", "missing_data",
               "missing_weights", "auth_required", "path_encoding", "toolchain_missing",
-              "readme_outdated", "network", "permission_denied", "python_version", "timeout", "unknown")
+              "readme_outdated", "network", "permission_denied", "python_version", "timeout",
+              "distribution_unavailable", "build_failed", "unknown")
 
 
 @dataclass(frozen=True)
@@ -43,8 +44,7 @@ RULES: tuple[Rule, ...] = (
               r"Unable to allocate [\d.]+ ?[GM]iB)",
        ("减小 batch_size / 序列长度 / 模型尺寸", "low", "还原参数")),
     _r("python_version", r"(requires a different Python|Requires-Python|SyntaxError: .*(match|walrus)|"
-                         r"No matching distribution found for .*python_version|"
-                         r"Could not find a version that satisfies the requirement (torch|tensorflow)\b)",
+                         r"No matching distribution found for .*python_version)",
        ("用 uv 创建与 README 要求一致的 Python 版本 venv（uv venv -p 3.10）", "low", "删除 .venv 重建")),
     _r("dep_conflict", r"(ResolutionImpossible|conflicting dependencies|Cannot install .* because these package versions have conflicting|"
                        r"pip's dependency resolver does not currently take into account|"
@@ -57,8 +57,7 @@ RULES: tuple[Rule, ...] = (
        ("pip install 缺失的包（注意导入名与包名不同：cv2→opencv-python, sklearn→scikit-learn, PIL→pillow, yaml→pyyaml）",
         "low", "pip uninstall 该包")),
     _r("toolchain_missing", r"(Microsoft Visual C\+\+ 14\.0 or greater is required|error: command '(gcc|cl\.exe|g\+\+)' failed|"
-                            r"Failed building wheel for|gcc: (error|command not found)|cmake: (command )?not found|"
-                            r"Rust compiler|subprocess-exited-with-error)",
+                            r"gcc: (error|command not found)|cmake: (command )?not found|Rust compiler)",
        ("优先找预编译 wheel（换版本/换镜像），避免本地编译", "low", "无"),
        ("确需编译时请用户安装编译工具链（Windows: VS Build Tools）", "medium", "无"), conf=0.7),
     _r("auth_required", r"(401 Client Error|403 Client Error|GatedRepoError|Repository Not Found for url|"
@@ -75,6 +74,11 @@ RULES: tuple[Rule, ...] = (
                   r"Read timed out|ProxyError|SSLError|Max retries exceeded|network_blocked|Could not resolve host)",
        ("改用国内镜像（pip -i https://pypi.tuna.tsinghua.edu.cn/simple, HF_ENDPOINT=https://hf-mirror.com）", "low", "无"),
        ("目标不在白名单时会弹审批，用户拒绝则不要重试", "low", "无"), conf=0.8),
+    _r("distribution_unavailable", r"(No matching distribution found|No compatible wheels? (?:found|available)|"
+                                    r"Could not find a version that satisfies the requirement)",
+       ("核对已批准的包索引、版本约束以及 Python 和平台对应的分发文件", "low", "无")),
+    _r("build_failed", r"(Failed building wheel for|Failed to build installable wheels|subprocess-exited-with-error)",
+       ("检查构建日志首个错误，核对编译器和构建依赖；重试安装前先确认变更", "low", "无")),
     _r("path_encoding", r"(UnicodeDecodeError|UnicodeEncodeError|'gbk' codec|codec can't (de|en)code|"
                         r"The filename, directory name, or volume label syntax is incorrect|path too long|WinError 206)",
        ("open(..., encoding='utf-8') / 设 PYTHONUTF8=1；Windows 长路径换短目录", "low", "git checkout -- <file>")),
