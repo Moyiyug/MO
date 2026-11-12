@@ -503,7 +503,12 @@ def parse_upload(filename: str, data: bytes) -> ParsedSource:
         text = normalize_text(_decode(data, None))
         if not text:
             raise SourceIngestError("FILE_EMPTY", "文件是空的。")
-        return ParsedSource(title=name, text=text, mime_type="text/markdown" if lower.endswith((".md", ".markdown")) else "text/plain")
+        mime_type = "text/plain"
+        if lower.endswith((".md", ".markdown")):
+            mime_type = "text/markdown"
+        elif lower.endswith(".csv"):
+            mime_type = "text/csv"
+        return ParsedSource(title=name, text=text, mime_type=mime_type)
     if lower.endswith((".html", ".htm")):
         title, text = html_to_text(_decode(data, None))
         text = normalize_text(text)

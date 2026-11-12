@@ -12,6 +12,7 @@ from typing import Any, Literal, TypeAlias
 from pydantic import BaseModel, Field, model_validator
 
 from .evidence import ReportClaim
+from .experiment_design import ExperimentDesign, ExperimentReview
 from .repo_ingest import canonical_source_uri
 
 
@@ -291,6 +292,8 @@ class ExperimentPlanPayload(BaseModel):
     falsification_criteria: list[str]
     expected_outputs: list[str]
     execution_risks: list[str]
+    experiment_design: ExperimentDesign | None = Field(None, exclude_if=lambda value: value is None)
+    experiment_review: ExperimentReview | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class DecisionMemoPayload(BaseModel):

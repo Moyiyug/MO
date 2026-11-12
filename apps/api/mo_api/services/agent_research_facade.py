@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import ValidationError
 from sqlmodel import Session
 
 from ..models.agent import AgentToolError, AgentToolResult
 from ..models.enums import TaskStatus
+from ..models.experiment_design import ExperimentDesign
 from ..models.plan import (
     ApprovePlanRequest,
     ClarificationAnswer,
@@ -416,7 +418,32 @@ class AgentDomainServiceFacade:
             elif action == "proposal.choose_direction":
                 data = service.choose_direction(cid, arguments["direction_id"])
             elif action == "proposal.draft_contract":
-                data = service.draft_contract(cid, {k: v for k, v in arguments.items() if v is not None})
+                candidate = arguments.pop("experiment_design", None)
+                required = arguments.pop("experiment_design_required", False)
+                turn_id = arguments.pop("experiment_turn_id", None)
+                fields = {k: v for k, v in arguments.items() if v is not None}
+                repair = service.require(cid).state.get("experiment_design_repair") or {}
+                failures = repair.get("failures", 0) if turn_id and repair.get("turn_id") == turn_id else 0
+                if candidate is not None and failures >= 2:
+                    raise ProposalError("EXPERIMENT_DESIGN_NEEDS_INFORMATION", "实验条件仍待确认。",
+                                        "Use the saved draft and ask for the condition that affects the next action.")
+                try:
+                    design = ExperimentDesign.model_validate(candidate) if candidate is not None else None
+                except ValidationError as exc:
+                    service.draft_contract(cid, fields, experiment_design_required=True,
+                                           repair={"turn_id": turn_id, "failures": failures + 1})
+                    if failures:
+                        raise ProposalError("EXPERIMENT_DESIGN_NEEDS_INFORMATION", "实验条件仍待确认。",
+                                            "Use the saved draft and ask for the condition that affects the next action.") from exc
+                    fields_to_fix = []
+                    for error in exc.errors(include_input=False)[:8]:
+                        field = error["loc"][0] if error["loc"] else "experiment_design"
+                        if field not in ExperimentDesign.model_fields:
+                            field = "experiment_design"
+                        fields_to_fix.append(f"{field}: {error['type']}")
+                    raise ProposalError("EXPERIMENT_DESIGN_INVALID", "；".join(fields_to_fix),
+                                        "Correct the listed fields once; omit unknown conditions.") from exc
+                data = service.draft_contract(cid, fields, experiment_design=design, experiment_design_required=required)
             elif action == "proposal.propose_tasks":
                 data = {"tasks": service.propose_tasks(cid, arguments["tasks"])}
             elif action == "proposal.advance":

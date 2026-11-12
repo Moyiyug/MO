@@ -812,7 +812,7 @@ class NotebookService:
         ).all()
         return [{"ref": f"S{row.ordinal}", "title": row.title, "kind": row.kind} for row in rows]
 
-    def citation_snapshot(self, notebook_id: str, refs: list[str]) -> dict[str, dict[str, Any]]:
+    def citation_snapshot(self, notebook_id: str, refs: list[str], *, enabled_only: bool = False) -> dict[str, dict[str, Any]]:
         """ref -> identity of the chunk it names *now* (stored with a message when it is written)."""
         wanted = list(dict.fromkeys(ref for ref in refs if re.fullmatch(r"S\d{1,3}\.\d{1,4}", ref)))
         if not wanted:
@@ -822,7 +822,7 @@ class NotebookService:
         for ref in wanted:
             head, _, tail = ref[1:].partition(".")
             row = rows.get(int(head))
-            if row is None:
+            if row is None or (enabled_only and (not row.enabled or row.status != "ready")):
                 continue
             chunk = self.session.exec(
                 select(NotebookSourceChunkTable).where(
@@ -830,7 +830,7 @@ class NotebookService:
                     NotebookSourceChunkTable.chunk_index == int(tail) - 1,
                 )
             ).first()
-            if chunk is None:
+            if chunk is None or (enabled_only and notebook_repo.node_key(chunk.meta) in self._disabled_nodes(row)):
                 continue
             item: dict[str, Any] = {"source_id": row.id, "chunk_id": chunk.id, "title": row.title, "kind": row.kind}
             meta = chunk.meta or {}

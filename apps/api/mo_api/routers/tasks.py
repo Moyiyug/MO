@@ -39,6 +39,8 @@ def create_task(
     payload: TaskCreateRequest,
     service: TaskService = Depends(get_task_service),
 ) -> TaskCreateResponse:
+    if "experiment_review" in payload.research_contract:
+        raise HTTPException(status_code=422, detail="实验设计检查结果由服务端生成。")
     task = service.create_task(payload)
     return TaskCreateResponse(task_id=task.task_id, status=task.status)
 

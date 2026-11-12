@@ -141,6 +141,20 @@ def test_each_artifact_payload_validates_and_dumps_json(artifact_type: ArtifactT
     assert artifact.model_dump(mode="json")["artifact_type"] == artifact_type.value
 
 
+def test_experiment_plan_accepts_design_and_validator_derives_conflicts():
+    from mo_api.services.artifact_validation import ClaimEvidenceValidator
+
+    payload = _payloads()[ArtifactType.EXPERIMENT_PLAN].model_dump()
+    payload["experiment_design"] = {"objective": "容量反例", "total_samples": 1797, "held_out_samples": 200,
+                                    "disjoint_query_base": True, "planned_base_sizes": [1800]}
+    artifact = ResearchArtifact(id="design-plan", task_id="t1", artifact_type=ArtifactType.EXPERIMENT_PLAN,
+                                version=1, payload=payload, provenance=_provenance(), created_at=NOW)
+    assert artifact.payload.experiment_design.total_samples == 1797
+    issues = ClaimEvidenceValidator().validate(task_id="t1", artifacts={artifact.artifact_type: artifact},
+                                               evidence_items=[])
+    assert any(issue.code == "SAMPLE_CAPACITY_EXCEEDED" and issue.blocking for issue in issues)
+
+
 def test_artifact_and_provenance_deduplicate_evidence_ids():
     provenance_data = _provenance().model_dump()
     provenance_data["input_evidence_ids"] = ["e1", "e1", "e2"]

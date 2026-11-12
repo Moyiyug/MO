@@ -11,6 +11,7 @@ and can only be upgraded.
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
 import uuid
 from datetime import datetime, timezone
@@ -18,7 +19,11 @@ from typing import Any
 
 from sqlmodel import Session, select
 
-from ..storage.agent_tables import ConversationTable, ProposalEventTable, ProposalProjectTable
+from ..models.experiment_design import DesignIssue, ExperimentDesign, ExperimentReview
+from ..storage.agent_tables import (
+    ConversationTable, NotebookSourceChunkTable, NotebookSourceTable, ProposalEventTable, ProposalProjectTable,
+)
+from .experiment_design import DesignSource, design_needs_confirmation, review_experiment_design, structured_source_conditions
 
 STAGES = ("intake", "landscape", "converge", "vet", "contract")
 STAGE_ZH = {"intake": "起点", "landscape": "全景", "converge": "收敛", "vet": "质询", "contract": "契约"}
@@ -156,6 +161,12 @@ class ProposalService:
         return list(self.session.exec(select(ProposalProjectTable).order_by(ProposalProjectTable.updated_at.desc())).all())
 
     def _save(self, row: ProposalProjectTable, state: dict[str, Any], kind: str, payload: dict[str, Any]) -> ProposalProjectTable:
+        if (row.state.get("experiment_review") and state.get("experiment_design")
+                and not payload.get("experiment_design_submitted")
+                and any(state["contract"].get(key) != row.state["contract"].get(key) for key in CONTRACT_FIELDS)):
+            state["experiment_review"] = self._stale_experiment_review(
+                ExperimentReview.model_validate(state["experiment_review"])
+            ).model_dump(mode="json")
         row.state = copy.deepcopy(state)
         row.round_count = sum(int(v) for v in state["rounds"].values())
         row.updated_at = _now()
@@ -182,6 +193,10 @@ class ProposalService:
     # ---- views ------------------------------------------------------------------------------
     def view(self, row: ProposalProjectTable) -> dict[str, Any]:
         state = copy.deepcopy(row.state)
+        state.pop("experiment_design_repair", None)
+        review = self._current_experiment_review(row)
+        if review is not None:
+            state["experiment_review"] = review.model_dump(mode="json")
         lim = self.limits(row)
         return {
             "id": row.id,
@@ -213,6 +228,8 @@ class ProposalService:
         """Whether the current stage may advance, and why not (shown to the user and the model)."""
         s = row.state
         stage = row.stage
+        if stage in {"converge", "vet", "contract"} and (problem := self._experiment_problem(row)):
+            return {"ok": False, "reason": problem.message, "can_force": False, "can_derive": False}
         if stage == "intake":
             ok = bool((s["intake"].get("motivation") or "").strip())
             return {"ok": ok, "reason": None if ok else "还没记录研究动机"}
@@ -244,9 +261,10 @@ class ProposalService:
         """Short state for the mentor prompt tail (never in the cached prefix)."""
         s = row.state
         lim = self.limits(row)
+        gate = self.gate(row)
         lines = [
             f"开题阶段 {STAGE_ZH[row.stage]}（{row.stage}）；档位 {row.depth}；本阶段已问 {s['rounds'].get(row.stage, 0)}/{lim['stage_rounds']} 轮，全程 {row.round_count}/{lim['total_rounds']} 轮；每轮最多 {lim['per_round']} 题",
-            f"推进条件：{'已满足' if self.gate(row)['ok'] else self.gate(row)['reason']}",
+            f"推进条件：{'已满足' if gate['ok'] else gate['reason']}",
             "本阶段可调用：" + "、".join(STAGE_TOOLS.get(row.stage, ())) + "（其余 proposal.* 会 WRONG_STAGE；先 advance/go_back）",
         ]
         if row.seed:
@@ -280,6 +298,9 @@ class ProposalService:
         c = s["contract"]
         if c.get("research_question"):
             lines.append(f"契约 v{c.get('version', 0)} 研究问题：{c['research_question'][:160]}")
+        review = self._current_experiment_review(row)
+        if review is not None:
+            lines.append("实验条件检查 " + review.status + "。" + " ".join(issue.message for issue in review.issues[:3]))
         if s["task_proposals"]:
             lines.append("任务提议：" + "；".join(f"{t['id']} {t['title'][:30]}{'(已派生)' if t.get('task_id') else ''}" for t in s["task_proposals"]))
         return "\n".join(lines)
@@ -749,7 +770,77 @@ class ProposalService:
         self._save(row, s, "choose", {"direction": direction_id})
         return d
 
-    def draft_contract(self, cid: str, fields: dict[str, Any], *, by_user: bool = False) -> dict:
+    def _review_experiment(self, cid: str, design: ExperimentDesign | None) -> ExperimentReview:
+        from .notebook_service import NotebookService
+
+        sources = {}
+        scopes = {}
+        if design is not None:
+            supplied = sorted({ref for refs in design.evidence_refs.values() for ref in refs})
+            normalized = {ref: ref[1:-1] if ref.startswith("[") and ref.endswith("]") else ref for ref in supplied}
+            resolved = NotebookService(self.session).citation_snapshot(cid, list(normalized.values()), enabled_only=True)
+            for ref, label in normalized.items():
+                citation = resolved.get(label)
+                if citation is None:
+                    continue
+                source = self.session.get(NotebookSourceTable, citation["source_id"])
+                chunk = self.session.get(NotebookSourceChunkTable, citation["chunk_id"])
+                if source is None or chunk is None:
+                    continue
+                identity = DesignSource(chunk.id, source.updated_at.isoformat(),
+                                        hashlib.sha256(chunk.text.encode("utf-8")).hexdigest(),
+                                        structured_source_conditions(chunk.text))
+                sources[ref] = identity
+                # Only file provenance resolves a dataset scope. The display title can be edited.
+                path = (chunk.meta or {}).get("path")
+                if source.kind == "file" and source.mime_type == "text/csv":
+                    scope_id = source.id
+                elif isinstance(path, str) and path.lower().endswith((".csv", ".tsv", ".parquet", ".npy", ".npz", ".jsonl")):
+                    scope_id = f"{source.id}:{path}"
+                else:
+                    continue
+                identity = DesignSource(scope_id, source.updated_at.isoformat(), source.id)
+                for alias in (scope_id, ref, label, f"[{label}]"):
+                    scopes[alias] = identity
+        return review_experiment_design(design, sources, scopes=scopes)
+
+    @staticmethod
+    def _stale_experiment_review(review: ExperimentReview) -> ExperimentReview:
+        if any(issue.code == "DESIGN_REVIEW_STALE" for issue in review.issues):
+            return review
+        issue = DesignIssue(code="DESIGN_REVIEW_STALE", field="experiment_design", severity="question",
+                            message="契约条件或引用来源已变化，请重新核对实验设计。")
+        return review.model_copy(update={"status": "blocked" if review.status == "blocked" else "needs_information",
+                                         "issues": [issue, *(i for i in review.issues if i.severity == "block")],
+                                         "checked_fields": [], "unconfirmed_fields": ["experiment_design"]})
+
+    def _current_experiment_review(self, row: ProposalProjectTable) -> ExperimentReview | None:
+        stored = row.state.get("experiment_review")
+        if stored is None:
+            return None
+        review = ExperimentReview.model_validate(stored)
+        candidate = row.state.get("experiment_design")
+        if candidate is not None:
+            current = self._review_experiment(row.conversation_id, ExperimentDesign.model_validate(candidate))
+            if current.source_binding != review.source_binding or current.design_hash != review.design_hash:
+                return self._stale_experiment_review(review)
+        return review
+
+    def _experiment_problem(self, row: ProposalProjectTable) -> ProposalError | None:
+        review = self._current_experiment_review(row)
+        if review is None:
+            return None
+        if review.status == "blocked":
+            return ProposalError("EXPERIMENT_DESIGN_BLOCKED", "实验设计有冲突，请修订方案后继续。")
+        raw_design = row.state.get("experiment_design")
+        design = ExperimentDesign.model_validate(raw_design) if raw_design is not None else None
+        if design_needs_confirmation(design, review):
+            return ProposalError("EXPERIMENT_DESIGN_NEEDS_INFORMATION", "请先核对影响实验方案的条件。")
+        return None
+
+    def draft_contract(self, cid: str, fields: dict[str, Any], *, by_user: bool = False,
+                       experiment_design: ExperimentDesign | None = None, experiment_design_required: bool = False,
+                       repair: dict[str, Any] | None = None) -> dict:
         row = self.require(cid)
         if not by_user:
             self._stage_is(row, "converge", "vet", "contract")
@@ -766,9 +857,21 @@ class ProposalService:
                 items = v if isinstance(v, list) else [v]
                 c[k] = [str(x).strip()[:300] for x in items if str(x).strip()][:12]
         s["contract"] = c
+        submitted = experiment_design is not None
+        if submitted or (experiment_design_required and not s.get("experiment_design")):
+            if experiment_design is not None:
+                s["experiment_design"] = experiment_design.model_dump(mode="json")
+                s.pop("experiment_design_repair", None)
+            s["experiment_review"] = self._review_experiment(cid, experiment_design).model_dump(mode="json")
+        if repair is not None:
+            s["experiment_design_repair"] = repair
+            if s.get("experiment_design") and s.get("experiment_review"):
+                s["experiment_review"] = self._stale_experiment_review(
+                    ExperimentReview.model_validate(s["experiment_review"])
+                ).model_dump(mode="json")
         if rq_was_empty and str(c.get("research_question") or "").strip():
             self._bump_stage_round(row, s)
-        self._save(row, s, "contract_draft", {"fields": sorted(fields)})
+        self._save(row, s, "contract_draft", {"fields": sorted(fields), "experiment_design_submitted": submitted})
         return c
 
     def propose_tasks(self, cid: str, tasks: list[dict[str, Any]]) -> list[dict]:
@@ -800,6 +903,8 @@ class ProposalService:
                         "research_mode": mode, "repo_urls": repos, "paper_urls": papers, "task_id": None})
         first = not row.state.get("task_proposals")
         s["task_proposals"] = out
+        if any(t["template"] == "experiment_planning" for t in out) and not s.get("experiment_review"):
+            s["experiment_review"] = self._review_experiment(cid, None).model_dump(mode="json")
         if first and out:
             self._bump_stage_round(row, s)
         self._save(row, s, "task_proposals", {"count": len(out)})
@@ -811,6 +916,8 @@ class ProposalService:
         idx = STAGES.index(row.stage)
         if idx == len(STAGES) - 1:
             raise ProposalError("LAST_STAGE", "already at the contract stage")
+        if row.stage in {"converge", "vet"} and (problem := self._experiment_problem(row)):
+            raise problem
         if not gate["ok"] and not force:
             raise ProposalError("GATE_NOT_MET", gate["reason"] or "gate not met", "Help the user meet the gate; never advance on your own judgment")
         s = copy.deepcopy(row.state)
@@ -864,14 +971,25 @@ class ProposalService:
         c = dict(row.state["contract"])
         c["direction"] = next((d["title"] for d in row.state["directions"] if d["id"] == row.state.get("chosen_direction")), None)
         c["background_gaps"] = [g["concept"] for g in row.state["gaps"] if g["status"] == "gap"]
+        if "experiment_design" in row.state:
+            c["experiment_design"] = copy.deepcopy(row.state["experiment_design"])
+        review = self._current_experiment_review(row)
+        if review is not None:
+            c["experiment_review"] = review.model_dump(mode="json")
         return c
+
+    def check_derivation(self, cid: str) -> ProposalProjectTable:
+        row = self.require(cid)
+        self._stage_is(row, "contract")
+        if problem := self._experiment_problem(row):
+            raise problem
+        return row
 
     def derive_tasks(self, cid: str, proposal_ids: list[str], *, task_service, discovered: dict[str, list[str]] | None = None) -> list[dict]:
         """User action (not a model tool): freeze contract vN and create one task per proposal."""
         from ..models.task import TaskCreateRequest
 
-        row = self.require(cid)
-        self._stage_is(row, "contract")
+        row = self.check_derivation(cid)
         s = copy.deepcopy(row.state)
         chosen = [t for t in s["task_proposals"] if t["id"] in proposal_ids]
         if not chosen:
@@ -893,7 +1011,8 @@ class ProposalService:
             req = TaskCreateRequest(
                 goal=t["goal"], repo_urls=t["repo_urls"], paper_urls=papers, template=t["template"],
                 research_mode=t["research_mode"], proposal_id=row.id, contract_version=version,
-                research_contract={k: snapshot.get(k) for k in (*CONTRACT_FIELDS, "direction")},
+                research_contract={k: snapshot[k] for k in (*CONTRACT_FIELDS, "direction", "experiment_design",
+                                                            "experiment_review") if k in snapshot},
             )
             task = task_service.create_task(req)
             task_id = getattr(task, "task_id", None) or task["task_id"]

@@ -8,6 +8,121 @@ from sqlmodel import Session
 from mo_api.services.agent_research_facade import AgentDomainServiceFacade
 
 
+@pytest.mark.asyncio
+async def test_uploaded_csv_scopes_resolve_by_server_mime_and_source_identity(client, engine):
+    from mo_api.services.proposal_service import ProposalService
+
+    created = await client.post("/api/proposals", json={"seed": "核对上传数据的检索范围"})
+    assert created.status_code == 201, created.text
+    cid = created.json()["conversation_id"]
+    with Session(engine) as session:
+        row = ProposalService(session).require(cid)
+        row.stage = "converge"
+        session.add(row)
+        session.commit()
+
+    sources_url = f"/api/notebooks/{cid}/sources"
+    candidate = await client.post(sources_url + "/upload", files={
+        "file": ("candidate.CSV", b"id,value\n1,7\n", "application/octet-stream"),
+    })
+    truth = await client.post(sources_url + "/upload", files={
+        "file": ("truth.csv", b"id,value\n2,8\n", "application/octet-stream"),
+    })
+    notes = await client.post(sources_url + "/upload", files={
+        "file": ("notes.txt", b"Some notes about retrieval.", "text/csv"),
+    })
+    assert candidate.status_code == truth.status_code == notes.status_code == 201
+    candidate, truth, notes = candidate.json(), truth.json(), notes.json()
+    assert (await client.patch(f"{sources_url}/{candidate['id']}", json={"title": "renamed.txt"})).is_success
+    assert (await client.patch(f"{sources_url}/{notes['id']}", json={"title": "misleading.csv"})).is_success
+
+    async def review(candidate_source, truth_source):
+        candidate_ref, truth_ref = f"[{candidate_source['ref']}.1]", f"{truth_source['ref']}.1"
+        drafted = await client.patch(f"/api/proposals/{cid}/contract", json={"experiment_design": {
+            "objective": "比较同一底库的检索准确性", "evaluation_goal": "same_corpus_accuracy",
+            "candidate_scope": candidate_ref, "truth_scope": truth_ref,
+            "evidence_refs": {"candidate_scope": [candidate_ref], "truth_scope": [truth_ref]},
+        }})
+        assert drafted.status_code == 200, drafted.text
+        return drafted.json()["experiment_review"]
+
+    same = await review(candidate, candidate)
+    assert same["status"] == "conditionally_consistent"
+    assert {"candidate_scope", "truth_scope"} <= set(same["checked_fields"])
+    different = await review(candidate, truth)
+    assert different["status"] == "blocked"
+    assert {issue["code"] for issue in different["issues"]} == {"TRUTH_SCOPE_MISMATCH"}
+    unknown = await review(notes, notes)
+    assert unknown["status"] == "needs_information"
+    assert "COMPARISON_SCOPE_UNKNOWN" in {issue["code"] for issue in unknown["issues"]}
+    assert candidate["mime_type"] == truth["mime_type"] == "text/csv"
+    assert notes["mime_type"] == "text/plain"
+
+
+@pytest.mark.asyncio
+async def test_contract_experiment_review_is_server_owned_and_blocks_force(client, engine):
+    from mo_api.services.proposal_service import ProposalService
+
+    cid = (await client.post("/api/proposals", json={"seed": "留出查询后的检索实验"})).json()["conversation_id"]
+    endpoint = f"/api/proposals/{cid}"
+    with Session(engine) as session:
+        row = ProposalService(session).require(cid)
+        row.stage = "vet"
+        session.add(row)
+        session.commit()
+    candidate = {"objective": "比较检索方法", "total_samples": 1797, "held_out_samples": 200,
+                 "disjoint_query_base": True, "planned_base_sizes": [1800]}
+    forged = await client.patch(endpoint + "/contract", json={"experiment_design": candidate,
+        "experiment_review": {"status": "conditionally_consistent"}})
+    assert forged.status_code == 422
+    drafted = await client.patch(endpoint + "/contract", json={"experiment_design": candidate})
+    assert drafted.status_code == 200, drafted.text
+    assert drafted.json()["experiment_review"]["status"] == "blocked"
+    assert not drafted.json()["gate"]["ok"]
+    refused = await client.post(endpoint + "/advance", json={"force": True})
+    assert refused.status_code == 409
+    assert refused.json()["error"] == "EXPERIMENT_DESIGN_BLOCKED"
+
+    source = await client.post(f"/api/notebooks/{cid}/sources", json={
+        "kind": "text", "title": "实际返回数", "text": '{"experiment_conditions":{"returned_k":20}}',
+    })
+    assert source.is_success
+    conflict = await client.patch(endpoint + "/contract", json={"experiment_design": {
+        "objective": "解释 precision 和 recall", "returned_k": 10, "truth_k": 10,
+        "evidence_refs": {"returned_k": [f"{source.json()['ref']}.1"]},
+    }})
+    assert conflict.status_code == 200, conflict.text
+    assert "returned_k" in conflict.json()["experiment_review"]["unconfirmed_fields"]
+    refused = await client.post(endpoint + "/advance", json={"force": True})
+    assert refused.status_code == 409
+    assert refused.json()["error"] == "EXPERIMENT_DESIGN_NEEDS_INFORMATION"
+
+    with Session(engine) as session:
+        facade = AgentDomainServiceFacade(session=session, execution_service=None)
+        corrected = await facade.invoke("proposal.draft_contract", {"notebook_id": cid,
+            "research_question": "索引策略如何影响检索方法？",
+            "experiment_design": {"objective": "比较检索方法", "varied_factors": ["索引策略"],
+                                  "claimed_single_factor": True}})
+    assert corrected.ok
+    assert (await client.get(endpoint)).json()["experiment_review"]["status"] == "conditionally_consistent"
+
+    assert (await client.post(endpoint + "/advance", json={"force": True})).status_code == 200
+    with Session(engine) as session:
+        facade = AgentDomainServiceFacade(session=session, execution_service=None)
+        proposed = await facade.invoke("proposal.propose_tasks", {"notebook_id": cid, "tasks": [{
+            "title": "最小实验", "goal": "固定其他变量，只改变索引策略", "template": "experiment_planning",
+            "paper_urls": ["https://arxiv.org/abs/2309.15217"],
+        }]})
+    assert proposed.ok
+    derived = await client.post(endpoint + "/derive", json={"proposal_ids": ["T1"]})
+    assert derived.status_code == 200, derived.text
+    contract = derived.json()["contract_versions"][-1]["contract"]
+    task_id = derived.json()["result"][0]["task_id"]
+    task = (await client.get(f"/api/tasks/{task_id}")).json()
+    assert task["research_contract"]["experiment_design"] == contract["experiment_design"]
+    assert task["research_contract"]["experiment_review"] == contract["experiment_review"]
+
+
 def _nodes():
     return [
         {"id": "n1", "label": "检索增强", "prereqs": [], "cluster": "基础", "question": {"stem": "RAG 的 R 指?", "options": ["检索", "回归"], "answer_index": 0, "explain": "Retrieval"}},

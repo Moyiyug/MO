@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from ...models.agent import AgentToolResult
 from .contracts import AgentToolContext, AgentToolDefinition
@@ -229,6 +229,8 @@ class ProposalChooseArgs(_LearningMutation):
 
 
 class ProposalContractArgs(_LearningMutation):
+    model_config = ConfigDict(extra="forbid")
+
     research_question: str | None = Field(default=None, max_length=400)
     scope: list[str] | None = None
     inclusion_criteria: list[str] | None = None
@@ -237,6 +239,13 @@ class ProposalContractArgs(_LearningMutation):
     assumptions: list[str] | None = None
     unknowns: list[str] | None = None
     must_cover: list[str] | None = None
+    experiment_design_required: bool = Field(False, description="Set true when the user requests an experiment design, even if some conditions need clarification.")
+    experiment_design: dict[str, Any] | None = Field(None, description=(
+        "Declared conditions: objective, total_samples, held_out_samples, disjoint_query_base, planned_base_sizes, "
+        "evaluation_goal (same_corpus_accuracy, corpus_coverage or other), candidate_scope, truth_scope, returned_k, "
+        "truth_k, varied_factors, claimed_single_factor and evidence_refs (condition name to known S#.# references). "
+        "Omit unknown conditions. Never send a review."
+    ))
 
 
 class ProposalTask(BaseModel):
@@ -378,6 +387,8 @@ def _notebook_handler(
         context: AgentToolContext, args: BaseModel
     ) -> AgentToolResult[JsonData]:
         arguments = {**args.model_dump(mode="json"), "notebook_id": context.conversation_id}
+        if action == "proposal.draft_contract":
+            arguments["experiment_turn_id"] = context.turn_id
         result = await facade.invoke(action, arguments, mutation_id=context.call_id)
         if result.data is None:
             return result.model_copy()

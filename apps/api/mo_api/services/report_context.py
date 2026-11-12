@@ -107,9 +107,12 @@ class ReportContext(BaseModel):
             )
             if projected is not None
         ]
+        task_input = _task_research_input(self)
+        if "experiment_design" in self.task.research_contract:
+            task_input["experiment_design"] = self.task.research_contract["experiment_design"]
         return {
             "fingerprint_version": 2,
-            "task": _task_research_input(self),
+            "task": task_input,
             "plan": _plan_research_content(self.plan) if self.plan else None,
             "plan_version": self.plan_version,
             "plan_approved": self.plan_approved,

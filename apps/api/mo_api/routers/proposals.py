@@ -12,10 +12,11 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session
 
 from ..models.agent import ConversationCreateRequest
+from ..models.experiment_design import ExperimentDesign
 from ..services.conversation_service import ConversationService
 from ..services.proposal_service import ProposalError, ProposalService
 from ..services.task_service import TaskService
@@ -66,6 +67,8 @@ class ResolveBody(BaseModel):
 
 
 class ContractPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     research_question: str | None = Field(default=None, max_length=400)
     scope: list[str] | None = None
     inclusion_criteria: list[str] | None = None
@@ -74,6 +77,8 @@ class ContractPatch(BaseModel):
     assumptions: list[str] | None = None
     unknowns: list[str] | None = None
     must_cover: list[str] | None = None
+    experiment_design: ExperimentDesign | None = None
+    experiment_design_required: bool = False
 
 
 class DeriveBody(BaseModel):
@@ -81,7 +86,10 @@ class DeriveBody(BaseModel):
 
 
 def _err(exc: ProposalError) -> JSONResponse:
-    code = 404 if exc.code in ("NOT_FOUND", "NO_PROPOSAL") else 409 if exc.code in ("WRONG_STAGE", "GATE_NOT_MET", "DEPTH_DOWNGRADE", "FRONTIER_OPEN", "LAST_STAGE") else 422
+    code = 404 if exc.code in ("NOT_FOUND", "NO_PROPOSAL") else 409 if exc.code in (
+        "WRONG_STAGE", "GATE_NOT_MET", "DEPTH_DOWNGRADE", "FRONTIER_OPEN", "LAST_STAGE",
+        "EXPERIMENT_DESIGN_BLOCKED", "EXPERIMENT_DESIGN_NEEDS_INFORMATION",
+    ) else 422
     return JSONResponse(status_code=code, content={"error": exc.code, "detail": exc.message, "resolution": exc.resolution})
 
 
@@ -203,12 +211,19 @@ def resolve(cid: str, critique_id: str, body: ResolveBody, session: Session = De
 
 @router.patch("/{cid}/contract")
 def patch_contract(cid: str, body: ContractPatch, session: Session = Depends(get_session)):
-    fields = {k: v for k, v in body.model_dump().items() if v is not None}
-    return _act(session, cid, lambda s: s.draft_contract(cid, fields, by_user=True))
+    fields = body.model_dump(exclude_none=True, exclude={"experiment_design", "experiment_design_required"})
+    return _act(session, cid, lambda s: s.draft_contract(
+        cid, fields, by_user=True, experiment_design=body.experiment_design,
+        experiment_design_required=body.experiment_design_required,
+    ))
 
 
 @router.post("/{cid}/derive")
 async def derive(cid: str, body: DeriveBody, session: Session = Depends(get_session)):
+    try:
+        ProposalService(session).check_derivation(cid)
+    except ProposalError as exc:
+        return _err(exc)
     discovered = await _discover_for_unseeded(session, cid, body.proposal_ids)
     return _act(session, cid, lambda s: s.derive_tasks(cid, body.proposal_ids, task_service=TaskService(session), discovered=discovered))
 
@@ -222,7 +237,8 @@ async def _discover_for_unseeded(session: Session, cid: str, ids: list[str]) -> 
         row = ProposalService(session).require(cid)
     except Exception:  # noqa: BLE001
         return {}
-    state = row.state
+    state, seed = copy.deepcopy(row.state), row.seed
+    session.rollback()
     if _seed_papers(state):
         return {}
     out: dict[str, list[str]] = {}
@@ -235,7 +251,7 @@ async def _discover_for_unseeded(session: Session, cid: str, ids: list[str]) -> 
             from ..adapters.model_gateway.gateway import get_model_gateway
             from ..services.notebook_discover import discover_papers
 
-            items, _note = await discover_papers(t["goal"][:300], [row.seed][:1], gateway=get_model_gateway(), limit=8)
+            items, _note = await discover_papers(t["goal"][:300], [seed], gateway=get_model_gateway(), limit=8)
             out[t["id"]] = [str(i.get("url")) for i in items if i.get("url")]
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception("derive paper discovery failed")

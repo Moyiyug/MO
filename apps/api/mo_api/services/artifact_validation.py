@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
+
 from pydantic import BaseModel
 
-from ..models.enums import ClaimLabel, SourceType
+from ..models.enums import ClaimLabel, EvidenceStrength, SourceType
 from ..models.evidence import EvidenceItem
+from ..models.experiment_design import ExperimentDesign, ExperimentReview
 from ..models.report_v3 import CanonicalSectionKey, ReportSnapshot
 from ..models.research_artifact import (
     ArtifactType,
@@ -18,9 +21,43 @@ from ..models.research_artifact import (
     evidence_belongs_to_repo,
     static_assessment_overclaim,
 )
+from .experiment_design import DesignSource, review_experiment_design, structured_source_conditions
+from .report_context import source_fingerprint
 
 
 _EXTERNAL_SOURCE_TYPES = frozenset({SourceType.PAPER, SourceType.WEB})
+_DATASET_SUFFIXES = frozenset({".csv", ".tsv", ".jsonl", ".parquet", ".npy", ".npz"})
+
+
+def _dataset_file(item: EvidenceItem) -> tuple[str, str] | None:
+    if (item.source_type is not SourceType.REPO_FILE or item.strength is not EvidenceStrength.STRONG
+            or not item.locator or not item.source_uri):
+        return None
+    path = PurePosixPath(item.locator.split("#", 1)[0])
+    if path.is_absolute() or ".." in path.parts or path.suffix.lower() not in _DATASET_SUFFIXES:
+        return None
+    return item.source_uri.rstrip("/"), path.as_posix()
+
+
+def artifact_experiment_review(design: ExperimentDesign | None, task_id: str,
+                               evidence: list[EvidenceItem]) -> ExperimentReview:
+    task_evidence = {item.id: item for item in evidence
+                     if item.task_id == task_id and item.source_type is not SourceType.MODEL_INFERENCE}
+    sources = {
+        item.id: DesignSource(item.id, item.created_at.isoformat(), source_fingerprint(
+            item.model_dump(mode="json", exclude={"used_by"})
+        ).removeprefix("sha256:"), structured_source_conditions(item.quote_or_summary))
+        for item in task_evidence.values()
+    }
+    scoped_files = {}
+    if design is not None:
+        for key in (design.candidate_scope, design.truth_scope):
+            if key is not None and key in task_evidence and (dataset := _dataset_file(task_evidence[key])):
+                scoped_files[key] = dataset
+    # Two excerpts of the same repository path can come from different unpinned snapshots.
+    if len(scoped_files) == 2 and len(set(scoped_files.values())) == 1:
+        scoped_files.clear()
+    return review_experiment_design(design, sources, scopes={key: sources[key] for key in scoped_files})
 
 
 class ValidationIssue(BaseModel):
@@ -253,7 +290,7 @@ class ClaimEvidenceValidator:
                     )
 
             if artifact_type is ArtifactType.EXPERIMENT_PLAN:
-                issues.extend(self._validate_experiment(artifact))
+                issues.extend(self._validate_experiment(artifact, evidence_items))
             elif artifact_type is ArtifactType.DECISION_MEMO:
                 issues.extend(self._validate_decision(artifact))
             elif artifact_type is ArtifactType.METHOD_ASSESSMENT:
@@ -387,11 +424,16 @@ class ClaimEvidenceValidator:
         return issues
 
     @staticmethod
-    def _validate_experiment(artifact: ResearchArtifact) -> list[ValidationIssue]:
+    def _validate_experiment(artifact: ResearchArtifact, evidence: list[EvidenceItem]) -> list[ValidationIssue]:
         payload = artifact.payload
         if not isinstance(payload, ExperimentPlanPayload):
             return []
         issues: list[ValidationIssue] = []
+        if payload.experiment_design is not None or payload.experiment_review is not None:
+            review = artifact_experiment_review(payload.experiment_design, artifact.task_id, evidence)
+            issues.extend(ValidationIssue(code=issue.code, message=issue.message, blocking=issue.severity == "block",
+                                          artifact_type=ArtifactType.EXPERIMENT_PLAN,
+                                          field=f"experiment_design.{issue.field}") for issue in review.issues)
         if not payload.falsification_criteria or any(
             not hypothesis.falsification_criteria for hypothesis in payload.hypotheses
         ):

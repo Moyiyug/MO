@@ -86,6 +86,87 @@ def test_experiment_plan_has_falsification_criteria(report_context):
     assert all(h.falsification_criteria for h in plan.hypotheses)
 
 
+@pytest.mark.parametrize(("goal", "truth_id", "expected"), [
+    ("same_corpus_accuracy", "subset", "conditionally_consistent"),
+    ("same_corpus_accuracy", "full", "blocked"),
+    ("corpus_coverage", "full", "conditionally_consistent"),
+    ("same_corpus_accuracy", "other-read", "needs_information"),
+    ("same_corpus_accuracy", "another-task", "needs_information"),
+    ("same_corpus_accuracy", "README.md", "needs_information"),
+])
+def test_artifact_review_resolves_exact_dataset_file_evidence(report_context, goal, truth_id, expected):
+    from mo_api.models.experiment_design import ExperimentDesign
+    from mo_api.models.mechanism import CodeLocation
+    from mo_api.services.artifact_validation import ClaimEvidenceValidator, artifact_experiment_review
+
+    evidence = report_context.evidence_items[0]
+    for item_id, task_id, path in (
+        ("subset", "t1", "data/subset.csv"), ("full", "t1", "data/full.csv"),
+        ("other-read", "t1", "data/subset.csv"), ("another-task", "t2", "data/full.csv"),
+        ("README.md", "t1", "README.md"),
+    ):
+        location = CodeLocation(path=path, start_line=3 if item_id == "other-read" else 1, end_line=5)
+        report_context.evidence_items.append(evidence.model_copy(update={
+            "id": item_id, "task_id": task_id, "locator": location.locator,
+        }))
+    design = ExperimentDesign(objective="比较同库真值", evaluation_goal=goal,
+                              candidate_scope="subset", truth_scope=truth_id)
+    artifact = ArtifactBuilderRegistry.deterministic().build_one(
+        ArtifactType.EXPERIMENT_PLAN, ArtifactBuildRequest(context=report_context, generation_reason="workflow")
+    )
+    artifact.payload.experiment_design = design
+    review = artifact_experiment_review(design, artifact.task_id, report_context.evidence_items)
+    assert review.status == expected
+    issues = ClaimEvidenceValidator().validate(task_id=artifact.task_id,
+        artifacts={ArtifactType.EXPERIMENT_PLAN: artifact}, evidence_items=report_context.evidence_items)
+    assert any(issue.code == "TRUTH_SCOPE_MISMATCH" and issue.blocking for issue in issues) is (expected == "blocked")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repaired", [True, False])
+async def test_experiment_design_extraction_repairs_once_and_recomputes_review(report_context, repaired):
+    report_context.task.template = "experiment_planning"
+    report_context.evidence_items[0].quote_or_summary = '{"experiment_conditions":{"total_samples":1797}}'
+    request = ArtifactBuildRequest(context=report_context, generation_reason="workflow")
+    artifact_type = ArtifactType.EXPERIMENT_PLAN
+    before = ArtifactBuilderRegistry.deterministic().build_one(artifact_type, request)
+    assert before.payload.experiment_review.status == "needs_information"
+
+    class Gateway:
+        calls = 0
+
+        def resolve_role(self, role):
+            return ModelProfile(id="fixture", provider="fake", model_name="offline", api_key_env="IGNORED_TEST_KEY",
+                                capabilities=ModelCapability(text=True, json_mode=True))
+
+        async def complete_recipe(self, recipe_id, messages):
+            assert recipe_id == "artifact.enhance"
+            self.calls += 1
+            if self.calls == 1:
+                data = json.loads(messages[1]["content"].split("<untrusted_source_data>\n", 1)[1].split(
+                    "\n</untrusted_source_data>", 1)[0])
+                payload = data["current_payload"]
+                assert "experiment_review" not in payload
+                payload["experiment_review"] = {"status": "forged"}
+                payload["experiment_design"] = {"objective": "容量", "total_samples": "1797"}
+                return json.dumps({"payload": payload})
+            assert self.calls == 2 and '"type": "int_type"' in messages[-1]["content"]
+            return json.dumps({"objective": "容量", "total_samples": 1797 if repaired else True,
+                               "evidence_refs": {"total_samples": ["e1"]}})
+
+    gateway = Gateway()
+    built = await ArtifactBuilderRegistry.deterministic(ModelGatewayArtifactEnhancer(gateway)).build_one_enhanced(
+        artifact_type, request
+    )
+    assert gateway.calls == 2
+    if repaired:
+        assert built.payload.experiment_design.total_samples == 1797
+        assert built.payload.experiment_review.status == "conditionally_consistent"
+    else:
+        assert built.payload.experiment_design is None
+        assert built.payload.experiment_review.status == "needs_information"
+
+
 def test_chinese_task_localizes_deterministic_artifact_narrative(report_context):
     context = report_context.model_copy(deep=True)
     context.task.output_language = OutputLanguage.ZH
