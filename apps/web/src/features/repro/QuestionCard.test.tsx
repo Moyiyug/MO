@@ -11,6 +11,18 @@ const qs: ReproQuestion[] = [
 ]
 
 describe('QuestionForm', () => {
+  it('requires an explicit selection for a command-bound scale card', () => {
+    const onSubmit = vi.fn()
+    render(<QuestionForm onSubmit={onSubmit} questions={[{
+      id: 'scale-1', kind: 'scale', topic: 'scale_down', question: '确认规模', command: 'python experiment.py',
+      options: [{ value: 'run', label: '运行一次' }, { value: 'stop', label: '停止' }], round: 1, answer: null,
+    }]} />)
+    const submit = screen.getByTestId('repro-answer-submit')
+    expect(submit).toBeDisabled()
+    fireEvent.click(screen.getByLabelText('运行一次'))
+    fireEvent.click(submit)
+    expect(onSubmit).toHaveBeenCalledWith({ 'scale-1': 'run' })
+  })
   it('requires blocking answers and submits values', () => {
     const onSubmit = vi.fn()
     render(<QuestionForm questions={qs} onSubmit={onSubmit} />)

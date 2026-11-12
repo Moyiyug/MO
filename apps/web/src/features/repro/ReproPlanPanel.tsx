@@ -1,12 +1,29 @@
-import { type ReproRun, useApproveReproPlan, useExecuteRepro, useReviseReproEnvironment } from '@/api/repro'
+import { Link } from 'react-router-dom'
+
+import { MOError } from '@/api/client'
+import { type ReproRun, useApproveReproPlan, useExecuteRepro, useRecoverRepro, useReviseReproEnvironment } from '@/api/repro'
+import { routePaths } from '@/app/routePaths'
+import { ExperimentReviewPanel } from '@/components/ExperimentReviewPanel'
+
+import { commandSummary, fmtDuration, REPRO_ACTION_ERROR } from './reproView'
+
+const GPU_SUPPORT = {
+  cpu_supported: '文档明确支持 CPU', gpu_required: '文档明确要求 GPU',
+  conflicting: '文档与依赖声明冲突，待核对', unknown: '尚未确认 GPU 要求',
+}
 
 export function ReproPlanPanel({ run, onRevised }: { run: ReproRun; onRevised?: (next: ReproRun) => void }) {
   const approve = useApproveReproPlan()
   const execute = useExecuteRepro()
   const revise = useReviseReproEnvironment()
+  const recover = useRecoverRepro()
   const plan = run.plan
   if (!plan) return null
   const decision = { id: run.id, input: { plan_version: plan.version, plan_hash: plan.hash } }
+  const review = plan.experiment_review
+  const gpuSupport = plan.environment?.dependencies?.gpu_support
+  const designBlocksApproval = review?.status === 'blocked' && (run.mode !== 'diagnose' || !!plan.target)
+  const error = approve.error || execute.error || revise.error || recover.error
   return (
     <section className="m3-panel m-4 space-y-3" aria-label="复现计划" data-testid="repro-plan">
       <h2 className="font-semibold">复现计划 · 第 {plan.version} 版</h2>
@@ -14,29 +31,45 @@ export function ReproPlanPanel({ run, onRevised }: { run: ReproRun; onRevised?: 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm break-all">
         <dt>来源快照</dt><dd>{plan.source_manifest_hash?.slice(0, 12) ?? '—'}{plan.source_commit ? ` · 提交 ${plan.source_commit.slice(0, 12)}` : ''}</dd>
         <dt>执行环境</dt><dd>{plan.environment?.os?.system ?? '—'} · Python {plan.environment?.python?.version ?? '未找到兼容解释器'}</dd>
+        {plan.environment?.workspace_venv ? <><dt>工作区虚拟环境</dt><dd>已静态核对指纹，批准后验证解释器与依赖</dd></> : null}
+        {gpuSupport ? <><dt>硬件条件</dt><dd>{GPU_SUPPORT[gpuSupport]}</dd></> : null}
         {plan.environment?.profile?.id ? <><dt>支持配置</dt><dd>{plan.environment.profile.id}</dd></> : null}
-        <dt>依赖检查</dt><dd>{plan.environment?.dependencies?.resolution_status === 'declared_conflict' ? '发现声明冲突' : '仅完成静态预检；安装可行性尚未验证'}</dd>
+        <dt>依赖检查</dt><dd>{plan.environment?.dependency_verification ? '现有依赖通过了导入和版本检查'
+          : plan.environment?.dependencies?.resolution_status === 'declared_conflict' ? '发现声明冲突' : '静态预检已完成，安装仍待验证'}</dd>
         <dt>模型预算</dt><dd>{typeof plan.authorization.model_cost_limit_usd_per_round === 'number' ? `每轮估算上限 $${plan.authorization.model_cost_limit_usd_per_round}` : '按本次运行预算限制'}</dd>
       </dl>
+      <ExperimentReviewPanel review={review} />
+      <h3 className="font-medium">目标验证</h3>
       {plan.target ? (
         <div className="space-y-2">
           <p className="repro-muted">依据：{plan.target.source_ref}</p>
-          <pre className="repro-term repro-plan-command">{plan.target.argv ? JSON.stringify(plan.target.argv, null, 2) : plan.target.cmd}</pre>
+          <details>
+            <summary className="break-all"><code>{commandSummary(plan.target.cmd ?? '', plan.target.argv)}</code></summary>
+            <pre className="repro-term repro-plan-command">{plan.target.argv ? JSON.stringify(plan.target.argv, null, 2) : plan.target.cmd}</pre>
+          </details>
           <p className="repro-muted">工作目录：{plan.target.cwd || '.'} · 预期退出码：{plan.target.expected_exit_code ?? 0}{plan.target.setting ? ` · 实验设置：${plan.target.setting}` : ''}</p>
           {plan.target.metrics?.length ? <ul className="list-disc pl-5">{plan.target.metrics.map((m) => (
             <li key={m.name}>{m.name}：{m.value}{m.unit === 'percent' ? '%' : ''}，容差 {m.tolerance ?? 0}</li>
           ))}</ul> : null}
           {plan.target.stdout_regex ? <p className="repro-muted break-all">输出检查：<code>{plan.target.stdout_regex}</code></p> : null}
         </div>
-      ) : null}
+      ) : <p className="repro-muted">未固定命令级验收目标</p>}
       <p className="repro-muted">批准后仍需点击开始执行。额外命令、依赖安装和资源下载按需单独请求许可。</p>
       {plan.blockers?.length ? <ul className="text-m3-error list-disc pl-5">{plan.blockers.map((b) => <li key={b}>{b}</li>)}</ul> : null}
       {plan.environment?.unsupported?.map((item) => <p key={item} className="text-sm text-m3-on-surface-variant">待核查：{item}</p>)}
       {plan.environment?.dependencies?.unresolved?.length ? <p className="text-sm text-m3-on-surface-variant">有 {plan.environment.dependencies.unresolved.length} 项依赖声明未解析；执行前仍需核查。</p> : null}
       {plan.limitations?.map((item) => <p key={item} className="repro-muted">{item}</p>)}
+      {plan.recovery ? <div className="repro-muted">
+        <p>{plan.recovery.reason}</p>
+        <p>历史尝试{plan.recovery.previous_active_s != null ? ` · 轮次累计 ${fmtDuration(plan.recovery.previous_active_s)}` : ''}
+          {plan.recovery.previous_requests != null ? ` · ${plan.recovery.previous_requests} 次模型请求` : ''}
+          {plan.recovery.previous_cost_usd != null ? ` · 估算 $${plan.recovery.previous_cost_usd.toFixed(4)}` : ''}</p>
+      </div> : null}
+      {plan.previous_run_id ? <Link className="text-m3-primary" to={routePaths.repro.run(plan.previous_run_id)}>查看上一尝试</Link> : null}
+      {run.recovery_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.recovery_candidate_id)}>查看恢复尝试</Link> : null}
       {run.status === 'interrupted' ? <p role="status">运行已中断；历史证据仍可查看。未确认完成的命令不会自动重跑。</p> : null}
       {!run.readonly && run.status === 'awaiting_approval' ? (
-        <button className="m3-btn m3-btn--filled" disabled={approve.isPending || !!plan.blockers?.length}
+        <button className="m3-btn m3-btn--filled" disabled={approve.isPending || !!plan.blockers?.length || designBlocksApproval}
           onClick={() => approve.mutate(decision)}>批准此计划</button>
       ) : null}
       {!run.readonly && run.status === 'approved' ? (
@@ -50,7 +83,11 @@ export function ReproPlanPanel({ run, onRevised }: { run: ReproRun; onRevised?: 
             onClick={() => revise.mutate(decision, { onSuccess: onRevised })}>使用工作区环境生成新版计划</button>
         </div>
       ) : null}
-      {approve.error || execute.error || revise.error ? <p role="alert" className="repro-err">操作未完成，请刷新计划核对状态后重试。</p> : null}
+      {run.can_recover ? (
+        <button className="m3-btn m3-btn--tonal" disabled={recover.isPending}
+          onClick={() => recover.mutate(decision, { onSuccess: onRevised })}>生成恢复计划</button>
+      ) : null}
+      {error ? <p role="alert" className="repro-err">{(error instanceof MOError && REPRO_ACTION_ERROR[error.errorCode]) || '操作未完成，请刷新计划核对状态后重试。'}</p> : null}
     </section>
   )
 }

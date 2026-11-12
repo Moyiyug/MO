@@ -6,10 +6,12 @@ import type { ReproRun } from '@/api/repro'
 const approve = vi.fn()
 const execute = vi.fn()
 const revise = vi.fn()
+const recover = vi.fn()
 vi.mock('@/api/repro', () => ({
   useApproveReproPlan: () => ({ mutate: approve, isPending: false }),
   useExecuteRepro: () => ({ mutate: execute, isPending: false }),
   useReviseReproEnvironment: () => ({ mutate: revise, isPending: false }),
+  useRecoverRepro: () => ({ mutate: recover, isPending: false }),
 }))
 
 import { ReproPlanPanel } from './ReproPlanPanel'
@@ -20,6 +22,18 @@ const run = {
 } as unknown as ReproRun
 
 beforeEach(() => { approve.mockClear(); execute.mockClear(); revise.mockClear() })
+
+it('shows a blocked design separately from command verification', () => {
+  render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!, experiment_review: {
+    schema_version: 1, design_hash: 'design', source_binding: 'source', status: 'blocked',
+    checked_fields: [], unconfirmed_fields: [],
+    issues: [{ code: 'SAMPLE_CAPACITY_EXCEEDED', field: 'planned_base_sizes', severity: 'block', message: '底库最多 1597 条' }],
+  } } }} />)
+  expect(screen.getByText('条件冲突')).toBeTruthy()
+  expect(screen.getByText('底库最多 1597 条')).toBeTruthy()
+  expect(screen.getByText('目标验证')).toBeTruthy()
+  expect((screen.getByRole('button', { name: '批准此计划' }) as HTMLButtonElement).disabled).toBe(true)
+})
 
 it('binds approval to the displayed plan without starting execution', () => {
   render(<ReproPlanPanel run={run} />)

@@ -19,6 +19,18 @@ export const CATEGORY_ZH: Record<string, string> = {
   toolchain_missing: '缺编译工具链', auth_required: '需要登录凭据', missing_weights: '缺少权重', missing_data: '缺少数据',
   network: '网络问题', path_encoding: '路径/编码问题', readme_outdated: 'README 过时', unknown: '未知错误',
 }
+export const REPRO_ACTION_ERROR: Record<string, string> = {
+  EXPERIMENT_DESIGN_BLOCKED: '实验条件有冲突。请修订设计后生成新计划。',
+  EXPERIMENT_DESIGN_NEEDS_INFORMATION: '还有影响实验执行的条件待确认。请核对数据、比较口径和来源。',
+  APPROVED_ENV_CHANGED: '已批准环境的指纹发生变化。请重新生成计划并批准。',
+  ENV_CHANGED: '已批准环境的指纹发生变化。请重新生成计划并批准。',
+  HOST_PYTHON_REPROBE_REQUIRED: '旧记录缺少基础解释器指纹。请重新探测后生成恢复计划。',
+  SOURCE_CHANGED: '源快照已变化。请重新预览、导入来源并生成计划。',
+  SOURCE_DESTINATION_EXISTS: '工作区已占用。请生成恢复计划以使用独立工作区。',
+  RUN_BUSY: '工作区正在使用或运行状态已变化。请等待运行停止，再刷新计划。',
+  WORKSPACE_ENV_UNAVAILABLE: '现有工作区环境无法安全复用。请生成恢复计划或核对工作区设置。',
+  WORKSPACE_ENV_INCOMPATIBLE: '工作区解释器不满足当前版本约束。请核对环境或调整计划。',
+}
 export const TOOL_ZH: Record<string, string> = {
   repro_stage: '进入阶段', load_skill: '加载技能', env_probe: '探测环境', repo_plan: '分析仓库', dep_resolve: '解析依赖',
   classify_error: '诊断错误', run_and_verify: '执行并验证', fetch_asset: '下载资源', paper_numbers: '提取论文数值',
@@ -80,6 +92,20 @@ export function stepsByStage(steps: ReproStep[] = []): Record<string, ReproStep[
   const out: Record<string, ReproStep[]> = {}
   for (const s of steps) (out[s.stage] ??= []).push(s)
   return out
+}
+
+export function commandSummary(command: string, argv?: string[] | null): string {
+  if (!argv?.length) return command.trim().replace(/\s+/g, ' ')
+  const [program, ...args] = argv
+  return [program.split(/[\\/]/).at(-1), ...args].map((part) => /\s/.test(part ?? '') ? JSON.stringify(part) : part).join(' ')
+}
+
+export function roundTime(run: Pick<ReproRun, 'active_s' | 'observed_at' | 'timer_running'>, now: number, receivedAt?: number) {
+  const base = run.active_s ?? 0
+  const snapshot = Date.parse(run.observed_at ?? '')
+  if (!run.timer_running || !Number.isFinite(snapshot)) return { seconds: base, stale: false }
+  const elapsed = Math.max(0, (now - (receivedAt ?? snapshot)) / 1000)
+  return { seconds: base + Math.min(5, elapsed), stale: elapsed >= 5 }
 }
 
 /** First meaningful error line of a failed step: shown under the step instead of just a red X. */
@@ -161,17 +187,22 @@ export function fmtDuration(s?: number | null): string {
 export function argSummary(name: string, args: string): string {
   try {
     const a = JSON.parse(args) as Record<string, unknown>
-    const d = typeof a.description === 'string' ? a.description.trim() : ''
+    const detail = a.description ?? a.purpose
+    const d = typeof detail === 'string' ? detail.trim() : ''
     if (d) return d.length > 120 ? `${d.slice(0, 120)}…` : d
     const v = a.cmd ?? a.command ?? a.stage ?? a.name ?? a.path ?? a.url ?? a.pattern ?? a.change
     if (typeof v === 'string') return v.length > 120 ? `${v.slice(0, 120)}…` : v
-    if (Array.isArray(a.argv)) return a.argv.join(' ').slice(0, 120)
+    if (Array.isArray(a.argv) && a.argv.every((arg): arg is string => typeof arg === 'string')) {
+      const summary = commandSummary('', a.argv)
+      return summary.length > 120 ? `${summary.slice(0, 120)}…` : summary
+    }
     if (name === 'ask_user' && Array.isArray(a.cards)) return `${a.cards.length} 个问题`
   } catch { /* partial json */ }
   return ''
 }
 
 export function initialAnswer(q: ReproQuestion): string {
+  if (q.kind === 'scale' && q.command) return ''
   if (q.default != null) return String(q.default)
   if ((q.kind === 'choice' || q.kind === 'scale') && q.options[0]) return q.options[0].value
   if (q.kind === 'confirm') return 'yes'

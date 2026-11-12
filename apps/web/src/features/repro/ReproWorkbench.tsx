@@ -16,12 +16,18 @@ import { useInlineApprovalSession } from '@/features/kernel/inlineApprovals'
 import { QuestionForm } from './QuestionCard'
 import { ReproPlanPanel } from './ReproPlanPanel'
 import {
-  argSummary, buildLog, callError, callOutcome, OUTCOME_ZH, CATEGORY_ZH, collapseSteps, fmtDuration, STAGE_ZH, STAGES, stageStates, STATUS_ZH, stepsByStage, TOOL_ZH, toolMix, VERDICT_ZH,
+  argSummary, buildLog, callError, callOutcome, OUTCOME_ZH, CATEGORY_ZH, collapseSteps, commandSummary, fmtDuration, REPRO_ACTION_ERROR, roundTime, STAGE_ZH, STAGES, stageStates, STATUS_ZH, stepsByStage, TOOL_ZH, toolMix, VERDICT_ZH,
 } from './reproView'
 
 function statusBadge(status: string) {
   const cls = status === 'done' ? 'ok' : ['needs_user', 'awaiting_approval', 'approved'].includes(status) ? 'wait' : ACTIVE.includes(status as never) ? 'run' : status === 'failed' || status === 'blocked' ? 'bad' : 'draft'
   return <span className={`m3-badge m3-badge--${cls}`} data-testid="repro-status">{STATUS_ZH[status] ?? status}</span>
+}
+
+function metricUnit(unit?: string) {
+  if (unit === 'percent') return '%'
+  if (unit === 'number') return '数值'
+  return unit ?? '—'
 }
 
 function StepIcon({ step }: { step: ReproStep }) {
@@ -48,20 +54,29 @@ function Timeline({ run }: { run: ReproRun }) {
             {steps[s]?.length ? (
               <ul className="repro-tl-steps">
                 {collapseSteps(steps[s]).map(({ step: st, count, error }) => (
-                  <li key={st.id} id={`repro-step-${st.id}`} data-status={st.status} title={st.command}>
+                  <li key={st.id} id={`repro-step-${st.id}`} data-status={st.status}>
                     <StepIcon step={st} />
                     <div className="repro-step-detail">
-                      <span className="repro-step-purpose">{st.purpose || st.command}</span>
+                      {st.purpose ? <span className="repro-step-purpose">{st.purpose}</span> : null}
+                      <details className="repro-muted">
+                        <summary className="break-all">{commandSummary(st.command, st.argv)}</summary>
+                        <pre className="repro-term repro-term--sm">{st.command}</pre>
+                      </details>
                       {count > 1 ? <span className="repro-tl-repeat" data-testid="repro-step-repeat"> ×{count}</span> : null}
-                      {error ? <span className="repro-tl-err" data-testid="repro-step-error">{error}</span> : null}
+                      {error ? <span className="repro-tl-err" data-testid="repro-step-error">{run.recovery_state?.step_id === st.id
+                        ? CATEGORY_ZH[run.recovery_state.category] ?? '安装失败，请查看恢复选项'
+                        : REPRO_ACTION_ERROR[st.outcome ?? ''] ?? error}</span> : null}
                       {st.status !== 'running' ? <span className="block text-xs text-m3-on-surface-variant">
                         {st.exit_code == null ? '未执行完成' : `程序退出 ${st.exit_code}`} · {st.verified ? '验证通过' : '验证未通过'}
+                        {st.finished != null ? ` · 命令耗时 ${fmtDuration(st.finished - st.started)}` : ''}
                       </span> : null}
-                      {st.observations?.map((obs) => (
+                      {run.unavailable_evidence?.includes(st.id) && st.observations?.length ? (
+                        <p className="repro-muted">实测值未获得 · 日志文件已不可用</p>
+                      ) : st.observations?.map((obs) => (
                         <details key={obs.id} className="repro-muted">
                           <summary>{obs.metric} = {obs.value}{obs.unit === 'percent' ? '%' : ''} · 日志第 {obs.line} 行</summary>
-                          <pre className="repro-term repro-term--sm">{obs.text}</pre>
-                          {!run.unavailable_evidence?.includes(st.id) ? <a href={reproLogUrl(run.id, st.id)} target="_blank" rel="noreferrer">打开完整输出</a> : <p>此日志文件已不可用。</p>}
+                          {obs.text ? <pre className="repro-term repro-term--sm">{obs.text}</pre> : null}
+                          <a href={reproLogUrl(run.id, st.id)} target="_blank" rel="noreferrer">打开完整输出</a>
                         </details>
                       ))}
                     </div>
@@ -93,7 +108,7 @@ function ToolCall({ call }: { call: { id: string; name: string; args: string; re
           {outcome === 'running' ? <Loader2 className="repro-spin" /> : outcome === 'failed' ? <X /> : <Check />}
         </span>
       </summary>
-      <pre className="repro-term">{call.result ?? '…'}</pre>
+      {call.result !== '{}' ? <pre className="repro-term">{call.result ?? '…'}</pre> : null}
     </details>
   )
 }
@@ -146,13 +161,14 @@ function LogPane({ run }: { run: ReproRun }) {
 }
 
 function LiveLine({ run }: { run: ReproRun }) {
-  const cur = [...(run.steps ?? [])].reverse().find((st) => st.status === 'running')
+  const cur = run.steps?.at(-1)
+  const lastOutput = [...(run.steps ?? [])].reverse().find((step) => step.last_output_at != null)?.last_output_at
   return (
     <div className="repro-live" data-testid="repro-live" role="status">
       <Loader2 className="repro-spin" aria-hidden />
       <strong>{run.stage_zh ?? STAGE_ZH[run.stage]}</strong>
-      {cur ? <code className="repro-call-arg">{cur.purpose || cur.command}</code> : <span className="repro-muted">思考中…</span>}
-      <span className="repro-muted ml-auto">{fmtDuration(run.active_s)}</span>
+      {cur ? <code className="repro-call-arg">最新步骤 {commandSummary(cur.command, cur.argv)}</code> : <span className="repro-muted">正在准备下一步…</span>}
+      {lastOutput != null ? <span className="repro-muted ml-auto">最近输出 {new Date(lastOutput * 1000).toLocaleTimeString()}</span> : null}
     </div>
   )
 }
@@ -163,6 +179,9 @@ function SidePane({ run }: { run: ReproRun }) {
   const decide = useAnswerKernelApproval()
   const mine = (approvals.data ?? []).filter((a) => a.session_id === run.session_id)
   const diag = [...(run.diagnoses ?? [])].filter((d) => !(d.category === 'unknown' && d.confidence < 0.3)).reverse().slice(0, 4)
+  const targetMetrics = run.target_metrics ?? []
+  const metrics = targetMetrics.length ? targetMetrics : run.comparison?.rows ?? []
+  const target = run.verification_target ?? run.plan?.target
   const env = run.env as { os?: { name?: string; system?: string }; gpu_summary?: string; python?: { version: string }[]; disk_free_gb?: number; memory_gb?: number } | undefined
   return (
     <aside className="repro-side" aria-label="诊断与交互">
@@ -174,7 +193,7 @@ function SidePane({ run }: { run: ReproRun }) {
       ))}
       {!run.readonly && run.pending_questions.length ? (
         <section className="repro-panel repro-panel--ask">
-          <h3>Agent 想问你（第 {run.question_rounds} 轮）</h3>
+          <h3>{run.pending_questions.some((question) => question.kind === 'scale') ? '等待你确认运行规模' : `等待补充信息（第 ${run.question_rounds} 轮）`}</h3>
           <QuestionForm
             key={run.pending_questions.map((q) => q.id).join()}
             questions={run.pending_questions}
@@ -184,27 +203,41 @@ function SidePane({ run }: { run: ReproRun }) {
           {answer.error ? <p className="repro-err">{String(answer.error)}</p> : null}
         </section>
       ) : null}
-      {run.verdict ? (
+      {run.recovery_state ? (
+        <section className="repro-panel repro-panel--warn" aria-label="安装恢复">
+          <h3>安装恢复 · {CATEGORY_ZH[run.recovery_state.category] ?? '需要核对'}</h3>
+          <a className="text-m3-primary" href={`#repro-step-${run.recovery_state.step_id}`}>查看失败步骤</a>
+          <ul className="space-y-2">
+            {run.recovery_state.options.map((option) => (
+              <li key={option.id}><strong>{option.label}</strong><p className="repro-muted">{option.reason}{option.requires_approval ? ' 此操作需要确认。' : ''}</p></li>
+            ))}
+          </ul>
+          {run.recovery_state.cache_missing?.length ? <p className="repro-muted">离线材料缺少 {run.recovery_state.cache_missing.join('、')}</p> : null}
+        </section>
+      ) : null}
+      {run.verdict || metrics.length ? (
         <section className="repro-panel" data-testid="repro-verdict" data-verdict={run.verdict}>
-          <h3>结论</h3>
-          <p className="repro-verdict">{run.verification?.target_verified
+          <h3>{run.verdict ? '结论' : '目标指标'}</h3>
+          {run.verdict ? <p className="repro-verdict">{run.verification?.target_verified
             ? run.verification.kind === 'test_suite' ? '目标测试已验证' : '示例已验证'
-            : run.verdict_zh ?? VERDICT_ZH[run.verdict]}</p>
-          <p className="repro-muted">{run.verification_target
-            ? `验收范围：${run.verification_target.description}。结论仅适用于此目标。`
+            : run.verdict_zh ?? VERDICT_ZH[run.verdict]}</p> : null}
+          <p className="repro-muted">{target
+            ? `验收范围：${target.description}。`
             : '尚未固定验收目标，本次只记录局部验证。'}</p>
           {run.verification?.reason ? <p className="repro-muted">{run.verification.reason}</p> : null}
           {run.summary ? <p className="repro-muted repro-clamp" title="完整内容见中间的复现报告">{run.summary}</p> : null}
-          {run.comparison?.rows.length ? (
+          {metrics.length ? (
             <table className="repro-cmp">
-              <thead><tr><th>指标</th><th>参考值</th><th>实测值</th><th /></tr></thead>
+              <thead><tr><th>指标</th><th>{targetMetrics.length ? '预期值' : '参考值'}</th><th>实测值</th><th>单位</th><th>步骤</th></tr></thead>
               <tbody>
-                {run.comparison.rows.map((r) => (
-                  <tr key={r.metric}><td>{r.metric}</td><td>{r.paper ?? '—'}</td>
-                    <td>{r.evidence && r.ours != null
-                      ? <a href={`#repro-step-${r.evidence.step_id}`} title={`查看日志第 ${r.evidence.line} 行`}>{r.ours}{r.unit === 'percent' ? '%' : ''}</a>
-                      : '—'}</td><td>{r.within_tol == null ? '' : r.within_tol ? '✓' : '✗'}</td></tr>
-                ))}
+                {metrics.map((r) => {
+                  const evidence = r.evidence && !run.unavailable_evidence?.includes(r.evidence.step_id) ? r.evidence : null
+                  const actualUnit = evidence?.unit
+                  return <tr key={r.metric}><td>{r.metric}</td><td>{r.paper ?? '未获得'}</td>
+                    <td>{evidence && r.ours != null ? r.ours : '未获得'}</td><td>{metricUnit(r.unit)}{actualUnit && actualUnit !== r.unit ? `（实测 ${metricUnit(actualUnit)}）` : ''}</td>
+                    <td>{evidence ? <a href={`#repro-step-${evidence.step_id}`}>日志第 {evidence.line} 行</a> : '未获得'}</td>
+                  </tr>
+                })}
               </tbody>
             </table>
           ) : null}
@@ -220,7 +253,8 @@ function SidePane({ run }: { run: ReproRun }) {
                 <strong>{CATEGORY_ZH[d.category] ?? d.category}</strong>
                 <span className="repro-muted">置信度 {Math.round(d.confidence * 100)}%</span>
               </div>
-              {d.evidence_lines[0] ? <pre className="repro-term repro-term--sm">{d.evidence_lines.slice(0, 3).join('\n')}</pre> : null}
+              {d.category !== run.recovery_state?.category && d.category !== 'network' && d.evidence_lines[0]
+                ? <pre className="repro-term repro-term--sm">{d.evidence_lines.slice(0, 3).join('\n')}</pre> : null}
               {d.suggested_fixes[0] ? <p className="repro-muted">建议：{d.suggested_fixes[0].action}</p> : null}
             </div>
           ))}
@@ -258,10 +292,22 @@ export function ReproWorkbench({ runId }: { runId: string }) {
   const cont = useContinueRepro()
   const cancel = useCancelRepro()
   const [text, setText] = useState('')
+  const [clock, setClock] = useState(Date.now)
+  useEffect(() => {
+    if (!run?.timer_running || !run.observed_at) return
+    const receivedAt = q.dataUpdatedAt ?? Date.parse(run.observed_at)
+    const interval = window.setInterval(() => {
+      const now = Date.now()
+      setClock(now)
+      if (now - receivedAt >= 5000) window.clearInterval(interval)
+    }, 250)
+    return () => window.clearInterval(interval)
+  }, [q.dataUpdatedAt, run?.observed_at, run?.timer_running])
   if (q.isLoading) return <div className="repro-empty p-8">加载中…</div>
   if (!run) return <div className="repro-empty p-8">找不到这次复现：{String(q.error ?? '')}</div>
   const running = ACTIVE.includes(run.status)
-  const canContinue = !running && !run.readonly && !run.pending_questions.length && !['awaiting_approval', 'approved', 'interrupted'].includes(run.status)
+  const canContinue = !running && !run.readonly && !run.pending_questions.some((question) => question.blocking !== false) && !['awaiting_approval', 'approved', 'interrupted'].includes(run.status)
+  const elapsed = roundTime(run, clock, q.dataUpdatedAt)
   return (
     <div className="repro-wb" data-testid="repro-workbench" data-status={run.status}>
       <header className="repro-wb-bar">
@@ -272,7 +318,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
         <div className="repro-wb-meta">
           {statusBadge(run.status)}
           <span className="m3-chip" title="当前阶段">{run.stage_zh ?? STAGE_ZH[run.stage]}</span>
-          <span className="repro-muted" title="Agent 运行时长"><Clock aria-hidden className="inline size-4" /> {fmtDuration(run.active_s)}</span>
+          <span className="repro-muted" data-testid="repro-round-time"><Clock aria-hidden className="inline size-4" /> 累计轮次时间 {fmtDuration(elapsed.seconds)}{elapsed.stale ? ' · 状态待同步' : ''}</span>
           <span className="repro-muted" data-testid="repro-cost" title="模型费用（估算）">¥{(run.cost_cny ?? 0).toFixed(3)}</span>
           {run.usage?.cache_hit_rate != null ? <span className="repro-muted" title="前缀缓存命中率">缓存 {Math.round(run.usage.cache_hit_rate * 100)}%</span> : null}
           {run.report_md ? <a className="m3-btn m3-btn--outlined" href={reproBundleUrl(run.id)} download>下载复现资料包</a> : null}
@@ -295,7 +341,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
           </div> : null}
           {run.unavailable_evidence?.length ? <p className="m-4 text-sm text-m3-error" role="status">{run.evidence_notice ?? '部分证据文件已不可用，以下保留当时的结论与日志索引。'}</p> : null}
           <LogPane run={run} />
-          {run.error ? <p className="repro-err">{run.error}</p> : null}
+          {run.error ? <p className="repro-err">{(run.error_code && REPRO_ACTION_ERROR[run.error_code]) || run.error}</p> : null}
           {canContinue ? (
             <form
               className="repro-continue"

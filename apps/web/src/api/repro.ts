@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
+import type { ExperimentDesign, ExperimentReview } from '@/types/experimentDesign'
+
 import { api, getApiBaseUrl } from './client'
 
 export type ReproStatus =
@@ -20,20 +22,26 @@ export interface ReproPlan {
     python?: { executable: string; version: string } | null
     os?: { system?: string; arch?: string }
     profile?: { id?: string; unsupported?: string[] } | null
+    workspace_venv?: { manifest_hash: string } | null
+    dependency_verification?: { step_id: string } | null
     unsupported?: string[]
-    dependencies?: { resolution_status?: string; requirements?: { name: string; specifier?: string }[]; unresolved?: { reason?: string; code?: string; source?: string }[] }
+    dependencies?: { resolution_status?: string; gpu_support?: 'cpu_supported' | 'gpu_required' | 'conflicting' | 'unknown'; requirements?: { name: string; specifier?: string }[]; unresolved?: { reason?: string; code?: string; source?: string }[] }
   }
   source_commit?: string | null
   blockers: string[]
   scope?: string
   limitations?: string[]
+  experiment_design?: ExperimentDesign | null
+  experiment_review?: ExperimentReview | null
+  previous_run_id?: string
+  recovery?: { reason: string; workspace_reused: boolean; previous_status: ReproStatus; previous_cost_usd: number | null; previous_requests?: number; previous_active_s?: number }
 }
 
 export interface ReproOption { value: string; label: string }
 export interface ReproLogRef { path: string; sha256: string }
 export interface ReproObservation {
   id: string; metric: string; value: number; unit: 'number' | 'percent'; step_id: string
-  line: number; text: string; stream: 'stdout'; log: ReproLogRef
+  line: number; text?: string; stream: 'stdout'; log: ReproLogRef
 }
 export type ReproVerificationTarget = ({ cmd: string; argv?: never } | { cmd?: never; argv: string[] }) & {
   kind: 'readme_example' | 'test_suite'; description: string; source_ref: string; source_files: string[]; cwd?: string
@@ -46,6 +54,7 @@ export interface ReproQuestion {
   topic: string
   question: string
   why?: string
+  command?: string
   options: ReproOption[]
   default?: string | null
   blocking?: boolean
@@ -76,6 +85,7 @@ export interface ReproStep {
   diagnosis?: ReproDiagnosis
   started: number
   finished?: number
+  last_output_at?: number | null
 }
 export interface ReproFix { id: string; kind: string; change: string; reason?: string; rollback_cmd?: string | null; stage: string }
 export interface ReproDiagnosis {
@@ -86,6 +96,15 @@ export interface ReproDiagnosis {
   cmd?: string
   stage?: string
   auto?: boolean
+}
+export interface ReproRecoveryState {
+  category: string
+  stage: string
+  step_id: string
+  attempts_remaining: number
+  options: { id: string; label: string; reason: string; requires_approval: boolean; changes: string[] }[]
+  cache_missing?: string[]
+  decision?: string
 }
 export type ReproTimelineItem =
   | { type: 'stage'; stage: string; stage_zh: string; note: string; ts: number }
@@ -99,6 +118,7 @@ export interface ReproComparisonRow {
   metric: string; paper: number | null; ours: number | null; delta: number | null; within_tol: boolean | null; setting?: string | null
   observation_id?: string | null; evidence?: ReproObservation | null; unit?: string; note?: string
 }
+export type ReproTargetMetric = Pick<ReproComparisonRow, 'metric' | 'paper' | 'ours' | 'unit' | 'evidence' | 'within_tol'>
 export interface ReproRun {
   id: string
   project_id: string
@@ -117,15 +137,21 @@ export interface ReproRun {
   started: number
   finished?: number | null
   active_s?: number
+  observed_at?: string
+  timer_running?: boolean
   session_id?: string | null
   usage?: { prompt: number; completion: number; cache_hit: number; cache_miss: number; requests: number; cache_hit_rate: number | null }
   cost_usd?: number | null
   cost_cny?: number
   pending_questions: ReproQuestion[]
   error?: string | null
+  error_code?: string | null
   last_text?: string | null
   readonly?: boolean
   recoverable?: boolean
+  can_recover?: boolean
+  recovery_candidate_id?: string
+  recovery_state?: ReproRecoveryState | null
   can_revise_environment?: boolean
   plan?: ReproPlan | null
   attempt?: number
@@ -139,6 +165,7 @@ export interface ReproRun {
   diagnoses?: ReproDiagnosis[]
   env?: Record<string, unknown>
   comparison?: { rows: ReproComparisonRow[]; summary: string; scale_note?: string | null } | null
+  target_metrics?: ReproTargetMetric[]
   summary?: string | null
   report_md?: string | null
   loaded_skills?: string[]
@@ -170,7 +197,7 @@ export function useReproRun(id: string | undefined) {
   })
 }
 
-export interface CreateReproInput { repo_url?: string; source_id?: string; paper_ref?: string; notes?: string; mode: 'reproduce' | 'diagnose'; verification_target?: ReproVerificationTarget }
+export interface CreateReproInput { repo_url?: string; source_id?: string; paper_ref?: string; notes?: string; mode: 'reproduce' | 'diagnose'; verification_target?: ReproVerificationTarget; experiment_design?: ExperimentDesign }
 
 export function usePreviewReproSource() {
   return useMutation({ mutationFn: (input: { path: string } | { repo_url: string }) =>
@@ -226,6 +253,9 @@ export function useExecuteRepro() {
 }
 export function useReviseReproEnvironment() {
   return useRunAction<ReproPlanDecision>((id) => `/repro/runs/${encodeURIComponent(id)}/plan/revise-environment`, (input) => input)
+}
+export function useRecoverRepro() {
+  return useRunAction<ReproPlanDecision>((id) => `/repro/runs/${encodeURIComponent(id)}/recover`, (input) => input)
 }
 export function reproBundleUrl(id: string) {
   return `${getApiBaseUrl()}/repro/runs/${encodeURIComponent(id)}/bundle`

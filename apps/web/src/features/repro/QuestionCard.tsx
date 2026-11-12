@@ -42,6 +42,7 @@ export function QuestionForm({
             <span className="m3-badge m3-badge--primary">{TOPIC_ZH[q.topic] ?? q.topic}</span>
           </legend>
           {q.why ? <p className="repro-qwhy">{q.why}</p> : null}
+          {q.command ? <pre className="repro-term repro-term--sm">{q.command}</pre> : null}
           {q.kind === 'choice' || q.kind === 'scale' ? (
             <div className="repro-qopts" role="radiogroup" aria-label={q.question}>
               {q.options.map((o) => (
