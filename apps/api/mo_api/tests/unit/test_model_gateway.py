@@ -538,6 +538,61 @@ def _guard_gateway(monkeypatch, responder):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("structured", [False, True])
+async def test_recipe_transport_observes_usage_once(monkeypatch, structured):
+    from mo_api.adapters.model_gateway.gateway import (
+        current_provider_meta,
+        current_transport_request,
+        push_transport_guard,
+        push_transport_observer,
+        push_usage_sink,
+        reset_transport_guard,
+        reset_transport_observer,
+        reset_usage_sink,
+    )
+
+    usage = {"prompt_tokens": 150, "completion_tokens": 40, "total_tokens": 190}
+
+    async def provider(**_kwargs):
+        response = _guard_response("{}")
+        response.usage = usage
+        return response
+
+    gateway = _guard_gateway(monkeypatch, provider)
+    observed = []
+    usage_ledger = []
+    requests = []
+
+    def observe(phase, _attempt):
+        if phase == "response_recorded":
+            observed.append((current_provider_meta() or {}).get("token_usage"))
+
+    observation = push_transport_observer(observe)
+    ledger = push_usage_sink(usage_ledger)
+    guard = push_transport_guard(lambda _attempt: requests.append(current_transport_request()))
+    try:
+        messages = [{"role": "user", "content": "实验条件"}]
+        if structured:
+            reply = await gateway.complete_recipe_structured(
+                "notebook.studio", messages, tool_name="out", schema={"type": "object"},
+            )
+            assert reply.text == "{}"
+        else:
+            assert await gateway.complete_recipe("notebook.studio", messages) == "{}"
+    finally:
+        reset_transport_guard(guard)
+        reset_usage_sink(ledger)
+        reset_transport_observer(observation)
+    assert observed == [usage]
+    assert usage_ledger == [usage]
+    assert len(requests) == 1
+    assert requests[0]["profile_id"] == "fast-profile"
+    assert requests[0]["input_bytes"] >= len("实验条件".encode("utf-8"))
+    assert set(requests[0]) == {"profile_id", "provider", "model_name", "input_bytes", "max_tokens"}
+    assert current_transport_request() is None
+
+
+@pytest.mark.asyncio
 async def test_complete_uses_async_provider_call_and_preserves_content(
     gateway: ModelGateway, store: ProfileStore, monkeypatch
 ) -> None:

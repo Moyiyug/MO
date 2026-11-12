@@ -64,6 +64,9 @@ _transport_observer: ContextVar[TransportObserver | None] = ContextVar(
 _transport_guard: ContextVar[TransportGuard | None] = ContextVar(
     "mo_transport_guard", default=None
 )
+_transport_request: ContextVar[dict[str, str | int] | None] = ContextVar(
+    "mo_transport_request", default=None
+)
 _timeout_cap: ContextVar[float | None] = ContextVar(
     "mo_report_timeout_cap", default=None
 )
@@ -94,13 +97,14 @@ def note_provider_response(
     response_arrived: bool | None,
     finish_reason: object = None,
     token_usage: dict[str, int] | None = None,
+    record_usage: bool = True,
 ) -> None:
     """Remember safe response metadata for the current task. The body is not kept."""
     finish = finish_reason if isinstance(finish_reason, str) and finish_reason in _SAFE_FINISH_REASONS else None
     sink = _usage_sink.get()
-    if sink is not None and token_usage:
+    if record_usage and sink is not None and token_usage:
         sink.append(dict(token_usage))
-    if token_usage:
+    if record_usage and token_usage:
         _append_usage_ledger(token_usage, finish)
     _provider_response_meta.set(
         {
@@ -162,6 +166,12 @@ def push_transport_guard(guard: TransportGuard | None) -> object:
 
 def reset_transport_guard(token: object) -> None:
     _transport_guard.reset(token)  # type: ignore[arg-type]
+
+
+def current_transport_request() -> dict[str, str | int] | None:
+    """Expose a recipe send's profile and size to the current guard, without the request content."""
+    value = _transport_request.get()
+    return None if value is None else dict(value)
 
 
 def push_report_timeout_cap(seconds: float | None) -> object:
@@ -424,7 +434,7 @@ class ModelGateway:
         self.timeout_seconds = settings.model_call_timeout_seconds
         self.max_retries = settings.model_call_max_retries
 
-    def _note_transport(self, phase: str, attempt: int) -> None:
+    def _note_transport(self, phase: str, attempt: int, *, request: dict[str, str | int] | None = None) -> None:
         """Run every send guard, then record the attempt. A refusal is not sent."""
         if phase == "start":
             guard = getattr(self, "before_transport", None)
@@ -432,7 +442,11 @@ class ModelGateway:
                 guard(attempt)
             extra = _transport_guard.get()
             if extra is not None:
-                extra(attempt)
+                token = _transport_request.set(request)
+                try:
+                    extra(attempt)
+                finally:
+                    _transport_request.reset(token)
         observer = _transport_observer.get()
         if observer is not None:
             observer(phase, attempt)
@@ -605,8 +619,15 @@ class ModelGateway:
         retry_count = self.max_retries if retry_ambiguous else 0
         last_failure_kind = ModelCallFailureKind.UNKNOWN
         last_code = "MODEL_CALL_FAILED"
+        request = None
+        if _transport_guard.get() is not None:
+            content = json.dumps({key: kwargs[key] for key in ("messages", "tools", "response_format") if key in kwargs},
+                                 ensure_ascii=False, separators=(",", ":"))
+            request = {"profile_id": profile.id, "provider": profile.provider, "model_name": profile.model_name,
+                       "input_bytes": len(content.encode("utf-8", errors="replace")),
+                       "max_tokens": kwargs["max_tokens"]}
         for attempt in range(retry_count + 1):
-            self._note_transport("start", attempt + 1)
+            self._note_transport("start", attempt + 1, request=request)
             effective_timeout = _bounded_timeout(call_timeout)
             kwargs["timeout"] = effective_timeout
             _provider_response_meta.set(None)
@@ -646,6 +667,12 @@ class ModelGateway:
                     ) from None
                 await asyncio.sleep(0.5 * (2**attempt))
                 continue
+            if _transport_observer.get() is not None:
+                # Normalization below the recipe entry point still records the usage ledger once.
+                choices = _field(response, "choices")
+                finish = _field(choices[0], "finish_reason") if isinstance(choices, (list, tuple)) and choices else None
+                note_provider_response(response_arrived=True, finish_reason=finish, token_usage=_safe_token_usage(response),
+                                       record_usage=False)
             self._note_transport("response_recorded", attempt + 1)
             return response
 
