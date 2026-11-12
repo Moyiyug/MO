@@ -22,6 +22,8 @@
 
 每次 CI 工作流运行只由 `backend-full` 执行一次后端全量离线回归，临时数据库写入 CI runner 的临时目录。`backend-fast` 保留原检查名供分支保护使用，等待全量并转发其结果。PR 和 `master` 推送各自触发工作流。已推送的分支缺少自动运行时，可在 Actions 中对该分支手动运行 `ci`。优先复用同一受测提交已有的通过记录或等待运行中的检查。交接记录附工作流链接、`backend-full` 打印的实际 checkout SHA 和用例结果。仅有本地改动或 CI 暂不可用时，全量验收记为待完成。
 
+`backend-full` 使用 pytest `-v`。日志开头记录 xdist 实际启动的 worker 数，执行过程中逐条记录用例名和结果。
+
 **已知存量失败**（2026-10-22 在 master `6ffa94f` 和关注视角分支上各跑同一组命令。两边失败名单相同，交接时只允许这些）：
 
 - `unit/test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`：Windows 文件模式 `438`，断言是 `0o600`。master 与本分支都是这条断言失败。
@@ -86,6 +88,8 @@ apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo
 `apps/api/mo_api/tests/conftest.py` 提供临时 SQLite engine、Plan SQLite saver、Execute MemorySaver、API client，并替换模型、RepoDiscovery、摄取、PaperQA/Web Research、向量化等依赖。API 测试通过 ASGITransport 访问实际 routes/services，外围模型/网络使用 fake。
 
 实验问句分类、实验条件校验、读者报告校验（`test_reader_report_validation.py`）和读者报告提示词（`test_reader_report_prompts.py`）使用 `pure_unit` 标记。标记用例省略 SQLite 建表及执行图初始化，仍应用现有离线替身。显式依赖 `engine`、`plan_graph` 或 `execute_graph` 的标记用例会在收集时失败，尝试走数据库连接或工作流入口也会被拦截。
+
+报告再生成的中英文措辞由 `unit/test_report_regeneration_feedback.py` 直接验证判定函数，也使用 `pure_unit`。章节接口保留代表性的 200 和 409 用例，分别验证仅目标产物增加版本、需重规划时版本不变。
 
 注意真实边界：
 
