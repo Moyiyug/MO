@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Any, Literal, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel, WithJsonSchema
 
 from ...models.agent import AgentToolResult
+from ...models.experiment_design import ExperimentDesign
 from .contracts import AgentToolContext, AgentToolDefinition
 from .registry import AgentToolRegistry
 
@@ -240,12 +241,11 @@ class ProposalContractArgs(_LearningMutation):
     unknowns: list[str] | None = None
     must_cover: list[str] | None = None
     experiment_design_required: bool = Field(False, description="Set true when the user requests an experiment design, even if some conditions need clarification.")
-    experiment_design: dict[str, Any] | None = Field(None, description=(
-        "Declared conditions: objective, total_samples, held_out_samples, disjoint_query_base, planned_base_sizes, "
-        "evaluation_goal (same_corpus_accuracy, corpus_coverage or other), candidate_scope, truth_scope, returned_k, "
-        "truth_k, varied_factors, claimed_single_factor and evidence_refs (condition name to known S#.# references). "
-        "Omit unknown conditions. Never send a review."
-    ))
+    # Advertise the candidate schema while retaining the facade's bounded repair for invalid drafts.
+    experiment_design: Annotated[dict[str, Any], WithJsonSchema(ExperimentDesign.model_json_schema())] | None = Field(
+        None, description=("Declared conditions. Omit unknown values and never send a review. "
+                           'Use evidence_refs such as {"total_samples": ["S1.1"]}.')
+    )
 
 
 class ProposalTask(BaseModel):

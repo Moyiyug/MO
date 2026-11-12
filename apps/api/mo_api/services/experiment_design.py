@@ -53,6 +53,12 @@ def check_experiment_design(spec: ExperimentDesign) -> list[DesignIssue]:
     return _check(spec, None)
 
 
+def declared_base_capacity(spec: ExperimentDesign) -> int | None:
+    if spec.disjoint_query_base is True and spec.total_samples is not None and spec.held_out_samples is not None:
+        return spec.total_samples - spec.held_out_samples
+    return None
+
+
 def _check(spec: ExperimentDesign, scopes: Mapping[str, DesignSource] | None) -> list[DesignIssue]:
     issues = []
     invalid_sizes = sorted({size for size in spec.planned_base_sizes if size < 1})
@@ -60,13 +66,12 @@ def _check(spec: ExperimentDesign, scopes: Mapping[str, DesignSource] | None) ->
         sizes = "、".join(map(str, invalid_sizes))
         issues.append(DesignIssue(code="INVALID_BASE_SIZE", field="planned_base_sizes", severity="block",
                                   message=f"底库大小必须至少为 1。无效值为 {sizes}。"))
-    if spec.disjoint_query_base is True and spec.total_samples is not None and spec.held_out_samples is not None:
-        available = spec.total_samples - spec.held_out_samples
-        if available < 0 or any(size > available for size in spec.planned_base_sizes):
-            issues.append(DesignIssue(
-                code="SAMPLE_CAPACITY_EXCEEDED", field="planned_base_sizes", severity="block",
-                message=f"总量 {spec.total_samples} 留出 {spec.held_out_samples} 后，底库最多 {max(available, 0)} 条。",
-            ))
+    available = declared_base_capacity(spec)
+    if available is not None and (available < 0 or any(size > available for size in spec.planned_base_sizes)):
+        issues.append(DesignIssue(
+            code="SAMPLE_CAPACITY_EXCEEDED", field="planned_base_sizes", severity="block",
+            message=f"总量 {spec.total_samples} 留出 {spec.held_out_samples} 后，底库最多 {max(available, 0)} 条。",
+        ))
     if spec.evaluation_goal == "same_corpus_accuracy":
         candidate = (scopes or {}).get(spec.candidate_scope or "")
         truth = (scopes or {}).get(spec.truth_scope or "")

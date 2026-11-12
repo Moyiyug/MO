@@ -276,7 +276,8 @@ class ModelGatewayArtifactEnhancer:
             user_content += (
                 "\nFor this experiment, include an experiment_design candidate only from declared conditions. "
                 "Use evidence_refs with the listed evidence IDs. Omit unknown fields and leave the candidate absent "
-                "when conditions are insufficient. Do not include an experiment_review.\n"
+                "when conditions are insufficient. Do not include an experiment_review. Prefer one minimal "
+                "experiment and add an alternative only when it addresses a material trade-off.\n"
                 f"ExperimentDesign JSON schema: {json.dumps(ExperimentDesign.model_json_schema(), ensure_ascii=False)}\n"
                 f"<untrusted_experiment_sources>{source_data}</untrusted_experiment_sources>"
             )

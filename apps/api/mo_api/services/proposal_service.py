@@ -17,13 +17,17 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from pydantic import ValidationError
 from sqlmodel import Session, select
 
 from ..models.experiment_design import DesignIssue, ExperimentDesign, ExperimentReview
 from ..storage.agent_tables import (
     ConversationTable, NotebookSourceChunkTable, NotebookSourceTable, ProposalEventTable, ProposalProjectTable,
 )
-from .experiment_design import DesignSource, design_needs_confirmation, review_experiment_design, structured_source_conditions
+from .experiment_design import (
+    DesignSource, declared_base_capacity, design_fingerprint, design_needs_confirmation,
+    review_experiment_design, structured_source_conditions,
+)
 
 STAGES = ("intake", "landscape", "converge", "vet", "contract")
 STAGE_ZH = {"intake": "起点", "landscape": "全景", "converge": "收敛", "vet": "质询", "contract": "契约"}
@@ -837,6 +841,44 @@ class ProposalService:
         if design_needs_confirmation(design, review):
             return ProposalError("EXPERIMENT_DESIGN_NEEDS_INFORMATION", "请先核对影响实验方案的条件。")
         return None
+
+    def experiment_publication_issue(self, cid: str, submitted_design: dict[str, Any] | None) -> str | None:
+        """Return user guidance if this turn's submitted draft cannot be published as a plan."""
+        pending = "这次实验草稿的条件还未核对。请确认实验目标和影响验证的条件，再更新草稿。"
+        if submitted_design is None:
+            return pending
+        try:
+            design = ExperimentDesign.model_validate(submitted_design)
+        except ValidationError:
+            return pending
+        row = self.get(cid)
+        if row is None:
+            return pending
+        review = self._current_experiment_review(row)
+        if review is None or review.design_hash != design_fingerprint(design):
+            return pending
+        stale = next((issue for issue in review.issues if issue.code == "DESIGN_REVIEW_STALE"), None)
+        if stale is not None:
+            return stale.message
+        if review.status != "blocked" and not design_needs_confirmation(design, review):
+            return None
+        issues = sorted((issue for issue in review.issues if issue.severity != "note"),
+                        key=lambda issue: issue.severity != "block")[:3]
+        if not issues:
+            return pending
+        next_step = {
+            "SAMPLE_CAPACITY_EXCEEDED": "请确认要比较哪些符合上限的底库规模。",
+            "TRUTH_SCOPE_MISMATCH": "请确认要衡量同库准确性还是覆盖损失。",
+        }.get(issues[0].code, "")
+        capacity = declared_base_capacity(design)
+        capacity_note = ""
+        if capacity is not None and capacity >= 0 and not any(
+            issue.code == "SAMPLE_CAPACITY_EXCEEDED" for issue in review.issues
+        ):
+            capacity_note = f"若草稿中的划分成立，底库最多 {design.total_samples} − {design.held_out_samples} = {capacity} 条。"
+        sections = ["实验草稿还需要修订或确认。", capacity_note,
+                    "\n".join(f"- {issue.message}" for issue in issues), next_step]
+        return "\n\n".join(section for section in sections if section)
 
     def draft_contract(self, cid: str, fields: dict[str, Any], *, by_user: bool = False,
                        experiment_design: ExperimentDesign | None = None, experiment_design_required: bool = False,

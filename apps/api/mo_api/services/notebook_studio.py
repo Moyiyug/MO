@@ -22,8 +22,9 @@ from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 from ..models.learning_preferences import LensSnapshot
-from ..models.notebook import NotebookNote, NotebookSettings
+from ..models.notebook import NotebookNote, NotebookSettings, StudioIntent
 from ..storage.agent_tables import ConversationTable, NotebookNoteTable
+from .experiment_expression import experiment_answer_tail
 from .lenient_json import load_lenient
 from .notebook_lens import PreferenceSnapshotUnsupported, parse_lens_snapshot, render_lens_instruction
 from .notebook_service import CHUNK_EVIDENCE_PREFIX, NotebookService
@@ -172,8 +173,22 @@ _ENGINEERING_INSTRUCTIONS = {
 }
 
 
-def kind_instruction(kind: str, lens: str) -> str:
+_EXPERIMENT_INSTRUCTIONS = {
+    "study_guide": (
+        "输出实验学习指南，按实验目标、比较条件、当前结果和下一项验证组织。"
+        "让读者能按材料核对数据、对照和指标。计划中的结果写为待测。"
+    ),
+    "principles": (
+        "输出实验原理讲解，按实验目标、机制成立的条件、结果所能支持的解释和如何验证组织。"
+        "先用材料中的实际例子讲清机制，再给一个能区分解释的验证动作。"
+    ),
+}
+
+
+def kind_instruction(kind: str, lens: str, *, experiment: bool = False) -> str:
     """The task text for one kind under one lens (sits after the shared sources: cache-safe)."""
+    if experiment and kind in _EXPERIMENT_INSTRUCTIONS:
+        return _EXPERIMENT_INSTRUCTIONS[kind]
     if kind == "practices":
         return _PRACTICES.replace("{loc}", _LOC.get(lens, _LOC["balanced"]))
     if lens == "engineering" and kind in _ENGINEERING_INSTRUCTIONS:
@@ -707,11 +722,14 @@ class StudioService:
         self.session = session
         self.notebooks = NotebookService(session)
 
-    def start(self, notebook_id: str, kind: str, focus: str | None) -> NotebookNote:
+    def start(
+        self, notebook_id: str, kind: str, focus: str | None, *, intent: StudioIntent | None = None,
+    ) -> NotebookNote:
         if kind not in KINDS:
             raise ValueError(kind)
-        self.notebooks._conversation(notebook_id)
-        if not self.notebooks.enabled_chunks(notebook_id):
+        conversation = self.notebooks._conversation(notebook_id)
+        sources = self.notebooks.enabled_chunks(notebook_id)
+        if not sources:
             from .notebook_ingest import SourceIngestError
 
             raise SourceIngestError("NO_SOURCES", "请先添加并勾选至少一个来源（例如一个代码仓库）。")
@@ -720,6 +738,12 @@ class StudioService:
         count = sum(1 for note in self.notebooks.list_notes(notebook_id) if note.kind == kind)
         label = KINDS[kind]["label"]
         snapshot = LensSnapshot(lens=settings.lens).model_dump(mode="json")
+        experiment = kind in _EXPERIMENT_INSTRUCTIONS and intent == "experiment"
+        if kind in _EXPERIMENT_INSTRUCTIONS and intent is None and conversation.kind == "proposal":
+            from .proposal_service import ProposalService
+
+            proposal = ProposalService(self.session).get(notebook_id)
+            experiment = bool(proposal is not None and proposal.state.get("experiment_design"))
         row = NotebookNoteTable(
             id=uuid.uuid4().hex,
             conversation_id=notebook_id,
@@ -732,9 +756,11 @@ class StudioService:
                 "stage": "collecting",
                 "stage_label": STAGES["collecting"],
                 "focus": (focus or "").strip(),
+                "intent": intent,
+                "experiment_material": experiment,
                 "settings": settings.model_dump(mode="json"),
                 "preference_snapshot": snapshot,
-                "source_count": len({source.id for _c, source in self.notebooks.enabled_chunks(notebook_id)}),
+                "source_count": len({source.id for _c, source in sources}),
             },
             evidence_ids=[],
             created_at=now,
@@ -1010,6 +1036,7 @@ class StudioService:
             self._commit()
             return
         settings = NotebookSettings(**(meta.get("settings") or {}))
+        experiment = bool(meta.get("experiment_material")) and kind in _EXPERIMENT_INSTRUCTIONS
         focus = " ".join(x for x in [meta.get("focus") or "", settings.focus, settings.goal] if x)
         saved_partial = False
         try:
@@ -1032,7 +1059,10 @@ class StudioService:
                 customization.append(f"重点模块/主题：{settings.focus}")
             if meta.get("focus"):
                 customization.append(f"本次产出的额外要求：{meta['focus']}")
-            customization.append(render_lens_instruction(snapshot) + _STUDIO_LENS_TAIL[kind][snapshot.lens])
+            lens_guidance = render_lens_instruction(snapshot)
+            if not experiment:
+                lens_guidance += _STUDIO_LENS_TAIL[kind][snapshot.lens]
+            customization.append(lens_guidance)
             if kind in {"quiz", "glossary", "faq", "study_guide"}:
                 from .notebook_mastery import MasteryService
 
@@ -1042,7 +1072,10 @@ class StudioService:
                         "读者的薄弱概念（来自记忆卡片「再看看」、自测错题和引导学习）：" + "、".join(weak)
                         + "。请优先覆盖这些概念" + ("，至少一半题目围绕它们。" if kind == "quiz" else "。")
                     )
-            task = f"任务：{kind_instruction(kind, snapshot.lens)}"
+            if experiment:
+                actions = self.notebooks.completed_experiment_actions(row.conversation_id)
+                customization.append(experiment_answer_tail(shorter=False, completed_actions=actions))
+            task = f"任务：{kind_instruction(kind, snapshot.lens, experiment=experiment)}"
             if skeleton_prompt:
                 task += f"\n\n{skeleton_prompt}"
             messages = [

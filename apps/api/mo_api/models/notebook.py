@@ -148,9 +148,13 @@ class RepoOption(BaseModel):
     has_call_paths: bool = False
 
 
+StudioIntent = Literal["experiment", "repository"]
+
+
 class StudioRequest(BaseModel):
     kind: StudioKind
     focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] | None = None
+    intent: StudioIntent | None = None
 
 
 _Goal = Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)]

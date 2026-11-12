@@ -4,6 +4,19 @@ from mo_api.services.proposal_service import ProposalService
 from mo_api.storage.agent_tables import ConversationTable
 
 
+def test_proposal_tool_advertises_typed_design_without_bypassing_facade_repair():
+    from mo_api.agents.tools.domain_tools import ProposalContractArgs
+
+    schema = ProposalContractArgs.model_json_schema()["properties"]["experiment_design"]
+    candidate = next(option for option in schema["anyOf"] if option.get("type") == "object")
+    fields = candidate["properties"]
+    assert {option["type"] for option in fields["claimed_single_factor"]["anyOf"]} == {"boolean", "null"}
+    refs = fields["evidence_refs"]["additionalProperties"]
+    assert refs["type"] == "array" and refs["items"]["type"] == "string"
+    invalid = {"objective": "检查比较范围", "evidence_refs": ["S1.1"]}
+    assert ProposalContractArgs(experiment_design=invalid).experiment_design == invalid
+
+
 def test_unresolvable_notebook_reference_and_contract_edit(engine):
     from mo_api.models.experiment_design import ExperimentDesign
 

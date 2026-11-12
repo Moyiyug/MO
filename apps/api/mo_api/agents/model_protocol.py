@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, Field, ValidationError
 
 from ..adapters.model_gateway.gateway import ModelCallError, ModelGateway
 from ..models.model import ModelAssistantTurn, ModelToolCall, ModelToolDefinition, ThinkingLevel
+from ..services.experiment_expression import LengthException
 from .policy import AgentResearchClaim
 from .skills.catalog import SkillDefinition
 from .tools.contracts import AgentToolDefinition
@@ -28,6 +29,7 @@ class AgentModelTurn(BaseModel):
         "research", "navigation", "clarification", "action_receipt", "unstructured"
     ] = "unstructured"
     reasoning_content: str | None = None
+    length_exception: LengthException | None = None
 
 
 class AgentModelClient(Protocol):
@@ -405,11 +407,13 @@ def _turn_from_object(obj: dict[str, Any]) -> tuple[str, AgentModelTurn | None]:
         claims = []
     if kind not in _LEGAL_RESPONSE_KINDS or not _claims_ok(claims):
         return "damaged", None
+    reason = obj.get("length_exception")
     try:
         return "ok", AgentModelTurn(
             content=str(obj["content"]).strip(),
             response_kind=kind,
             claims=claims,
+            length_exception=reason if reason in get_args(LengthException) else None,
         )
     except ValidationError:
         return "damaged", None

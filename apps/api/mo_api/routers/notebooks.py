@@ -246,7 +246,7 @@ def get_guide(notebook_id: str, session: Session = Depends(get_session)):
 @router.post("/{notebook_id}/studio", response_model=NotebookNote, status_code=202)
 async def start_studio(notebook_id: str, payload: StudioRequest, session: Session = Depends(get_session)):
     try:
-        note = notebook_studio.StudioService(session).start(notebook_id, payload.kind, payload.focus)
+        note = notebook_studio.StudioService(session).start(notebook_id, payload.kind, payload.focus, intent=payload.intent)
     except AgentRecordNotFound:
         return _not_found()
     except SourceIngestError as exc:

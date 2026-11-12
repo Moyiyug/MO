@@ -52,6 +52,7 @@ from ..storage.agent_tables import (
 from ..storage.repositories import TaskRepository
 from ..storage.tables import MechanismExplainerTable, RepoCardTable
 from . import notebook_paper, notebook_repo
+from .experiment_expression import LONG_ANSWER_GUIDANCE, SHORT_ANSWER_GUIDANCE
 from .notebook_repo import RepoChunk, RepoMaterial
 from .notebook_ingest import (
     ParsedSource,
@@ -1121,6 +1122,12 @@ class NotebookService:
         return NotebookSettings.model_validate(saved.model_dump(exclude={"revision"}))
 
     def settings_prompt(self, notebook_id: str) -> str | None:
+        return self._settings_prompt(notebook_id, include_response_length=True)
+
+    def stable_settings_prompt(self, notebook_id: str) -> str | None:
+        return self._settings_prompt(notebook_id, include_response_length=False)
+
+    def _settings_prompt(self, notebook_id: str, *, include_response_length: bool) -> str | None:
         settings = self.get_settings(notebook_id)
         lines: list[str] = []
         if settings.goal:
@@ -1139,13 +1146,46 @@ class NotebookService:
                 "references, then end with ONE short check-for-understanding question or a suggested next file to read. "
                 "If the user's question is vague, first ask what they already know."
             )
-        if settings.response_length == "shorter":
-            lines.append("Keep answers short (under ~150 Chinese characters unless code is needed).")
-        elif settings.response_length == "longer":
-            lines.append("Give thorough, well-structured answers.")
-        if not settings.goal and not settings.focus and settings.chat_mode == "default" and settings.response_length == "default" and settings.level == "intermediate":
+        response_length = settings.response_length if include_response_length else "default"
+        if response_length == "shorter":
+            lines.append(SHORT_ANSWER_GUIDANCE)
+        elif response_length == "longer":
+            lines.append(LONG_ANSWER_GUIDANCE)
+        if not settings.goal and not settings.focus and settings.chat_mode == "default" and response_length == "default" and settings.level == "intermediate":
             return None
         return "Notebook configuration (set by the user):\n" + "\n".join(lines)
+
+    def completed_experiment_actions(self, notebook_id: str) -> list[str]:
+        """Verified fixed targets with durable step references in this notebook."""
+        from ..storage.repro_memory_tables import ReproCheckpointTable, ReproProjectTable, ReproRunTable
+
+        rows = self.session.exec(
+            select(ReproCheckpointTable.run_id, ReproCheckpointTable.snapshot)
+            .join(ReproRunTable, ReproRunTable.id == ReproCheckpointTable.run_id)
+            .join(ReproProjectTable, ReproProjectTable.id == ReproRunTable.project_id)
+            .where(ReproProjectTable.notebook_id == notebook_id)
+            .order_by(ReproRunTable.started_at.desc(), ReproRunTable.id)
+            .limit(20)
+        )
+        actions: list[str] = []
+        seen: set[str] = set()
+        for run_id, snapshot in rows:
+            verification = snapshot.get("verification") or {}
+            description = verification.get("description")
+            if verification.get("target_verified") is not True or not description or description in seen:
+                continue
+            step_id = verification.get("step_id")
+            if not step_id:
+                continue
+            step = next((item for item in snapshot.get("steps", ()) if item.get("id") == step_id), {})
+            stdout = (step.get("logs") or {}).get("stdout") or {}
+            if step.get("verified") is not True or not stdout.get("sha256"):
+                continue
+            actions.append(f"{description[:280]}（运行 {run_id}，步骤 {step_id}）")
+            seen.add(description)
+            if len(actions) == 4:
+                break
+        return actions
 
     def guide(self, notebook_id: str) -> NotebookGuide:
         conversation = self._conversation(notebook_id)

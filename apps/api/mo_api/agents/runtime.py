@@ -19,7 +19,15 @@ from ..models.agent import (
     AgentToolError,
     ConversationEventType,
     MessageRole,
+    ToolCallStatus,
     TurnStatus,
+)
+from ..services.experiment_expression import (
+    LONG_ANSWER_GUIDANCE,
+    PROPOSAL_EXPERIMENT_GUIDANCE,
+    SHORT_ANSWER_TARGET,
+    experiment_answer_tail,
+    experiment_needs_reasoning,
 )
 from .guards import TurnToolGuard
 from .tools.result_budget import tool_context_content
@@ -146,6 +154,7 @@ def held_off_tools(text: str) -> frozenset[str]:
 _USER_COPY: dict[str, tuple[str, str | None]] = {
     "TOOL_NOT_FOUND": ("这个操作暂不可用，Agent 会换一种做法。", None),
     "USER_CONSENT_REQUIRED": ("推进开题阶段需要你本人确认，这一步没有执行。", "回复“进入下一步”或“我选 D1”即可继续。"),
+    "EXPERIMENT_DRAFT_REVIEW_REQUIRED": ("实验条件还有待核对，暂未生成带默认答案的澄清卡。", "请先确认草稿中的待核对条件。"),
     "INVALID_TOOL_ARGUMENTS": ("参数不符合要求，Agent 会修正后重试。", None),
     "FULL_REGEN_NOT_AVAILABLE": ("整份报告不能一次重写，改为按章节重新生成。", None),
     "TASK_CHOICE_REQUIRED": ("有多个同名任务，需要你先在候选卡里选一个。", None),
@@ -865,10 +874,15 @@ class AgentTurnRuntime:
                 allowed_definitions = self._wire_definitions(skill, visible, switched_skill)
                 self.repository.begin_model_operation(turn_id, kind="complete")
                 try:
+                    messages = self._model_messages(turn, visible)
                     choice = self._thinking_choice(turn.conversation_id)
+                    if (choice == "auto" and skill.id in {"notebook-qa", "evidence-qa", "proposal-mentor"}
+                            and self._frozen.get(turn_id, {}).get("experiment_reasoning")):
+                        # Pin the auto decision for this turn, including its tool follow-ups.
+                        choice = "high"
                     level_kw = {} if choice == "auto" else {"thinking_level": choice}
                     reply = await self.model.complete(
-                        self._model_messages(turn, visible),
+                        messages,
                         allowed_definitions,
                         need_reasoning=(choice != "off") if choice != "auto" else skill.id in {
                             "research-design",
@@ -1202,6 +1216,18 @@ class AgentTurnRuntime:
                         )
                     if decision.error is not None:
                         self._reject(turn, call, decision.error)
+                        continue
+                    if proposed.name == "proposal.ask_frontier" and skill.id == "proposal-mentor" and (
+                        self._experiment_publication_issue(turn) is not None
+                        or any(self._is_experiment_draft(item.name, item.arguments)
+                               for item in normalized.tool_calls[index + 1:])
+                    ):
+                        self._reject(turn, call, AgentToolError(
+                            code="EXPERIMENT_DRAFT_REVIEW_REQUIRED",
+                            message="An unresolved experiment draft cannot supply recommended defaults",
+                            resolution="Resolve the draft review first, or ask about the unresolved condition in your reply",
+                            retryable=False,
+                        ))
                         continue
                     result = await self.registry.invoke(
                         skill_id=skill.id,
@@ -1610,8 +1636,32 @@ class AgentTurnRuntime:
             item.tool_name in tools or item.approval_id is not None for item in calls
         )
 
+    @staticmethod
+    def _is_experiment_draft(tool_name: str, arguments: dict[str, Any]) -> bool:
+        return tool_name == "proposal.draft_contract" and (
+            arguments.get("experiment_design_required") is True or arguments.get("experiment_design") is not None
+        )
+
+    def _experiment_publication_issue(self, turn: Any) -> str | None:
+        if turn.skill_id != "proposal-mentor" or not turn.proposed_call_count:
+            return None
+        attempt = next((call for call in reversed(self.repository.list_tool_calls_for_turn(turn.id))
+                        if self._is_experiment_draft(call.tool_name, call.arguments)), None)
+        if attempt is None:
+            return None
+        from ..services.proposal_service import ProposalService
+
+        candidate = attempt.arguments.get("experiment_design")
+        submitted = candidate if attempt.status == ToolCallStatus.COMPLETED and isinstance(candidate, dict) else None
+        return ProposalService(self.repository.session).experiment_publication_issue(turn.conversation_id, submitted)
+
     def _persist_interim(self, turn_id: str, reply: AgentModelTurn) -> None:
         turn = self.repository.get_turn(turn_id)
+        if turn.skill_id == "proposal-mentor" and (
+            any(self._is_experiment_draft(call.name, call.arguments) for call in reply.tool_calls)
+            or self._experiment_publication_issue(turn)
+        ):
+            return
         text, evidence_ids, _task = self._prepare_content(turn, reply, strict=False)
         if not text.strip():
             return
@@ -1628,6 +1678,8 @@ class AgentTurnRuntime:
         self, turn_id: str, reply: AgentModelTurn
     ) -> TurnOutcome:
         turn = self.repository.get_turn(turn_id)
+        if issue := self._experiment_publication_issue(turn):
+            reply = AgentModelTurn(content=issue, response_kind="clarification")
         if reply.response_kind == "unstructured":
             return self._fail(turn_id, "RESPONSE_METADATA_REQUIRED")
         if reply.response_kind == "research" and not reply.claims:
@@ -1642,6 +1694,7 @@ class AgentTurnRuntime:
             return self._fail(turn_id, exc.code)
         content = self._with_page_mentions(turn.conversation_id, content)
         self._meta_turn_id = turn_id
+        model_context = (turn.continuation or {}).get("model_context") or {}
         message = self.repository.append_message(
             turn.conversation_id,
             role=MessageRole.ASSISTANT,
@@ -1649,7 +1702,12 @@ class AgentTurnRuntime:
             turn_id=turn_id,
             task_id=message_task_id,
             evidence_ids=evidence_ids,
-            **self._message_meta_kwargs(turn.conversation_id, content, reply),
+            **self._message_meta_kwargs(
+                turn.conversation_id,
+                content,
+                reply,
+                shorter=model_context.get("response_length") == "shorter",
+            ),
         )
         saved = self.repository.finish_turn(turn_id, status=TurnStatus.COMPLETED)
         self.repository.append_event(
@@ -1879,7 +1937,9 @@ class AgentTurnRuntime:
             return content
         return add_page_mentions(content, snapshot)
 
-    def _message_meta_kwargs(self, conversation_id: str, content: str, reply: AgentModelTurn) -> dict[str, Any]:
+    def _message_meta_kwargs(
+        self, conversation_id: str, content: str, reply: AgentModelTurn, *, shorter: bool = False,
+    ) -> dict[str, Any]:
         """Claim labels after the gate + a snapshot of the [S#.#] sources the body cites."""
         meta: dict[str, Any] = {}
         if reply.claims:
@@ -1904,6 +1964,13 @@ class AgentTurnRuntime:
                     snapshot = {}
                 if snapshot:
                     meta["citations"] = snapshot
+        if shorter:
+            count = sum(not character.isspace() for character in content)
+            if count > SHORT_ANSWER_TARGET:
+                meta["answer_length"] = {
+                    "non_whitespace_characters": count,
+                    "reason": reply.length_exception or "unspecified",
+                }
         if not meta:
             return {}
         try:
@@ -1987,7 +2054,10 @@ class AgentTurnRuntime:
             if stable:
                 prefix.append({"role": "system", "content": stable})
             try:
-                guidance = self.notebook.settings_prompt(turn.conversation_id)
+                settings_prompt = getattr(self.notebook, "stable_settings_prompt", None)
+                if settings_prompt is None:
+                    settings_prompt = self.notebook.settings_prompt
+                guidance = settings_prompt(turn.conversation_id)
             except Exception:
                 guidance = None
             if guidance:
@@ -2118,6 +2188,8 @@ class AgentTurnRuntime:
         changed = False
         if cached is None:
             blocks: list[str] = []
+            response_length = "default"
+            experiment_reasoning = False
             bound = self._bound_task_id(turn)
             if bound:
                 blocks.append(
@@ -2125,8 +2197,13 @@ class AgentTurnRuntime:
                     "Prefer this task_id for all tool calls unless the user explicitly names another."
                 )
             if self.notebook is not None:
-                if not self._has_notebook_sources(turn.conversation_id):
+                has_sources = self._has_notebook_sources(turn.conversation_id)
+                if not has_sources:
                     blocks.append("This notebook has no sources yet (nothing to search or cite).")
+                experiment_reasoning = experiment_needs_reasoning(
+                    query, has_sources=has_sources,
+                    source_context="\n".join(part for part in (stable, retrieved) if part),
+                )
                 if retrieved:
                     blocks.append(retrieved)
                 proposal_state = self._proposal_state(turn.conversation_id)
@@ -2143,12 +2220,24 @@ class AgentTurnRuntime:
                         blocks.append("引导学习状态（只含摘要）：\n" + state)
                 from ..services.notebook_lens import parse_lens_snapshot, render_lens_instruction
 
+                get_settings = getattr(self.notebook, "get_settings", None)
+                settings = get_settings(turn.conversation_id) if callable(get_settings) else None
+                response_length = getattr(settings, "response_length", "default")
+                get_actions = getattr(self.notebook, "completed_experiment_actions", None)
+                actions = get_actions(turn.conversation_id) if callable(get_actions) else []
+                guidance = experiment_answer_tail(shorter=response_length == "shorter", completed_actions=actions)
+                if response_length == "longer":
+                    guidance += " " + LONG_ANSWER_GUIDANCE
+                if proposal_state:
+                    guidance += " " + PROPOSAL_EXPERIMENT_GUIDANCE
+                blocks.append(guidance)
                 blocks.append(
                     render_lens_instruction(
                         parse_lens_snapshot((turn.continuation or {}).get("preference_snapshot"))
                     )
                 )
-            cached = {"v": 1, "blocks": blocks, "refs": list(refs) if self.notebook is not None else [], "notes": []}
+            cached = {"v": 1, "blocks": blocks, "refs": list(refs) if self.notebook is not None else [], "notes": [],
+                      "response_length": response_length, "experiment_reasoning": experiment_reasoning}
             changed = True
         # Anchor new runtime notes where they are raised: after the messages that exist now.
         anchored = [text for _anchor, text in cached.get("notes") or []]
