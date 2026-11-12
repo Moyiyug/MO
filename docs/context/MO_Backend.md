@@ -346,7 +346,7 @@ repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis 
 - `report_writer` 在图内同步完成报告持久化并写入 `report_id`；只有报告存在才允许 `EXECUTING -> REPORT_DRAFT`。原图外 background report 不再承担完成语义。
 - report node 使用按 `task_id + plan_version` 唯一的 durable generation operation；旧进程留下的模糊 RUNNING/NEEDS_REVIEW 且无最终 report 时禁止自动重调付费模型，需通过显式 replan 产生新版本恢复。已落库报告可对账 operation 并复用，GET 保持只读；模型逐阶段结果缓存、ReportSnapshot 版本和 artifact-first pipeline 仍归 M14。
 - M14 在同一 durable `report_writer` 边界内 claim operation，内存构建/校验/渲染/评估，再以单事务提交六个 artifacts、snapshot、evaluation 和 completed operation；失败 rollback 后以短事务标记 `needs_review`，模糊付费重试继续阻断。
-- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode，注册 `unit`/`integration`/`slow`/`live_model` 标记（前三者由 conftest 按目录和 `tests/slow_tests.txt` 自动标记）。测试在本地分级运行（CI 分钟已用完，不再依赖 CI 把关），详见 [测试上下文](MO_Backend_Testing.md) §1。默认测试保持离线；当前 reader-ready live-model lane 仅在显式批准后运行，完整中文报告、定向 depth 再生成与幂等复用的真实验收仍待成功跑通，不得沿用旧版 `2 passed` 记录。
+- 根目录 `pytest.ini` 只收集 MO 测试并启用 asyncio auto mode，注册 `unit`/`integration`/`slow`/`live_model` 标记（前三者由 conftest 按目录和 `tests/slow_tests.txt` 自动标记）。全量离线回归默认在 GitHub CI 运行，本地只跑受影响的用例和必要的 Windows 专项，详见 [测试上下文](MO_Backend_Testing.md) §1。默认测试保持离线；当前 reader-ready live-model lane 仅在显式批准后运行，完整中文报告、定向 depth 再生成与幂等复用的真实验收仍待成功跑通，不得沿用旧版 `2 passed` 记录。
 
 ### 6.2 P2 Agent runtime 边界
 

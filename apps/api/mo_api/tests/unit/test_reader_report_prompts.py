@@ -37,6 +37,9 @@ from mo_api.models.reader_report import (
 from mo_api.models.research_artifact import ArtifactType
 
 
+pytestmark = pytest.mark.pure_unit
+
+
 def _combined_messages(request) -> str:
     return "\n".join(message["content"] for message in request.messages)
 

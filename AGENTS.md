@@ -57,7 +57,7 @@
 ## 3. 必守约定
 
 - **不入库**：`.env`、key/token、`runtime/`（数据库、checkpoint、索引、仓库快照、`runtime/secrets/`）、`*.db*`、`.testmondata`、日志。CI 的 `hygiene` job 也会检查。
-- **测试在本地跑**：提交前按 §4 选择能满足本次验收的后端回归范围，结果写进交接说明。
+- **后端测试**：全量离线回归默认交给 GitHub CI。本地只跑改动影响的用例和必要的 Windows 专项，结果写进交接说明。
 - **UI 风格**：除 `/welcome` 外，全站统一使用 Google Material 3 + NotebookLM 风格，品牌主色是钴蓝 `#2F4FD0`。只用 `styles/m3.css` 的 `--m3-*` 令牌和 `index.css` 的 `m3-*` Tailwind 工具类，不再新增旧 `--mo-*`/`--ui-*` 令牌、左侧色条、蓝图装饰或深色卡片。规则见 MO_Frontend §2。
 - **缓存前缀稳定**：DeepSeek 前缀缓存要求请求开头逐字节相同。改 prompt 前先读 MO_Tech §6，新增的可变内容（视角、偏好、本轮检索片段）追加在末尾，不插到共享前缀里。`REPORT_SHARED_PREFIX` 默认开启，用户明确要求优先保证命中率。
 - **计划生成幂等**：任何新入口都通过 `PlanService.generate`（同步）或 `ensure_generation`（后台、幂等）触发，不要直接跑计划图。同一任务同时只能有一次运行，已有计划不会被 ensure 重新生成。
@@ -76,17 +76,13 @@ apps/api/.venv/bin/python -m uvicorn mo_api.main:app --reload --reload-dir apps/
 cd apps/web && npm ci && npm run dev
 ```
 
-后端按改动和验收要求选择一个足够的回归范围。相同受测代码、测试输入和相关环境已有通过记录，且覆盖本次所需用例时，提交或合并时直接引用记录。需要扩大范围时补跑缺少的用例，包括受影响的慢用例。详细规则见 `MO_Backend_Testing.md` §1。
+本地按改动选受影响的后端用例，包括受影响的慢用例和 Windows 特有行为。合并到 `master` 前或负责人要求全量验收时，引用对应受测版本的 GitHub CI `backend-full` 通过记录。相同受测代码、测试输入和相关环境已有覆盖所需范围的通过记录时，直接引用。需要扩大范围时补齐缺项。详细规则见 `MO_Backend_Testing.md` §1。
 
 ```bash
 # 第 0 级：改动范围明确时跑对应文件或用例（少量用例时串行）
 apps/api/.venv/bin/python -m pytest -q -m "not live_model" -p no:cacheprovider apps/api/mo_api/tests/unit/test_xxx.py
 # 第 1 级：改动影响分散且已有 testmon 数据时，选受影响用例（仓库根运行、不带路径）
 apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
-# 第 2 级：改了共享基础设施、预计影响超过 300 例或任务要求时，直接选快速层
-apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 4
-# 全量（含 slow）：合并到 master 前或负责人要求时，需要有全量通过记录
-apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 ```
 
 前端在 `apps/web` 目录下运行（Windows PowerShell 用 `npm.cmd`）：
@@ -103,7 +99,7 @@ npm run build            # tsc -b && vite build
 - `apps/api/mo_api/tests/unit/test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`：Windows 上文件模式是 `438`，断言要 `0o600`。master 与本分支都失败。
 - `apps/api/mo_api/tests/unit/test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only`：Windows 的 `os` 没有 `setpriority`。master 与本分支都失败。
 - `apps/api/mo_api/tests/unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap`：部分环境会失败。这次 Windows 对照里它通过，只留下 langchain-community 弃用警告。
-- `apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py` 无法导入：本地没装 gpt-researcher，缺 `langchain_classic`。全量运行时加 `--ignore` 或按需安装。
+- `apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py` 无法导入：当时本地没装 gpt-researcher，缺 `langchain_classic`。本地受影响范围含此文件时，记录收集结果或按需安装。
 - `npm run lint` 退出码 1，5 个 error、2 个 warning。master 与本分支规则相同：`AgentComposer.tsx` 卡片高度 effect 里的 `setMultiline(false)`（master 第 286 行，本分支第 294 行）、`router.tsx` 的 react-refresh 只导出组件、`SettingsView.tsx` 的两处同样报错、`useElapsed.ts:45` 的 effect setState，以及 `TaskListView.tsx` 的 2 个 warning。
 
 `live_model` 用例与 `MO_RUN_*` 开关默认关闭，真实付费调用需要负责人授权。Agent 工具调用评测见 `apps/api/mo_api/tests/evals/README.md`，它不被 pytest 收集，只在数据库副本上跑。

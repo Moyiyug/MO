@@ -145,24 +145,16 @@ apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --host 127.0.0.1 --
 
 ## 5. 开发与验证
 
-后端测试按级别在本地运行，范围按需逐级扩大。CI 分钟已用完，推送后不能依赖 CI 把关，合并到 master 之前要在本地跑全量。已知的存量失败见 [AGENTS.md](AGENTS.md) §4。仓库根执行，不需激活 venv；Linux/macOS 把 `Scripts/python.exe` 换成 `bin/python`。
+后端全量离线回归默认由 GitHub Actions 的 `backend-full` 运行。合并到 `master` 前核对对应受测版本的 CI 通过记录。本地只跑受影响的用例和必要的 Windows 专项。以下命令在仓库根执行，Linux/macOS 把 `Scripts/python.exe` 换成 `bin/python`。具体规则与历史失败见 [后端测试上下文](docs/context/MO_Backend_Testing.md)。
 
 ```powershell
-# 第 0 级（每一步）：只跑任务点名的测试文件/用例；少于约 50 个用例时串行（不加 -n），避免拉起进程和反复建库
-apps/api/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_xxx.py
-# 第 1 级（每次提交前）：testmon 选出受影响用例；从仓库根运行、不带路径；最多 -n 2（或串行）
+# 影响范围明确时点名运行，纳入受影响的慢用例
+apps/api/.venv/Scripts/python.exe -m pytest -q -m "not live_model" -p no:cacheprovider apps/api/mo_api/tests/unit/test_xxx.py
+# 影响分散且已有可用 testmon 数据时，仓库根运行，不带路径
 apps/api/.venv/Scripts/python.exe -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
-# 第 2 级（只在触发条件满足时，每个任务最多一次）：快速层，限制 worker
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2
-# 全量（含 slow）：合并到 master 前跑
-apps/api/.venv/Scripts/python.exe -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 ```
 
-第 2 级触发条件（满足任一）：改了共享基础设施（`tests/conftest.py`、`pytest.ini`、`models/` 中的持久化模型或 `storage/tables.py`、数据库/迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py` 设置）；第 1 级 testmon 选中超过 300 个用例；任务验收清单明确要求。`-n` 最多 4。
-
-`.github/workflows/ci.yml`（`hygiene`、`backend-fast`、`backend-full`、`frontend`）仍然保留，但 CI 分钟已用完，目前不运行。它们的命令和本地命令相同。
-
-本地慢、磁盘写入多的主要原因：`tests/conftest.py:46-56` 的 `engine` fixture 是函数级的，**每个用例都在 `tmp_path` 新建 SQLite 文件并 `SQLModel.metadata.create_all` 建全部表**；xdist 每个 worker 还各自重复一遍。优化方案（会话级模板库 + 每用例复制文件）见 [P1-25 提议](docs/maintenance/refactor-tasks/P1-25-test-db-template-proposal.md)，尚未实施。
+依赖 `engine` fixture 的用例会各自在临时目录创建 SQLite 文件并建表。全量回归的临时文件写入 CI runner，`pure_unit` 用例省略这部分初始化。
 
 `unit`/`integration` 按目录、`slow` 按 `apps/api/mo_api/tests/slow_tests.txt` 由 conftest 自动标记，不要在测试文件里手写这些标记。新增用例单个 call 超过 1 秒时把节点 id 加进该清单。`live_model` 永远不在上述命令里，需单独授权。
 
@@ -177,7 +169,7 @@ npm.cmd run build
 
 前端本地也只跑与改动相关的那一个脚本：改 `src/types/` 或 API 契约跑 `test:contracts`；改组件/逻辑跑 `test:unit -- <相关测试文件>`；只改样式或文案跑 `lint`；改路由、构建配置或类型导出跑 `build`。四项全跑交给 CI `frontend` 作业。
 
-`.github/workflows/ci.yml` 在 push 到 master 与 pull_request 时于 Linux 运行四个作业：`hygiene`、`backend-fast`（快速层）、`backend-full`（含 slow 的全量，xdist 并行）、`frontend`（contracts、unit、lint、build）。都不跑 `live_model`，不使用 secrets。
+CI 在 PR 和 `master` 推送时运行，也可在 Actions 中对已推送分支手动运行。`backend-full` 执行一次包含慢用例的后端离线回归，排除 `live_model`。`backend-fast` 转发全量结果。`hygiene` 检查运行时产物，`frontend` 执行前端四项检查。[CI 工作流](.github/workflows/ci.yml)
 
 `npm.cmd test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。图像框架烟测脚本是 `scripts/smoke_live_image_framework.py`。生成授权：`python scripts/smoke_live_image_framework.py authorize --issued-by <name>`，逐项输入 `yes` 后把签名文件写到 `<root>/authorizations/<nonce>.json`。签名密钥只来自环境变量 `MO_SMOKE_AUTH_KEY`，不写入仓库、授权文件或输出。`run --authorization <file>` 校验签名、过期和一次性 nonce 后才调用 `run_smoke_driver`；失败退出码 2 且不发请求。已用 nonce 记在 `<root>/used-nonces.txt`。`task_scope` 不是 `new` 时拒绝，因为驱动入口不接收指定任务。没有授权文件，或 `--authorize-live` 只是普通非空字符串时，它仍拒绝真实运行，也不发请求。第一次真实运行需要用户另行批准。`--evaluate` 只读本地观察 JSON，`--status --session-id` 只读本地会话。结构化 `SmokeAuthorization` 交给 `run_smoke_driver` 后，离线驱动才走任务 API：没有已有 `task_id` 才创建，然后计划、候选确认、批准，批准成功后才 execute，并跟随到任务停下。一次断线不立刻失败。事件游标读 `GET /events?since=`，不读 SQLite。根 pytest 不收集 `scripts/`。不要用旧测试总数代替本次运行结果，也不要把这次离线驱动写成真实模型已跑。RPT-016 仍是 open。
 

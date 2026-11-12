@@ -8,27 +8,26 @@
 
 ## 1. 命令与收集范围
 
-仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`）。本地根据改动风险和验收要求选择一个足够的后端回归范围。
+本地从仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`），只验证改动影响的用例和必要的 Windows 专项。全量离线回归默认在 GitHub CI 运行。
 
 | 级别 | 何时 | 命令 | 说明 |
 |---|---|---|---|
 | 0 | 影响范围明确 | `python -m pytest -q -m "not live_model" -p no:cacheprovider <对应测试文件或 ::用例>` | 少于约 50 个用例时串行（不加 `-n`），多于时最多 `-n 2` |
 | 1 | 影响范围分散，且已有可用 testmon 数据 | `python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2` | 仓库根、不带路径，也可串行 |
-| 2 | 共享基础设施改动、影响范围大或任务要求 | `python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2` | `-n` 最多 4，另核对受影响的慢用例 |
-| 全量 | 合并到 master 前，或负责人要求时 | `python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto` | 包含慢用例，与 CI `backend-full` 同范围 |
+| CI 全量 | 共享基础设施改动、合并到 `master` 前，或负责人要求时 | GitHub Actions → `ci` → `backend-full` | 包含慢用例，显式排除 `live_model` |
 
-已知会触发第 2 级时直接选它，省去第 1 级的重复执行。典型触发包括 `tests/conftest.py`、`pytest.ini`、持久化模型/`storage/tables.py`、数据库或迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py` 等共享设施变更，预计影响超过 300 个用例，或任务验收明确要求。第 2 级会排除 `slow`，要另外点名运行受影响的慢用例。已知需要全量且尚无相关结果时，直接运行全量即可。
+改动 `conftest.py`、`pytest.ini`、数据库迁移或模型网关等共享设施时，本地点名跑代表性用例，广泛影响交给 CI。点名运行时纳入相关的慢用例。涉及 Windows 的虚拟环境、目录连接点或文件占用行为时，按改动点名跑 Windows 专项，例如 `integration/test_repro_lifecycle_api.py::test_approved_environment_revision_runs_workspace_python[windows-uv-alias]`。Ubuntu 全量记录只覆盖该环境实际执行的用例。
 
 提交和合并可以引用同一受测代码、测试输入和相关环境的通过记录，前提是记录覆盖当前所需范围。交接记录应包含受测版本或快照、命令、依赖与离线环境，以及结果和覆盖范围。扩大范围时依据已有用例结果补齐缺项。如果现有记录无法确认覆盖，选择所需范围并说明原因。
 
-每次 CI 工作流运行只由 `backend-full` 执行一次后端全量离线回归。`backend-fast` 保留原检查名供分支保护使用，等待全量并转发其结果。PR 和 `master` 推送仍各自触发工作流，各次运行独立验收实际检出的版本。
+每次 CI 工作流运行只由 `backend-full` 执行一次后端全量离线回归，临时数据库写入 CI runner 的临时目录。`backend-fast` 保留原检查名供分支保护使用，等待全量并转发其结果。PR 和 `master` 推送各自触发工作流。已推送的分支缺少自动运行时，可在 Actions 中对该分支手动运行 `ci`。优先复用同一受测提交已有的通过记录或等待运行中的检查。交接记录附工作流链接、`backend-full` 打印的实际 checkout SHA 和用例结果。仅有本地改动或 CI 暂不可用时，全量验收记为待完成。
 
 **已知存量失败**（2026-10-22 在 master `6ffa94f` 和关注视角分支上各跑同一组命令。两边失败名单相同，交接时只允许这些）：
 
 - `unit/test_api_key_settings.py::test_persisted_encrypted_with_private_permissions`：Windows 文件模式 `438`，断言是 `0o600`。master 与本分支都是这条断言失败。
 - `unit/test_embedding_threads_priority.py::test_nice_applies_to_calling_thread_only`：Windows 的 `os` 没有 `setpriority`。master 与本分支都是 `AttributeError`。
 - `unit/test_research_worker.py::test_isolated_switch_calls_the_client_and_skips_the_env_swap` 在部分环境失败。这次两边都通过，只留下 langchain-community 弃用警告。
-- `unit/test_gpt_researcher_adapter.py` 收集时导入失败：本地没装 gpt-researcher，缺 `langchain_classic`。需要干净结果时加 `--ignore=apps/api/mo_api/tests/unit/test_gpt_researcher_adapter.py`。
+- `unit/test_gpt_researcher_adapter.py` 收集时导入失败：当时本地没装 gpt-researcher，缺 `langchain_classic`。本地受影响范围含此文件时，记录收集结果。
 - 前端 `npm run lint` 两边都是退出码 1，5 个 error、2 个 warning：`AgentComposer.tsx` 卡片高度 effect 的 setState（master 第 286 行，本分支第 294 行）、`router.tsx` 的 react-refresh 只导出组件、`SettingsView.tsx` 的两处同样报错、`useElapsed.ts:45` 的 effect setState，以及 `TaskListView.tsx` 的 2 个 warning。
 
 最近几个功能对应的测试：
@@ -51,17 +50,17 @@ Agent 工具调用的真实模型评测是 `apps/api/mo_api/tests/evals/run_agen
 `pytest_collection_modifyitems`（`apps/api/mo_api/tests/conftest.py` 末尾）自动打标记，测试文件里不手写：
 
 - `unit`：`tests/unit/` 下全部用例；`integration`：`tests/integration/` 下全部用例。
-- `slow`：`apps/api/mo_api/tests/slow_tests.txt` 中列出的节点 id（标准：单个用例 call 阶段 ≥ 1 s，2026-10-10 Linux 8 核 `-n auto` 实测）。可只写函数名以匹配全部参数。新增或变慢的用例超过 1 s 时加入清单；变快后移出。重新测量：`python -m pytest -q -m "not live_model" -n auto --durations=0`，看 `call` 行。
+- `slow`：`apps/api/mo_api/tests/slow_tests.txt` 中列出的节点 id（标准：单个用例 call 阶段 ≥ 1 s，2026-10-10 Linux 8 核 `-n auto` 实测）。可只写函数名以匹配全部参数。新增或变慢的用例超过 1 s 时加入清单；变快后移出。用 CI `backend-full` 的耗时日志，或给本地点名运行的用例加 `--durations=0`，查看 `call` 行。
 - `live_model`：手写标记，需要单独授权（见第 4 节）。
 
 ### 1.2 testmon（增量选择）
 
 - pytest-testmon 用 coverage 记录“每个用例执行到了哪些代码”，存到运行根目录的 `.testmondata`（已 gitignore）。之后只选中依赖了改动代码的用例。只改注释或空白不会触发。
-- 第一次运行会跑全量并建库（与全量耗时相当）。之后无改动时几乎不跑用例。
+- 第一次运行会跑全量并建库。没有可用数据时，本地用第 0 级，广泛影响由 CI 全量覆盖。
 - 必须带 `--testmon-forceselect`：否则只要用了 `-m`，testmon 会自动关闭选择，退化为全量。
 - 不要和 `-p no:cacheprovider` 一起用：testmon 2.2.0 会因读不到 `--lf` 选项报 `KeyError: 'lf'`。
 - 从仓库根运行且不带路径参数，数据库在根目录。带上 `apps/api/...` 路径时，pytest 会改用 `apps/api/pytest.ini`，数据库落在 `apps/api/.testmondata`，两者互不共享。
-- 改了 `conftest.py`、`pytest.ini`、依赖版本或 fixture 数据文件后，testmon 未必能感知。有疑问时删掉 `.testmondata` 重建，或直接跑快速层。
+- 改了 `conftest.py`、`pytest.ini`、依赖版本或 fixture 数据文件后，testmon 未必能感知。此类改动本地点名跑代表性用例，由 CI 覆盖全量。
 
 ### 1.3 xdist（并行）
 
@@ -86,7 +85,7 @@ apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo
 
 `apps/api/mo_api/tests/conftest.py` 提供临时 SQLite engine、Plan SQLite saver、Execute MemorySaver、API client，并替换模型、RepoDiscovery、摄取、PaperQA/Web Research、向量化等依赖。API 测试通过 ASGITransport 访问实际 routes/services，外围模型/网络使用 fake。
 
-实验问句分类和实验条件校验两个模块使用 `pure_unit` 标记。标记用例省略 SQLite 建表及执行图初始化，仍应用现有离线替身。显式依赖 `engine`、`plan_graph` 或 `execute_graph` 的标记用例会在收集时失败，尝试走数据库连接或工作流入口也会被拦截。
+实验问句分类、实验条件校验、读者报告校验（`test_reader_report_validation.py`）和读者报告提示词（`test_reader_report_prompts.py`）使用 `pure_unit` 标记。标记用例省略 SQLite 建表及执行图初始化，仍应用现有离线替身。显式依赖 `engine`、`plan_graph` 或 `execute_graph` 的标记用例会在收集时失败，尝试走数据库连接或工作流入口也会被拦截。
 
 注意真实边界：
 

@@ -60,6 +60,9 @@ from mo_api.services.research_quality import ReportQualityGate
 from .test_artifact_validation import _artifacts, _context
 
 
+pytestmark = pytest.mark.pure_unit
+
+
 FIXTURE_ROOT = (
     Path(__file__).parents[1] / "fixtures" / "research_quality"
 )
