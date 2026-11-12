@@ -101,8 +101,10 @@ def _seed_task(
 
 
 async def _wait_for_task_status(
-    engine, task_id: str, expected: TaskStatus, *, timeout: float = 5.0
+    engine, task_id: str, expected: TaskStatus, *, timeout: float = 15.0
 ) -> None:
+    # The background workflow commits several stages before publishing the final status.
+    # Allow for SQLite and worker contention during parallel test runs.
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
         with Session(engine) as session:
