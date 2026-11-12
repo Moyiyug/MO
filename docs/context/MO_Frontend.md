@@ -16,6 +16,10 @@
 
 2026-11-11 复现实验：`/repro` 支持 Git/服务主机目录预览、导入生成计划，`/repro/:runId` 先显示来源、环境、目标命令、检查条件和预算，再分别提供批准与执行。服务端返回 `can_revise_environment` 时可用工作区虚拟环境生成新版计划，仍需重新批准。详情区分退出状态、验证结果、目标等级；数值关联执行步骤与完整日志；历史记录可读，证据缺失显示提示。Markdown 使用 `SafeMarkdown`。接口与范围见 [MO_Repro](MO_Repro.md)，本轮桌面/窄屏验收见 [验证记录](../testing/2026-11-11-repro-development.md)。
 
+实验计划同时显示设计检查与目标验证。开题和科研产物复用设计检查组件。复现详情分别显示累计轮次时间、单条命令耗时和最近输出时间。累计计时最多依据最后一份快照推算 5 秒，之后显示「状态待同步」。规模卡需要主动选择。安装失败可打开相应步骤，历史运行可生成新的恢复计划并查看前后尝试。
+
+开题在检查旁显示结构化的已声明条件，包括可用底库上限和计划规模。检查未完成时，可编辑契约标为草稿，避免将旧文字当作检查结果。
+
 React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/routePaths.ts`；TanStack Query v5 + Zustand；Tailwind CSS v4（`@theme inline` 在 `src/index.css`）+ Radix primitives；`@xyflow/react` + elkjs（工作流、调用路径流程图）；mermaid（调用路径导出）；`react-markdown` + `remark-gfm` + `remark-cjk-friendly` + `rehype-sanitize`；`motion`；`sonner` toast。
 
 配置：`apps/web/.env` 的 `VITE_API_BASE_URL` 是浏览器可访问的 API origin，不带 `/api` 或尾斜杠；Vite 没有 API proxy，改环境文件后要重启 dev server 或重新 build。`api/client.ts` REST 超时默认 10 秒（`DEFAULT_API_TIMEOUT_MS`），长动作（如引导学习）单独放宽，SSE 独立处理。
@@ -54,6 +58,7 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 - 侧栏折叠：任一侧收起后变成 52px 图标栏（`NotebookRails.tsx` 的 `SourcesRail` / `StudioRail`，样式在 `styles/app.css` 的 `.mo-nb-grid.no-left/no-right`）。左栏：展开、添加来源、每个来源图标；右栏：展开、6 个 Studio 工具、已有产出、添加笔记。tooltip portal 到栏外侧，不压住对话正文。
 - 来源：`AddSourceDialog`（任务 / 仓库 / 网页 / 文本 / 文件）、`SourceReader`、`RepoTreeView`（仓库文件树勾选）。`AddSourceDialog` 新增「论文」（arXiv / DOI / PDF 链接）。`DiscoverSourcesDialog`：输入目标 → 骨架加载 → 论文/仓库分组列表（角色标签、理由、原文链接，已在笔记本的项置灰不可选）→ 勾选后一次加入。最新回答下的「打开发现来源」用该问题预填目标（`agentUiStore.openDiscover`）。论文引用 chip 带页码（`S1.63·p8`），已删除来源的引用显示「来源已删除」。
 - Studio：6 种产出磁贴（`studioKinds.tsx`），生成中显示阶段与停止按钮，每行的 ⋮ 菜单提供删除（带确认）；打开的笔记里可以「转为来源」和导出。`GlossaryView` 为可翻面术语卡（只看再看看、乱序、列表视图），`QuizView` 为代码自测，`callpath/` 为调用路径（步骤树 `CallPathTree` + 全屏流程图 `CallPathFlowchart`，可导出每条路径的 Mermaid）。
+- 学习指南和核心原理可选择以实验材料为主，按目标、条件、已知结果和最小验证组织。其余产出沿用原有生成入口。
 - 引导学习：`GuidedLearningView`，与对话共用模式切换；动作请求单独放宽超时，出错后重新拉取状态。
 - 引用：`[S#.#]` 渲染为可点的引用 chip（`agentCitations.ts`），可跳到来源原文或代码位置。
 - 笔记本设置（`NotebookSettingsDialog`）：学习目标、重点、关注视角、水平、对话模式（默认/导师）、回答长度。只 PATCH 改过的字段，并带打开时的 revision。草稿在后台刷新后还在；409 要用户点「载入最新设置」才丢草稿。

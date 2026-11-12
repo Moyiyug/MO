@@ -53,6 +53,8 @@ POST /api/tasks（PLANNING）
 
 来源预览与快照导入 → 静态环境预检 → `awaiting_approval` → 批准变为 `approved` → 显式执行。目标绑定来源、解释器、命令与验证条件；额外安装/下载仍单独审批。`repro/service.py` 编排现有 kernel，`repro/persistence.py` 保存详情、报告与执行权。历史 GET 不补生成，不能确认命令状态时拒绝自动重跑。README 成功仅表示“示例已验证”。接口、支持范围与已知边界见 [MO_Repro](MO_Repro.md)。
 
+结构化实验设计由 `services/experiment_design.py` 检查，复用开题 state JSON、ResearchArtifact 负载和 Repro 计划。设计检查与固定命令验收分别保存。执行规模、失败重试和恢复尝试沿用 Repro checkpoint 与 lease。恢复计划保留来源和前一尝试链接，重新批准并显式执行。
+
 ## 2. 技术栈
 
 | 层 | 当前实现 | 入口 |
@@ -128,6 +130,8 @@ DeepSeek 按“第一条 system 消息 → 被强制的工具 schema → 其余�
 
 - **报告共享前缀**（`services/reader_report_prompts.py`）：同一次报告生成的所有阶段（大纲、章节、立场判定、润色等）共用第一条 system 消息，内容是固定前言加研究档案 JSON（键序稳定，证据按创建顺序排列）。阶段自己的提示放在第二条 system 消息，大纲最先调用，为后面的阶段预热缓存。档案超过 `MAX_SHARED_DOSSIER_CHARS = 180_000` 字符时退回旧布局。`REPORT_SHARED_PREFIX` 默认 true，设为 false 时整体恢复旧布局。阶段缓存身份（`sent_prompt_text`）只按阶段请求本身计算，不受共享前缀影响。
 - **Agent 与笔记本**（`agents/runtime.py`、`notebook_service.build_context_parts`）：请求只追加不改写。开头是稳定段（system、笔记本稳定上下文、设置），后面是历史。每轮按问题检索的片段、绑定的任务和引导状态冻结在该轮的 `turn.continuation.model_context` 中，下一轮原样重放。Studio、引导学习和调用路径都先放来源，后放任务说明。Studio 前 `STUDIO_SHARED_CHARS = 64_000` 字符的上下文与产出种类无关。
+- 实验回答的本轮规则和已完成进度追加到动态尾部，默认 kernel 与回退路径共用。回答前按来源核对已知量与条件，涉及比率时逐项代入分子与分母，区间解释写清固定对象和抽样单位。回复长度随该轮设置冻结，简短模式的 150–400 可见字符是提示目标，较长结果记录原因。笔记本引用仍由服务端校验，普通自由回答的推理准确性通过真实样本复核。
+- 笔记本问答、证据问答和开题在自动思考模式下，可按本轮问题及来源选用推理模式。选择随本轮上下文冻结，工具回合沿用。手动设置优先，公共提示和工具定义保持原有顺序。
 - **规则**：
   - 共享前缀里不要放时间戳、id、计数、随机顺序或本轮才有的内容。
   - 新的可变指令（视角、偏好、预算提示）追加在末尾。

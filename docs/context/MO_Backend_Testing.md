@@ -38,6 +38,8 @@ Agent 工具调用的真实模型评测是 `apps/api/mo_api/tests/evals/run_agen
 
 关注视角的真实效果评测是 `apps/api/mo_api/tests/evals/run_lens_eval.py`。pytest 不收集它。`--help` 和 `--dry-run` 不调用模型；`--dry-run` 打印每轮 58 个旅程、两轮 116 个，以及 `model_calls=0`。`--summarize --out` 只重算已有记录。`--live` 必须显式给出隔离 API 的 `--base-url` 和 `--out`，并拒绝指向端口 8000。它只走已经启动的对话、Studio 和引导学习接口。Guided 答案只能来自 `--answer-map` 里与实际题目哈希匹配的预先核准答案卡；没有匹配时记 `awaiting_oracle`，不计完成。
 
+实验可靠性评测入口为 `apps/api/mo_api/tests/evals/run_experiment_eval.py`。`--dry-run --suite all` 只核对样本、阶段与预算。真实模式使用专用回环服务，隔离数据库、checkpoint、工作区和 Repro 凭据，按每次模型传输尝试记账。前后阶段共用预算，人工复核按尝试 ID 追加。Windows 可以为每个阶段指定通过完整性标签探测的独立用户目录。启动和审批命令见 [评测运行说明](../../apps/api/mo_api/tests/evals/README.md)，CPU 固定查询对照、运行记录和已覆盖范围见 [实验可靠性验证记录](../testing/2026-11-12-experiment-reliability-validation.md)。
+
 磁盘与耗时的主因：`tests/conftest.py:46-56` 的函数级 `engine` fixture 每个用例都新建 SQLite 文件并 `create_all` 全部表（xdist 每个 worker 重复）。优化提议见 [P1-25](../maintenance/refactor-tasks/P1-25-test-db-template-proposal.md)（未实施）。
 
 ### 1.1 分层标记
@@ -86,6 +88,7 @@ apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo
 - 部分 adapter unit 与 `test_paperqa_real.py` 自行负责隔离，没有采用全部全局 fake；新增类似例外必须检查所有外部入口。
 - `live_model` 标记会解除部分模型 fake；项目全链 lane 还会解除 production adapter fake。所以默认命令显式排除 marker，不能只依赖 env 恰好未设置。
 - `test_paperqa_real.py` 是已安装真实库的导入/API 契约测试，不发送真实 LLM 请求；不能因名称带 real 就当成需删除的 live 套件。
+- 在可联网的 Windows 进程跑普通回归时，显式设 `MO_PAPER_SEMANTIC=0` 和 `MO_PAPER_TREE=0`。论文报告的语义增强使用独立的权重下载入口，Hugging Face 的离线环境变量不覆盖该入口。论文快照测试仍保留来源和顺序断言，嵌入下载契约由独立 fixture 验证。
 - 独立 fixture 不可连接正式 SQLite/checkpoint/index，不以真实 GitHub/付费模型验证普通回归。
 - 仓库/向量普通测试使用真实临时 Chroma 和确定性 fake embedding，不标 `live_model`。`--strict-offline` 基准才走本地 ONNX，缺缓存必须非零退出且不下载。fake 速度不是性能结果。
 
