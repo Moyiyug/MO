@@ -215,6 +215,106 @@ def test_https_preview_freezes_checkout_across_restart(tmp_path, monkeypatch):
     assert restarted.copy_to(imported["source_id"], tmp_path / "run").joinpath("example.py").exists()
 
 
+@pytest.fixture
+def staged_https_preview(tmp_path, monkeypatch):
+    url = "https://github.com/owner/repo"
+    clones = []
+
+    def clone(repo_url, destination):
+        assert repo_url == url
+        clones.append(destination)
+        destination.mkdir()
+        (destination / "example.py").write_text("print(10)", encoding="utf-8")
+        return "a" * 40
+
+    monkeypatch.setattr(sources, "clone_https", clone)
+    return sources.SourceStore(tmp_path / "store"), url, clones
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory rename errors")
+def test_https_preview_recovers_from_one_windows_lock(staged_https_preview, monkeypatch):
+    store, url, clones = staged_https_preview
+    rename = Path.rename
+    attempts = []
+
+    def share_locked_once(staged, target):
+        if target.parent == store.root / ".remote-previews":
+            attempts.append(staged)
+            if len(attempts) == 1:
+                with (staged / "content" / "example.py").open("rb"):
+                    return rename(staged, target)
+        return rename(staged, target)
+
+    monkeypatch.setattr(Path, "rename", share_locked_once)
+    preview = store.preview_https(url)
+    assert len(clones) == 1 and len(attempts) == 2 and attempts[0] == attempts[1]
+    restarted = sources.SourceStore(store.root)
+    imported = restarted.import_source(preview["preview_id"], preview["manifest_hash"])
+    assert imported["manifest_hash"] == preview["manifest_hash"] and imported["commit"] == "a" * 40
+    assert not list(store.root.glob(".checkout-*"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory rename errors")
+def test_https_preview_reports_persistent_windows_lock_without_publishing(staged_https_preview, monkeypatch):
+    store, url, clones = staged_https_preview
+    previews = store.root / ".remote-previews"
+    rename = Path.rename
+    attempts = []
+
+    def locked(staged, target):
+        if target.parent == previews:
+            attempts.append(staged)
+            with (staged / "content" / "example.py").open("rb"):
+                return rename(staged, target)
+        return rename(staged, target)
+
+    monkeypatch.setattr(Path, "rename", locked)
+    with pytest.raises(sources.SourceError) as error:
+        store.preview_https(url)
+
+    assert error.value.code == "SOURCE_PREVIEW_FAILED"
+    assert len(clones) == 1 and len(attempts) == 1 + len(sources._PUBLISH_RETRY_DELAYS)
+    assert len(set(attempts)) == 1 and not list(previews.iterdir())
+    assert not list(store.root.glob(".checkout-*"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory rename errors")
+@pytest.mark.parametrize("changed", ["destination", "parent"])
+def test_https_preview_refuses_changed_destination_during_windows_retry(staged_https_preview, monkeypatch, changed):
+    store, url, clones = staged_https_preview
+    previews = store.root / ".remote-previews"
+    rename = Path.rename
+    attempts = []
+
+    def locked_once(staged, target):
+        if target.parent == previews:
+            attempts.append(target)
+            if len(attempts) == 1:
+                raise OSError(13, "sharing violation", str(staged), 32)
+        return rename(staged, target)
+
+    def change_destination(_delay):
+        target, = attempts
+        if changed == "parent":
+            rename(previews, previews.with_name(".previous-previews"))
+            previews.mkdir()
+        else:
+            target.mkdir()
+            (target / "owner.txt").write_text("preserve", encoding="utf-8")
+
+    monkeypatch.setattr(Path, "rename", locked_once)
+    monkeypatch.setattr(sources, "sleep", change_destination)
+    with pytest.raises(sources.SourceError) as error:
+        store.preview_https(url)
+
+    assert error.value.code == "SOURCE_CHANGED"
+    assert len(clones) == len(attempts) == 1
+    assert not (attempts[0] / "manifest.json").exists()
+    if changed == "destination":
+        assert (attempts[0] / "owner.txt").read_text(encoding="utf-8") == "preserve"
+    assert not list(store.root.glob(".checkout-*"))
+
+
 @pytest.mark.parametrize("url", [
     "https://user@github.com/owner/repo",
     "https://github.com/owner/repo?access_token=hidden",

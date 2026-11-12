@@ -243,7 +243,7 @@ class SourceStore:
     def preview_https(self, repo_url: str) -> dict:
         repo_url = _https_url(repo_url)[0]
         previews = self.root / ".remote-previews"
-        _local_root(previews, create=True)
+        previews_identity = _local_root(previews, create=True).lstat()
         with self._lock:
             now = time()
             live = 0
@@ -257,7 +257,7 @@ class SourceStore:
             if live >= 16:
                 raise SourceError("SOURCE_PREVIEW_LIMIT", "待确认的远程预览过多，请稍后重试。")
         preview_id = uuid4().hex
-        with TemporaryDirectory(dir=self.root, prefix=".checkout-") as temporary:
+        with TemporaryDirectory(dir=self.root, prefix=".checkout-", ignore_cleanup_errors=True) as temporary:
             checkout = Path(temporary) / "checkout"
             commit = clone_https(repo_url, checkout)
             staged = Path(temporary) / "preview"
@@ -268,8 +268,46 @@ class SourceStore:
             result.update(preview_id=preview_id, display_name=urlsplit(repo_url).path.rstrip("/").split("/")[-1],
                           kind="https", repo_url=repo_url, commit=commit)
             (staged / "manifest.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-            staged.rename(previews / preview_id)
+            self._publish_https_preview(staged, previews / preview_id, previews_identity)
         return result
+
+    @staticmethod
+    def _publish_https_preview(staged: Path, target: Path, parent_identity: os.stat_result) -> None:
+        changed = "远程预览目录已变化，请重新预览。"
+        staged_identity = None
+        delays = (0, *_PUBLISH_RETRY_DELAYS) if os.name == "nt" else (0,)
+        for attempt, delay in enumerate(delays):
+            if delay:
+                sleep(delay)
+            try:
+                current_staged = _local_root(staged).lstat()
+                current_parent = _local_root(target.parent).lstat()
+                try:
+                    target.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise SourceError("SOURCE_CHANGED", changed)
+            except OSError as exc:
+                raise SourceError("SOURCE_CHANGED", changed) from exc
+            if staged_identity is None:
+                staged_identity = current_staged
+            if not os.path.samestat(staged_identity, current_staged) or not os.path.samestat(parent_identity, current_parent):
+                raise SourceError("SOURCE_CHANGED", changed)
+            try:
+                staged.rename(target)
+            except OSError as exc:
+                if attempt == len(delays) - 1 or getattr(exc, "winerror", None) not in {5, 32, 33}:
+                    raise SourceError("SOURCE_PREVIEW_FAILED", "无法保存远程预览。请检查存储权限，等待文件解除占用后重试。") from exc
+            else:
+                try:
+                    published = _local_root(target).lstat()
+                    published_parent = target.parent.lstat()
+                except OSError as exc:
+                    raise SourceError("SOURCE_CHANGED", changed) from exc
+                if not os.path.samestat(staged_identity, published) or not os.path.samestat(parent_identity, published_parent):
+                    raise SourceError("SOURCE_CHANGED", changed)
+                return
 
     def _existing_snapshot(self, source_id: str, manifest_hash: str) -> dict | None:
         try:
