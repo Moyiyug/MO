@@ -189,6 +189,7 @@ def ps_prelude(kind: str, version: str) -> str:
 # Observe the emitted error stream, rather than $Error (which also contains errors caught
 # by the caller). PS 5.1 turns redirected native stderr into RemoteException records even
 # when the program exits zero; these remain diagnostics, not PowerShell command failures.
+# Render success objects before `exit` so PowerShell flushes buffered table formatting.
 PS_COMMAND_PREFIX = ("$script:__mo_failed=$false;$script:__mo_native=$null;"
                      "$script:__mo_ok=$false;& {\n")
 PS_EXIT_SUFFIX = (
@@ -197,7 +198,7 @@ PS_EXIT_SUFFIX = (
     "if (-not (($_.Exception -is [System.Management.Automation.RemoteException]) -and "
     "($_.FullyQualifiedErrorId -in @('NativeCommandError','NativeCommandErrorMessage')))) "
     "{$script:__mo_failed=$true};[Console]::Error.WriteLine($_.ToString())"
-    "} else {$_}};"
+    "} else {$_}} | Out-Default;"
     "if ($script:__mo_failed) {exit 1}"
     " elseif ($null -ne $script:__mo_native) {exit [int]$script:__mo_native}"
     " elseif ($script:__mo_ok) {exit 0} else {exit 1}")

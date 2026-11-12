@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..kernel.permissions.tiers import PermissionTable
+from .execution_policy import scale_reason
 from .tools import LONG_RUN_S
 from .verification import command_matches, target_of
 
@@ -21,8 +22,9 @@ class ReviewPermissionTable:
         target = target_of(self.run)
         if (tool == "run_and_verify" and self.run.flow.stage in {"setup", "smoke", "experiment"} and not self.used
                 and target is not None and not target.env_refs and not arguments.get("env_refs")
-                and arguments["timeout_s"] < LONG_RUN_S
-                and (arguments.get("estimated_s") or 0) < LONG_RUN_S
+                and scale_reason(estimated_s=arguments.get("estimated_s"), timeout_s=arguments["timeout_s"],
+                                 previous_timeout=bool(self.run.execution_policy.get("previous_timeout")),
+                                 long_run_s=LONG_RUN_S) is None
                 and command_matches(target, arguments.get("cmd"), arguments.get("argv"), arguments.get("cwd", "."))
                 and (self.run.approved_source_intact is None or self.run.approved_source_intact())):
             self.used = True

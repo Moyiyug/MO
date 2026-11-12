@@ -34,19 +34,21 @@ class CancelToken:
     async def race(self, awaitable):
         """Await ``awaitable`` unless cancellation fires first (then cancel it and raise)."""
         task = asyncio.ensure_future(awaitable)
+        if self.cancelled:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            self.raise_if_cancelled()
         waiter = asyncio.ensure_future(self._event.wait())
         try:
             done, _ = await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
             if task in done:
                 return task.result()
-            task.cancel()
-            try:
-                await task
-            except BaseException:  # noqa: BLE001
-                pass
             raise Cancelled(self.reason or "cancelled")
         finally:
+            if not task.done():
+                task.cancel()
             waiter.cancel()
+            await asyncio.gather(task, waiter, return_exceptions=True)
 
 
 class TurnControl:

@@ -57,3 +57,36 @@ def test_cancel_wins():
         await asyncio.sleep(0)
         assert broker.list() == []
     asyncio.run(go())
+
+
+async def test_cancelled_loop_releases_command_approval_without_running_tool():
+    from pydantic import BaseModel
+
+    from mo_api.kernel.loop import AgentLoop
+    from mo_api.kernel.messages import ProviderReply, ToolCall
+    from mo_api.kernel.permissions.gate import PermissionGate
+    from mo_api.kernel.permissions.tiers import PermissionTable, Rule
+    from mo_api.kernel.provider import ScriptedProvider
+    from mo_api.kernel.session.model import AgentSession
+    from mo_api.kernel.tools.registry import ToolSet
+    from mo_api.kernel.tools.schema import ToolSpec
+
+    class CommandArgs(BaseModel):
+        pass
+
+    async def tool(_ctx, _args):
+        pytest.fail("a cancelled approval executed its tool")
+
+    broker = ApprovalBroker()
+    approvals = _svc(broker)
+    outcomes = []
+    approvals.hooks.on("approval/decided", lambda event: outcomes.append(event.payload["outcome"]))
+    gate = PermissionGate(approvals, PermissionTable(rules=(Rule("command", "ask"),)))
+    session = AgentSession(system_prompt="test", toolset=ToolSet.of([ToolSpec("command", "test", CommandArgs, tool, "exec")]))
+    provider = ScriptedProvider([ProviderReply(None, tool_calls=(ToolCall("call", "command", {}),))])
+    loop = AgentLoop(provider, session, gate=gate)
+    task = asyncio.create_task(loop.run("request test command"))
+    await _wait_pending(broker)
+    loop.control.token.cancel("user")
+    result = await asyncio.wait_for(task, 1)
+    assert result.stop == "cancelled" and broker.list() == [] and outcomes == ["cancelled"]

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from mo_api.repro import planner, probe
 
 
@@ -36,6 +38,23 @@ def test_probe_reports_actual_interpreter_without_path_candidates():
 
     matches = probe.probe(None, ["python"], which=lambda name: None)["python"]
     assert any(Path(candidate["path"]) == Path(sys.executable) and candidate["version"] for candidate in matches)
+    assert all(Path(candidate["canonical_path"]).is_file() and len(candidate["sha256"]) == 64 for candidate in matches)
+
+
+@pytest.mark.parametrize(("readme", "deps", "support"), [
+    ("No GPU required. Runs on CPU.", "", "cpu_supported"),
+    ("GPU optional", "", "cpu_supported"),
+    ("Requires an NVIDIA GPU", "", "gpu_required"),
+    ("Runs on CPU; GPU optional", "flash-attn==2.8.0", "conflicting"),
+    ("We measured GPU performance", "", "unknown"),
+])
+def test_gpu_guidance_distinguishes_evidence_from_mentions(tmp_path, readme, deps, support):
+    (tmp_path / "README.md").write_text(readme, encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text(deps, encoding="utf-8")
+    result = planner.resolve(tmp_path, python="3.11.15", os_name="windows", has_gpu=False)
+    assert result["gpu_support"] == support
+    assert readme in result["gpu_mentions"]
+    assert result["environment"]["gpu_support"] == support
 
 def test_setup_cfg_subproject_and_dynamic_metadata_are_reported(tmp_path):
     project = tmp_path / "packages" / "example"

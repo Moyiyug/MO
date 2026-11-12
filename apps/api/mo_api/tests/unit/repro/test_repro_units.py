@@ -184,7 +184,7 @@ def test_run_and_verify_anchors_leading_cd_at_repo_root(tmp_path, monkeypatch):
     steps = []
     run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="experiment", record=lambda e: None),
                           begin_step=lambda *a: steps.append(a) or {}, end_step=lambda *a, **k: None,
-                          _db_step=lambda step: None, _db_run=lambda: None)
+                          execution_policy={}, check_scale_choice=lambda _: None, _db_step=lambda step: None, _db_run=lambda: None)
     ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c1", session_id="s")
     (tmp_path / "sub").mkdir()
     out = asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="cd sub && python x.py", cwd="sub")))
@@ -204,6 +204,8 @@ def test_long_run_requires_scale_card(tmp_path, monkeypatch):
 
     from mo_api.kernel.tools.schema import ToolError
     from mo_api.repro import tools as T
+    from mo_api.repro.execution_policy import scale_answer
+    from mo_api.repro.service import ReproRun
 
     outcome = {"v": "timeout"}
 
@@ -211,9 +213,8 @@ def test_long_run_requires_scale_card(tmp_path, monkeypatch):
         return {"outcome": outcome["v"], "exit_code": 124 if outcome["v"] == "timeout" else 0, "stdout": "", "stderr": ""}
 
     monkeypatch.setattr(T, "bash_handler", fake_bash)
-    run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="experiment", record=lambda e: None),
-                          begin_step=lambda *a: {}, end_step=lambda *a, **k: None, ask=lambda cards: None,
-                          _scale_asked=False, _need_scale_card=False, _db_step=lambda step: None, _db_run=lambda: None)
+    run = ReproRun("run", "project", "test", "", None, "", tmp_path)
+    monkeypatch.setattr(run, "_db", lambda _: None)
     ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c", session_id="s")
     rv = lambda **k: asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="python train.py", **k)))
     with pytest.raises(ToolError) as e:  # estimate over the per-call limit: ask first
@@ -225,14 +226,17 @@ def test_long_run_requires_scale_card(tmp_path, monkeypatch):
     with pytest.raises(ToolError) as e:  # long ceiling in the experiment stage, estimate too low (pyGAT e2e #2)
         rv(timeout_s=1500, estimated_s=600)
     assert e.value.code == "ASK_SCALE_FIRST"
-    rv(timeout_s=600)  # short ceiling, no estimate: allowed, but it times out ...
-    assert run._need_scale_card
+    run.questions.clear()
+    rv(timeout_s=600)
+    assert run.execution_policy["previous_timeout"]
     with pytest.raises(ToolError):  # ... so the next run must ask first
         rv(timeout_s=600)
-    asyncio.run(T._ask_user(ctx, T.AskArgs(cards=[T.Card(id="q", kind="scale", topic="scale_down", question="?",
-                                                          options=[{"value": "a", "label": "A"}])])))
+    card, = run.pending_questions()
+    card["answer"] = "run"
+    scale_answer(run, card, "run", "answer-event")
     outcome["v"] = "ok"
-    rv(timeout_s=1800, estimated_s=6000)  # user chose: no more blocking
+    rv(timeout_s=600)
+    assert run.execution_policy["scale"]["invalidated"] == "used"
 
 
 def test_relative_path_hint_for_unquoted_error_and_cmd_cd(tmp_path, monkeypatch):
@@ -251,7 +255,7 @@ def test_relative_path_hint_for_unquoted_error_and_cmd_cd(tmp_path, monkeypatch)
     monkeypatch.setattr(T, "bash_handler", fake_bash)
     run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="smoke", record=lambda e: None),
                           begin_step=lambda *a: {}, end_step=lambda *a, **k: None,
-                          _db_step=lambda step: None, _db_run=lambda: None)
+                          execution_policy={}, check_scale_choice=lambda _: None, _db_step=lambda step: None, _db_run=lambda: None)
     ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c1", session_id="s")
     (tmp_path / "runs" / "smoke").mkdir(parents=True)
     out = asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd="cd runs/smoke && python ../../train.py")))
@@ -270,6 +274,7 @@ def test_background_launch_rejected_and_timeout_reasks(tmp_path, monkeypatch):
 
     from mo_api.kernel.tools.schema import ToolError
     from mo_api.repro import tools as T
+    from mo_api.repro.service import ReproRun
 
     for bg in ("nohup python train.py > log 2>&1 &\necho ok", "python t.py &", "setsid python t.py"):
         assert T._BACKGROUND.search(bg), bg
@@ -280,9 +285,8 @@ def test_background_launch_rejected_and_timeout_reasks(tmp_path, monkeypatch):
         return {"outcome": "timeout", "exit_code": 124, "stdout": "", "stderr": ""}
 
     monkeypatch.setattr(T, "bash_handler", fake_bash)
-    run = SimpleNamespace(flow=SimpleNamespace(os_name="linux", stage="experiment", record=lambda e: None),
-                          begin_step=lambda *a: {}, end_step=lambda *a, **k: None,
-                          _scale_asked=True, _need_scale_card=False, _db_step=lambda step: None, _db_run=lambda: None)
+    run = ReproRun("run", "project", "test", "", None, "", tmp_path)
+    monkeypatch.setattr(run, "_db", lambda _: None)
     ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c", session_id="s")
     rv = lambda cmd, **k: asyncio.run(T._run_and_verify(ctx, T.RunVerifyArgs(cmd=cmd, **k)))
     with pytest.raises(ToolError) as e:
@@ -308,7 +312,7 @@ def test_run_and_verify_expected_nonzero_exit_preserves_execution_outcome(tmp_pa
     monkeypatch.setattr(T, "bash_handler", fake_bash)
     run = SimpleNamespace(flow=SimpleNamespace(os_name="windows", stage="smoke", record=lambda e: None),
                           begin_step=lambda *a: {}, end_step=lambda *a, **k: None,
-                          _db_step=lambda step: None, _db_run=lambda: None)
+                          execution_policy={}, check_scale_choice=lambda _: None, _db_step=lambda step: None, _db_run=lambda: None)
     ctx = SimpleNamespace(services={"repro_run": run}, workspace=str(tmp_path), call_id="c1", session_id="s")
     args = T.RunVerifyArgs(cmd='python -c "import sys;sys.exit(3)"', expect={"exit_code": 3})
     out = asyncio.run(T._run_and_verify(ctx, args))
@@ -316,3 +320,31 @@ def test_run_and_verify_expected_nonzero_exit_preserves_execution_outcome(tmp_pa
     code["v"] = 4
     out = asyncio.run(T._run_and_verify(ctx, args))
     assert out["verified"] is False and out["outcome"] == "failed"
+
+
+def test_public_run_redacts_question_display_and_fix_rollback_without_changing_choices(tmp_path):
+    from mo_api.repro.public_view import public_run_view
+    from mo_api.repro.service import ReproRun
+
+    run = ReproRun("run", "project", "test", "", None, "", tmp_path, status="needs_user", question_rounds=2)
+    private_path = r"D:\private-fixture\diagnostic.py"
+    unsafe = f"Check {private_path} with token=fixture_secret_123"
+    choice = "opaque:keep-this-answer"
+    card = {"id": "dataset", "kind": "choice", "question": unsafe, "why": unsafe, "round": 2, "answer": None,
+            "default": choice, "options": [{"value": choice, "label": unsafe}]}
+    past = {**card, "round": 1, "answer": choice, "answer_display": unsafe}
+    run.questions = [past, card]
+    run.fixes = [{"id": "fix", "change": "Change recorded", "rollback_cmd": unsafe}]
+    run.plan = {"target": {"argv": [r"C:\Python\python.exe", "verify.py"]}, "hash": "bound-plan"}
+
+    view = public_run_view(run)
+
+    assert view["plan"] == run.plan
+    assert view["questions"][0]["answer"] == choice
+    assert "[已隐藏路径]" in view["fixes"][0]["rollback_cmd"]
+    for question in [*view["questions"], *view["pending_questions"]]:
+        assert question["default"] == question["options"][0]["value"] == choice
+        for value in (question["question"], question["why"], question["options"][0]["label"],
+                      question.get("answer_display", ""), view["fixes"][0]["rollback_cmd"]):
+            assert private_path not in value and "fixture_secret_123" not in value
+    assert run.questions[0]["answer_display"] == card["why"] == run.fixes[0]["rollback_cmd"] == unsafe

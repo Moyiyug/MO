@@ -151,6 +151,8 @@ async def _execute(ctx: ToolContext, argv: list[str], *, cwd: str, timeout_s: fl
     secrets = [v for k, v in (once[1].items() if once and once[0] == ctx.call_id else ())]
     capture = ctx.services.pop("exec_output_once", None)
     output_sink = capture[1] if capture and capture[0] == ctx.call_id and not secrets else None
+    bounded_install = ctx.services.pop("bounded_install_once", None)
+    install = bounded_install and bounded_install[0] == ctx.call_id
 
     async def run(pol, hosts):
         retain_cancelled_output = tool == "run_and_verify"
@@ -174,7 +176,7 @@ async def _execute(ctx: ToolContext, argv: list[str], *, cwd: str, timeout_s: fl
     approvals = ctx.services.get("approvals")
     if blocked and res.outcome != "runner_failure":
         # egress denial: same one-shot escalation shape as a sandbox denial
-        if approvals is None:
+        if approvals is None or install:
             payload = _payload(res)
             payload["network_blocked"] = blocked
             return payload
@@ -203,7 +205,7 @@ async def _execute(ctx: ToolContext, argv: list[str], *, cwd: str, timeout_s: fl
     if res.outcome != "denied":
         return _payload(res)
     wider = MODES[min(MODES.index(policy.mode) + 1, len(MODES) - 1)]
-    if approvals is None or wider == policy.mode:
+    if approvals is None or install or wider == policy.mode:
         return _payload(res)
     outcome = await approvals.request(ApprovalRequest(
         ctx.session_id, tool, ctx.call_id,

@@ -11,6 +11,7 @@ import json
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
+from time import time
 from typing import Any, Literal
 from urllib.parse import urljoin
 
@@ -21,9 +22,11 @@ from ..kernel.tools.builtin.bash import BashArgs, repro_shell_handler as bash_ha
 from ..kernel.tools.schema import ToolContext, ToolError, ToolSpec
 from ..kernel.textio import clean_ps_noise
 from . import compare as cmp
-from . import errors, planner, probe
+from . import errors, planner, probe, recovery
 from .flow import STAGE_ZH, STAGES, Evidence, FlowError
 from .contracts import CommandInput, checked_env_refs
+from .execution_policy import consume_scale_choice, record_timeout
+from .recovery_dependencies import verified_versions, verify_dependency_probe_environment
 from .verification import (RunLogCapture, command_matches, evaluate_target, extract_metrics, logs_intact,
                            resolve_observation, sources_intact, target_checks, target_of)
 
@@ -246,19 +249,8 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     if _BACKGROUND.search(cmd):
         raise ToolError("BACKGROUND_UNSUPPORTED", "沙箱里每次调用结束会结束全部子进程，后台（& / nohup / setsid）启动的任务会被立即杀掉。",
                         resolution="前台运行；预计超过单次上限就先用 ask_user 发 scale 卡缩小规模")
-    if not getattr(run, "_scale_asked", False):
-        # The model picks timeout_s itself (pyGAT e2e: estimated 1500s with timeout 1700s slipped
-        # through), so a long estimate asks first regardless of the timeout it chose.
-        too_long = a.estimated_s is not None and (a.estimated_s > a.timeout_s * 0.9 or a.estimated_s >= LONG_RUN_S)
-        # Estimates are unreliable (pyGAT e2e #2: "600s" for --epochs 10000 ran >1400s); asking for a
-        # long ceiling in the experiment stage is itself the signal that the run may be long.
-        too_long = too_long or a.long_run
-        if too_long or getattr(run, "_need_scale_card", False):
-            why = (f"预计耗时 {a.estimated_s or a.timeout_s:.0f}s（单次上限 {a.timeout_s:.0f}s，超过 {LONG_RUN_S:.0f}s 算长任务）" if too_long
-                   else "上一次实验已超时")
-            raise ToolError("ASK_SCALE_FIRST", f"{why}，跑满会撞上限、白白耗时。",
-                            resolution="先用 ask_user 发 kind=scale、topic=scale_down 的卡，给 2~3 个规模方案（写清预计耗时与可比性），"
-                                       "按用户选择再跑。")
+    if scale_error := run.check_scale_choice(a):
+        raise scale_error
     notes: list[str] = []
     if _LEADING_CD.match(cmd) and a.cwd not in (".", "", "./"):
         # cwd + a leading `cd` stack up (runs/x/runs/x...): anchor at the repo root and let the cmd's cd decide.
@@ -268,10 +260,43 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         raise ToolError("CWD_MISSING", f"工作目录不存在：{a.cwd}",
                         resolution="不传 cwd（默认仓库根目录），或先建目录；输出请用参数/重定向分开，不要 cd 进新目录")
     rel = os.path.relpath(cwd, ws)
+    install = await asyncio.to_thread(recovery.install_scope, run, a.model_dump()) if getattr(run, "plan", None) else None
+    recovery_selection = getattr(run, "recovery_state", None) or {}
+    dependency_probe = recovery_selection.get("dependency_probe")
+    if (recovery_selection.get("decision") != "verify_workspace_dependencies" or not dependency_probe
+            or a.argv != dependency_probe["argv"]):
+        dependency_probe = None
+    if dependency_probe:
+        if a.env_refs or rel != ".":
+            raise ToolError("DEPENDENCY_PROBE_CHANGED", "请沿用服务端提供的依赖检查参数和工作目录。")
+        if ((run.approved_source_intact is not None and not await asyncio.to_thread(run.approved_source_intact))
+                or not await asyncio.to_thread(verify_dependency_probe_environment, run, dependency_probe)):
+            raise ToolError("ENV_CHANGED", "依赖检查绑定的来源或环境已变化，请修订计划。")
+    execution_argv = a.argv
+    if install is not None:
+        approved_scope = ctx.services.pop("approved_install_scope", None)
+        if approved_scope and approved_scope != (ctx.call_id, install["fingerprint"]):
+            raise ToolError("INSTALL_PLAN_CHANGED", "批准后安装条件已变化，请重新核对并审批。")
+        if error := recovery.validate_install_arguments(a.model_dump(), run=run):
+            raise error
+        if error := recovery.check_install(run, install):
+            raise error
+        if (run.recovery_attempts and run.recovery_attempts[-1]["status"] == "failed"
+                and run.approved_source_intact is not None
+                and not await asyncio.to_thread(run.approved_source_intact)):
+            raise ToolError("SOURCE_CHANGED", "安装失败后来源已变化，请重新导入并生成计划。")
+        execution_argv = await asyncio.to_thread(recovery.offline_command, run, a.argv, install) or a.argv
     for made in _ensure_redirect_dirs(ws, cwd, cmd):
         notes.append(f"重定向目标目录不存在，已自动创建：{made}")
+    consume_scale_choice(run, a)
     step = run.begin_step("command", display, a.purpose)
     step.setdefault("id", uuid.uuid4().hex[:12])
+    if install is not None:
+        previous = run.recovery_state or {}
+        install.update(step_id=step["id"], status="running", previous_step_id=previous.get("step_id"),
+                       answer_event_id=previous.get("answer_event_id"))
+        run.recovery_attempts.append(install)
+        ctx.services["bounded_install_once"] = (ctx.call_id, True)
     target = target_of(run)
     matched = bool(target and command_matches(target, a.cmd, a.argv, rel))
     try:
@@ -282,13 +307,17 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
             step.update(logs=capture.refs, cwd=rel, argv=a.argv)
             run._db_step(step)
             run._db_run()
-            ctx.services["exec_output_once"] = (ctx.call_id, capture.write)
+            def record_output(stream: str, chunk: bytes) -> None:
+                capture.write(stream, chunk)
+                step["last_output_at"] = time()
+
+            ctx.services["exec_output_once"] = (ctx.call_id, record_output)
             if env:
                 ctx.services["exec_env_once"] = (ctx.call_id, env)
-            if a.argv is not None:
+            if execution_argv is not None:
                 from ..kernel.tools.builtin.bash import argv_handler
 
-                result = await argv_handler(ctx, a.argv, cwd=rel, timeout_s=a.timeout_s, tool="run_and_verify")
+                result = await argv_handler(ctx, execution_argv, cwd=rel, timeout_s=a.timeout_s, tool="run_and_verify")
             else:
                 result = await bash_handler(ctx, BashArgs(command=cmd, cwd=rel, timeout_s=a.timeout_s))
         logs = capture.finalize(result)
@@ -300,6 +329,10 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
             from ..kernel.loop import infra_error
 
             tail = infra_error(exc).message if isinstance(exc, Exception) else type(exc).__name__
+        if install is not None:
+            stopped = isinstance(exc, asyncio.CancelledError) or type(exc).__name__ == "Cancelled"
+            recovery.record_install_result(run, install, {"category": "cancelled" if stopped else "runner_failure"},
+                                           "cancelled" if stopped else "failed")
         run.end_step(step, exit_code=None, verified=False, outcome=getattr(error, "code", type(error).__name__),
                      checks={}, metrics={}, tail=tail[-1500:], diagnosis=None)
         if matched:
@@ -309,7 +342,7 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
             raise error from exc
         raise
     finally:
-        for key in ("exec_env_once", "exec_output_once"):
+        for key in ("exec_env_once", "exec_output_once", "bounded_install_once"):
             if (once := ctx.services.get(key)) and once[0] == ctx.call_id:
                 ctx.services.pop(key)
     out_text = (result.get("stdout") or "") + "\n" + (result.get("stderr") or "")
@@ -350,6 +383,13 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         acceptance["target:exit_code"] = exit_code == target.expected_exit_code
         acceptance["target:stdout_complete"] = not result.get("stdout_at_limit", False)
     checks.update(acceptance)
+    versions = None
+    if dependency_probe:
+        if (ok and not result.get("stdout_at_limit")
+                and (run.approved_source_intact is None or await asyncio.to_thread(run.approved_source_intact))
+                and await asyncio.to_thread(verify_dependency_probe_environment, run, dependency_probe)):
+            versions = verified_versions(dependency_probe, result.get("stdout") or "")
+        checks["environment:dependencies"] = versions is not None
     verified = bool(checks) and all(checks.values()) and ok
     payload = {"verified": verified, "checks": checks, "exit_code": exit_code, "outcome": result.get("outcome"),
                "logs": logs, "observations": observations,
@@ -359,10 +399,8 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         if key in result:
             payload[key] = result[key]
     if result.get("outcome") == "timeout":
-        # Even after a scale card: the chosen scale did not fit (pyGAT e2e #3 timed out at epoch 683
-        # and then tried to dodge the limit with nohup &) -> ask again with the measured timing.
-        run._scale_asked, run._need_scale_card = False, True
-        notes.append("超时：下一次长跑前必须先用 ask_user 问用户缩小规模方案（附上实测速度）；不要改成后台运行绕过上限")
+        record_timeout(run)
+        notes.append("超时：根据已测耗时提出较小方案；下一个命令需要重新确认规模。")
     # pyGAT e2e #2: `cd runs/smoke && python ../../train.py` + "FileNotFoundError: ./data/cora/..." (no quote)
     # got no hint and the agent blamed the sandbox; relative data paths resolve against the process cwd.
     if not verified and (rel != "." or _LEADING_CD.match(cmd)) and _REL_PATH_ERR.search(out_text):
@@ -386,11 +424,36 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
         payload["notes"] = notes
     if not verified:
         payload["diagnosis"] = errors.classify(out_text[-12_000:], display)
+    recovery_state = None
+    if dependency_probe and result.get("outcome") != "cancelled":
+        recovery_state = recovery.record_dependency_probe(run, dependency_probe, step["id"], logs, versions)
+        payload["recovery"] = recovery_state
+    if install is not None:
+        completed = result.get("outcome") == "ok" and exit_code == 0
+        cancelled = result.get("outcome") == "cancelled"
+        diagnosis = payload.get("diagnosis") or {}
+        if result.get("network_blocked"):
+            diagnosis = {**diagnosis, "category": "network_policy"}
+        elif cancelled:
+            diagnosis = {**diagnosis, "category": "cancelled"}
+        elif execution_argv != a.argv:
+            diagnosis = {**diagnosis, "category": "offline_install_failed"}
+        recovery_environment = None
+        if (diagnosis.get("category") == "network" and not completed
+                and sum(row["fingerprint"] == install["fingerprint"] for row in run.recovery_attempts) == 1):
+            recovery_environment = await asyncio.to_thread(recovery.inspect_recovery_environment, run, a.argv, rel)
+        recovery_state = recovery.record_install_result(
+            run, install, diagnosis, "completed" if completed else "cancelled" if cancelled else "failed",
+            environment=recovery_environment)
+        if recovery_state:
+            payload["recovery"] = recovery_state
     step.update(logs=logs, observations=observations, target_checks=acceptance, cwd=rel, argv=a.argv)
     run.end_step(step, exit_code=exit_code, verified=verified, outcome=result.get("outcome"), checks=checks,
                  metrics=metrics, tail=out_text[-4000:], diagnosis=payload.get("diagnosis"))
     run.flow.record(Evidence(run.flow.stage, display, exit_code, verified, checks, metrics,
                              step["id"], logs, observations, acceptance))
+    if recovery_state and result.get("outcome") != "cancelled":
+        recovery.pause_install_recovery(run, recovery_state, ctx.services.get("cancel_token"))
     return payload
 
 
@@ -612,8 +675,8 @@ class AskArgs(BaseModel):
 
 async def _ask_user(ctx: ToolContext, a: AskArgs) -> dict:
     run = _run(ctx)
-    if any(c.kind == "scale" or c.topic == "scale_down" for c in a.cards):
-        run._scale_asked, run._need_scale_card = True, False
+    if run.pending_questions():
+        raise ToolError("QUESTION_PENDING", "请先等待当前问题的回答")
     run.ask([c.model_dump() for c in a.cards])
     token = ctx.services.get("cancel_token")
     if token is not None:

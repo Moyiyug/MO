@@ -24,6 +24,16 @@ DEP_FILES = ("requirements.txt", "requirements-dev.txt", "requirements/base.txt"
 README_NAMES = ("README.md", "README.rst", "README.txt", "README", "readme.md", "README_zh.md",
                 "README_CN.md", "README.zh-CN.md")
 GPU_HINT = re.compile(r"\b(cuda|nvidia|gpu|cudnn|apex|deepspeed|flash[-_]?attn|bitsandbytes|triton|nccl|A100|V100|RTX)\b", re.I)
+CPU_SUPPORT = re.compile(
+    r"\b(?:no\s+(?:a\s+)?(?:nvidia\s+)?(?:gpu|cuda)\b|without\s+(?:an?\s+)?(?:nvidia\s+)?(?:gpu|cuda)\b|"
+    r"(?:does|do|did)\s+not\s+require\s+(?:an?\s+)?(?:nvidia\s+)?(?:gpu|cuda)\b|"
+    r"(?:gpu|cuda)\s+(?:(?:is|are)\s+)?(?:optional|not\s+required)|cpu[- ]only|"
+    r"(?:runs?|works?|running|works\s+fine)\s+on\s+(?:the\s+)?cpu|cpu\s+(?:is\s+)?supported|supports?\s+cpu)\b|"
+    r"(?:无需|不需要)\s*(?:GPU|CUDA)|(?:支持|可用)\s*CPU|CPU\s*(?:可运行|可用|可选)", re.I)
+GPU_REQUIRED = re.compile(
+    r"\b(?:(?:requires?|needs?|must\s+have)\s+(?:an?\s+)?(?:nvidia\s+)?(?:gpu|cuda)\b|"
+    r"(?:gpu|cuda)\s+(?:(?:is|are)\s+)?(?:required|mandatory|only)\b|gpu[- ]only\b)|"
+    r"(?:必须|需要)\s*(?:NVIDIA\s+)?(?:GPU|CUDA)|(?:GPU|CUDA)\s*(?:必需|必选)", re.I)
 DATA_HINT = re.compile(r"(?:download|下载|dataset|数据集|data/)[^\n]{0,160}", re.I)
 WEIGHT_HINT = re.compile(r"(?:pretrained|checkpoint|weights?|权重|\.pth|\.ckpt|\.safetensors)[^\n]{0,160}", re.I)
 URL = re.compile(r"https?://[^\s)\]>\"'`]+")
@@ -33,6 +43,20 @@ README_PYTHON = re.compile(r"\bpython\s*(>=|==|<=|>|<|=|版本)?\s*(3\.\d+(?:\.\
 INCLUDE = re.compile(r"^(?:(-r|--requirement)|(-c|--constraint))(?:\s+|=|(?<=-r)|(?<=-c))(.+)$")
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_MANIFEST_FILES = 128
+
+
+def _gpu_support(readme: str, dependency_names: set[str]) -> str:
+    cpu = gpu = False
+    for statement in re.split(r"[\n。；;.!?]+", readme):
+        remaining, cpu_count = CPU_SUPPORT.subn(" ", statement)
+        cpu = cpu or bool(cpu_count)
+        # Remove CPU phrases so “No GPU required” cannot also imply a GPU requirement.
+        gpu = gpu or bool(GPU_REQUIRED.search(remaining))
+    if cpu and (gpu or dependency_names & GPU_ONLY_PACKAGES):
+        return "conflicting"
+    if gpu:
+        return "gpu_required"
+    return "cpu_supported" if cpu else "unknown"
 
 
 def _read(path: Path, limit: int = 60_000) -> str:
@@ -308,15 +332,19 @@ def plan(root: Path, *, project_dir: str | None = None) -> dict:
     has_tests = (project / "tests").is_dir() or (project / "test").is_dir() or any(
         entry.startswith("test") for entry in entrypoints)
     all_text = readme + "\n" + "\n".join(_read(root / f) for f in metadata["deps_files"])
-    gpu_lines = sorted({line.strip()[:140] for line in all_text.splitlines() if GPU_HINT.search(line)})[:8]
+    gpu_lines = list(dict.fromkeys(line.strip()[:300] for line in all_text.splitlines()
+                                   if GPU_HINT.search(line) or CPU_SUPPORT.search(line)))[:8]
+    gpu_support = _gpu_support(readme, {r["name"] for r in metadata["requirements"] if not r["marker"]})
     urls = URL.findall(readme)
     data_urls = [u for u in urls if re.search(r"(drive\.google|zenodo|kaggle|dropbox|huggingface\.co/datasets|"
                                                r"\.zip|\.tar|\.gz|data)", u, re.I)][:8]
     weight_urls = [u for u in urls if re.search(r"(\.pth|\.pt|\.ckpt|\.safetensors|huggingface\.co/(?!datasets)|"
                                                  r"releases/download|weights|checkpoint)", u, re.I)][:8]
     open_questions = []
-    if gpu_lines:
-        open_questions.append("README 或依赖提到 GPU/CUDA，请确认目标是否支持 CPU。")
+    if gpu_support == "conflicting":
+        open_questions.append("CPU 支持说明与 GPU 要求或依赖存在冲突，请核对本次目标和安装条件。")
+    elif gpu_lines and gpu_support == "unknown":
+        open_questions.append("资料提到 GPU/CUDA，但没有明确本次目标的 CPU/GPU 要求。")
     if data_urls or DATA_HINT.search(readme):
         open_questions.append("请确认运行所需数据集及其来源。")
     if weight_urls or WEIGHT_HINT.search(readme):
@@ -335,6 +363,7 @@ def plan(root: Path, *, project_dir: str | None = None) -> dict:
             "has_tests": has_tests, "project_dir": project.relative_to(root).as_posix(),
             "project_dirs": [p.relative_to(root).as_posix() for p in projects],
             "layout": "src" if (project / "src").is_dir() else "flat", "gpu_mentions": gpu_lines,
+            "gpu_support": gpu_support,
             "data_urls": data_urls, "weight_urls": weight_urls, "windows_risks": windows_risks,
             "open_questions": open_questions}
 
@@ -415,11 +444,17 @@ def resolve(root: Path, *, python: str | None, os_name: str, has_gpu: bool,
     constraints = [{**record, "active": active(record)} for record in project["constraints"]]
     names = {record["name"] for record in reqs if record["active"] is not False}
     project_path = root / project["project_dir"]
+    _, readme = readme_of(project_path)
+    gpu_support = _gpu_support(readme, names)
     profile = profile_for(project_path, names, project["entrypoints"], project["has_tests"],
                           project["readme_commands"])
     profile["project_dir"] = project["project_dir"]
     venv_py = r".venv\Scripts\python.exe" if os_name == "windows" else ".venv/bin/python"
     unsupported = list(profile["unsupported"])
+    if gpu_support == "gpu_required" and not has_gpu:
+        unsupported.append("文档声明需要 GPU，当前没有探测到对应设备，请核对本次目标。")
+    elif gpu_support == "conflicting":
+        unsupported.append("CPU 支持说明与 GPU 要求或依赖冲突，需核对本次目标。")
     if python_candidates is not None and not selected:
         unsupported.append("没有符合项目 Python 版本约束的可运行解释器。")
     if unknown_extras:
@@ -438,9 +473,10 @@ def resolve(root: Path, *, python: str | None, os_name: str, has_gpu: bool,
         "manifest_hash": project["manifest_hash"], "lock_plan": steps,
         "conflicts": conflicts, "windows_risks": project["windows_risks"] if os_name == "windows" else [],
         "gpu_only": sorted(names & GPU_ONLY_PACKAGES), "profile": profile, "unsupported": unsupported,
+        "gpu_support": gpu_support, "gpu_mentions": project["gpu_mentions"],
         "environment": {
             "manifest_hash": project["manifest_hash"], "python": selected, "platform": os_name,
-            "has_gpu": has_gpu, "cuda": cuda, "package_indexes": [],
+            "has_gpu": has_gpu, "cuda": cuda, "package_indexes": [], "gpu_support": gpu_support,
             "resolution_status": "declared_conflict" if conflicts else "unchecked",
             "requirements": reqs, "constraints": constraints, "unresolved": project["unresolved"],
             "lock": None,

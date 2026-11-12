@@ -58,7 +58,7 @@ RULES: tuple[Rule, ...] = (
         "low", "pip uninstall 该包")),
     _r("toolchain_missing", r"(Microsoft Visual C\+\+ 14\.0 or greater is required|error: command '(gcc|cl\.exe|g\+\+)' failed|"
                             r"gcc: (error|command not found)|cmake: (command )?not found|Rust compiler)",
-       ("优先找预编译 wheel（换版本/换镜像），避免本地编译", "low", "无"),
+       ("核对原批准约束内是否有匹配的预编译 wheel，避免不必要的本地编译", "low", "无"),
        ("确需编译时请用户安装编译工具链（Windows: VS Build Tools）", "medium", "无"), conf=0.7),
     _r("auth_required", r"(401 Client Error|403 Client Error|GatedRepoError|Repository Not Found for url|"
                         r"Access to model .* is restricted|Invalid user token|requires authentication|HF_TOKEN)",
@@ -72,8 +72,8 @@ RULES: tuple[Rule, ...] = (
        ("用 fetch_asset 下载数据集或问用户本地路径；无法获得时用合成/子集数据并在报告注明", "low", "删除下载文件")),
     _r("network", r"(ConnectionError|Connection refused|Temporary failure in name resolution|Name or service not known|"
                   r"Read timed out|ProxyError|SSLError|Max retries exceeded|network_blocked|Could not resolve host)",
-       ("改用国内镜像（pip -i https://pypi.tuna.tsinghua.edu.cn/simple, HF_ENDPOINT=https://hf-mirror.com）", "low", "无"),
-       ("目标不在白名单时会弹审批，用户拒绝则不要重试", "low", "无"), conf=0.8),
+       ("下载读取失败时，保留日志并按已批准索引申请一次重试", "medium", "无"),
+       ("只有文件、依赖约束和平台经过核对后才使用离线文件", "low", "无"), conf=0.8),
     _r("distribution_unavailable", r"(No matching distribution found|No compatible wheels? (?:found|available)|"
                                     r"Could not find a version that satisfies the requirement)",
        ("核对已批准的包索引、版本约束以及 Python 和平台对应的分发文件", "low", "无")),

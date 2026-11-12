@@ -10,10 +10,10 @@ import socket
 import shutil
 import stat
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from threading import Lock
-from time import monotonic, time
+from time import monotonic, sleep, time
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -24,6 +24,8 @@ _EXCLUDED_NAMES = {
     ".pypirc", ".envrc", ".git-credentials", "secrets", "credentials", "id_rsa", "id_ed25519", "credentials.json",
 }
 _EXCLUDED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".pt", ".pth", ".onnx", ".ckpt", ".safetensors"}
+_PUBLISH_RETRY_DELAYS = (0.05, 0.1, 0.2)
+_PUBLISH_ERROR = "无法保存源快照。请检查存储权限，等待文件解除占用后重试。"
 
 
 class SourceError(ValueError):
@@ -38,7 +40,7 @@ def _reject_link(info: os.stat_result) -> None:
         raise SourceError("SOURCE_UNSUPPORTED", "源目录包含符号链接、联接点或其他重解析点。")
 
 
-def _local_root(raw: str | Path) -> Path:
+def _local_root(raw: str | Path, *, create: bool = False) -> Path:
     text = str(raw)
     if text.replace("\\", "/").startswith("//"):
         raise SourceError("SOURCE_UNSUPPORTED", "暂不支持 UNC 或设备路径。")
@@ -46,7 +48,14 @@ def _local_root(raw: str | Path) -> Path:
     if not path.is_absolute() or ".." in path.parts:
         raise SourceError("SOURCE_INVALID", "请提供本机目录的绝对路径。")
     for item in (*reversed(path.parents), path):
-        info = item.lstat()
+        try:
+            info = item.lstat()
+        except FileNotFoundError:
+            if not create:
+                raise
+            _local_root(item.parent)
+            item.mkdir(exist_ok=True)
+            info = item.lstat()
         _reject_link(info)
         if not stat.S_ISDIR(info.st_mode):
             raise SourceError("SOURCE_INVALID", "指定路径不是目录。")
@@ -234,7 +243,7 @@ class SourceStore:
     def preview_https(self, repo_url: str) -> dict:
         repo_url = _https_url(repo_url)[0]
         previews = self.root / ".remote-previews"
-        previews.mkdir(parents=True, exist_ok=True)
+        _local_root(previews, create=True)
         with self._lock:
             now = time()
             live = 0
@@ -262,30 +271,75 @@ class SourceStore:
             staged.rename(previews / preview_id)
         return result
 
-    def _publish(self, staged: Path, source_id: str, manifest_hash: str) -> dict:
+    def _existing_snapshot(self, source_id: str, manifest_hash: str) -> dict | None:
         try:
-            staged.rename(self.root / source_id)
-        except OSError:
+            self._snapshot(source_id).lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise SourceError("SOURCE_IMPORT_FAILED", _PUBLISH_ERROR) from exc
+        try:
             existing = self.get(source_id)
-            if existing["manifest_hash"] != manifest_hash:
-                raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
-            return existing
-        return self.get(source_id)
+        except SourceError as exc:
+            if exc.code != "SOURCE_NOT_FOUND":
+                raise
+            raise SourceError("SOURCE_PREVIEW_INVALID", "已有源快照不可读，请重新预览。") from exc
+        if existing.get("source_id") != source_id or existing.get("manifest_hash") != manifest_hash:
+            raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
+        return existing
+
+    def _publish(self, staged: Path, source_id: str, manifest_hash: str) -> dict:
+        target = self._snapshot(source_id)
+        original_identity = None
+        delays = (0, *_PUBLISH_RETRY_DELAYS) if os.name == "nt" else (0,)
+        for attempt, delay in enumerate(delays):
+            if delay:
+                sleep(delay)
+            try:
+                _local_root(staged)
+                current_identity = (staged.lstat(), self.root.lstat())
+            except OSError as exc:
+                raise SourceError("SOURCE_CHANGED", "快照暂存目录已变化，请重新预览。") from exc
+            if original_identity is None:
+                original_identity = current_identity
+            elif not all(os.path.samestat(old, current) for old, current in zip(original_identity, current_identity)):
+                raise SourceError("SOURCE_CHANGED", "快照暂存目录已变化，请重新预览。")
+            if (existing := self._existing_snapshot(source_id, manifest_hash)) is not None:
+                return existing
+            try:
+                staged.rename(target)
+            except OSError as exc:
+                if (existing := self._existing_snapshot(source_id, manifest_hash)) is not None:
+                    return existing
+                if attempt == len(delays) - 1 or getattr(exc, "winerror", None) not in {5, 32, 33}:
+                    raise SourceError("SOURCE_IMPORT_FAILED", _PUBLISH_ERROR) from exc
+            else:
+                try:
+                    published_identity = target.lstat()
+                except OSError as exc:
+                    raise SourceError("SOURCE_CHANGED", "源快照发布后已变化，请重新预览。") from exc
+                published = self._existing_snapshot(source_id, manifest_hash)
+                if published is None or not os.path.samestat(original_identity[0], published_identity):
+                    raise SourceError("SOURCE_CHANGED", "源快照发布后已变化，请重新预览。")
+                return published
 
     def _import_https(self, preview_id: str, manifest_hash: str) -> dict:
         if not self._valid_id(preview_id):
             raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
         preview = self.root / ".remote-previews" / preview_id
         try:
+            _local_root(preview)
             if time() - preview.stat().st_mtime > 15 * 60:
                 raise ValueError
-            manifest = json.loads((preview / "manifest.json").read_text(encoding="utf-8"))
+            with _open_source_file(preview / "manifest.json") as stream:
+                manifest = json.loads(stream.read().decode("utf-8"))
             if manifest["manifest_hash"] != manifest_hash:
                 raise ValueError
         except (OSError, ValueError, KeyError) as exc:
             raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。") from exc
         source_id = preview_id
-        with TemporaryDirectory(dir=self.root, prefix=".import-") as temporary:
+        _local_root(self.root)
+        with TemporaryDirectory(dir=self.root, prefix=".import-", ignore_cleanup_errors=True) as temporary:
             staged = Path(temporary) / "snapshot"
             staged.mkdir()
             content = staged / "content"
@@ -299,24 +353,25 @@ class SourceStore:
             return self._publish(staged, source_id, manifest_hash)
 
     def import_source(self, preview_id: str, manifest_hash: str) -> dict:
-        try:
-            existing = self.get(preview_id)
-        except SourceError:
-            pass
-        else:
-            if existing["manifest_hash"] != manifest_hash:
-                raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
+        if not self._valid_id(preview_id):
+            raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
+        if (existing := self._existing_snapshot(preview_id, manifest_hash)) is not None:
             return existing
         with self._lock:
             preview = self._previews.get(preview_id)
         if preview is None:
+            if (existing := self._existing_snapshot(preview_id, manifest_hash)) is not None:
+                return existing
             return self._import_https(preview_id, manifest_hash)
         if preview[0] <= monotonic() or preview[2] != manifest_hash:
             raise SourceError("SOURCE_PREVIEW_INVALID", "预览已过期或不匹配，请重新预览。")
         _, source, expected = preview
-        self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            _local_root(self.root, create=True)
+        except OSError as exc:
+            raise SourceError("SOURCE_IMPORT_FAILED", _PUBLISH_ERROR) from exc
         source_id = preview_id
-        with TemporaryDirectory(dir=self.root, prefix=".import-") as temporary:
+        with TemporaryDirectory(dir=self.root, prefix=".import-", ignore_cleanup_errors=True) as temporary:
             staged = Path(temporary) / "snapshot"
             staged.mkdir()
             content = staged / "content"
@@ -344,10 +399,61 @@ class SourceStore:
         raise SourceError("SOURCE_NOT_FOUND", "未找到源快照。")
 
     def get(self, source_id: str) -> dict:
+        path = self._snapshot(source_id) / "manifest.json"
         try:
-            return json.loads((self._snapshot(source_id) / "manifest.json").read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            _local_root(path.parent)
+            info = path.lstat()
+            _reject_link(info)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SourceError("SOURCE_UNSUPPORTED", "源快照清单不是普通文件。")
+            with _open_source_file(path) as stream:
+                if not os.path.samestat(info, os.fstat(stream.fileno())):
+                    raise SourceError("SOURCE_CHANGED", "源快照清单已变化，请重新预览。")
+                manifest = json.loads(stream.read().decode("utf-8"))
+            if not isinstance(manifest, dict):
+                raise ValueError
+            return manifest
+        except SourceError:
+            raise
+        except (OSError, ValueError) as exc:
             raise SourceError("SOURCE_NOT_FOUND", "未找到可读取的源快照。") from exc
+
+    def verify_snapshot(self, source_id: str) -> dict:
+        manifest = self.get(source_id)
+        scanned = self._scan(self._snapshot(source_id) / "content")
+        if scanned["manifest_hash"] != manifest["manifest_hash"] or scanned["entries"] != manifest["entries"]:
+            raise SourceError("SOURCE_CHANGED", "源快照校验失败，请重新导入。")
+        return manifest
+
+    def read_design_excerpt(self, source_id: str, entry: dict, start: int | None, end: int | None) -> str | None:
+        limit = 64 * 1024
+        if entry["type"] != "file" or entry["size"] > limit:
+            return None
+        name = entry["path"]
+        relative = PurePosixPath(name)
+        if relative.is_absolute() or ".." in relative.parts or ":" in name or "\\" in name:
+            return None
+        try:
+            path = self._snapshot(source_id) / "content" / Path(*relative.parts)
+            _local_root(path.parent)
+            info = path.lstat()
+            _reject_link(info)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                return None
+            with _open_source_file(path) as stream:
+                opened = os.fstat(stream.fileno())
+                if not os.path.samestat(info, opened):
+                    return None
+                data = stream.read(limit + 1)
+            if len(data) > limit or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                return None
+            text = data.decode("utf-8-sig")
+            if start is None:
+                return text
+            lines = text.splitlines()
+            return "\n".join(lines[start - 1:end]) if end is not None and end <= len(lines) else None
+        except (OSError, ValueError):
+            return None
 
     def copy_to(self, source_id: str, destination: Path) -> Path:
         snapshot = self._snapshot(source_id)

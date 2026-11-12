@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import func, update
+from sqlalchemy import func, or_, update
 from sqlmodel import Session, select
 
 from ..kernel.tools.schema import ToolError
@@ -30,6 +30,11 @@ from .verification import inside
 LEASE_SECONDS = 30
 ACTIVE = {"preparing", "running"}
 ENVIRONMENT_REVISION_STATES = {"needs_user", "blocked", "failed", "done"}
+RECOVERY_STATES = ENVIRONMENT_REVISION_STATES | {"cancelled", "interrupted"}
+RETIRED_CHECKPOINTS = ("superseded", "recovered", "recovery_planned")
+EXECUTION_POLICY_SCHEMA_VERSION = 1
+EXECUTION_POLICY_UNSUPPORTED = "EXECUTION_POLICY_UNSUPPORTED"
+EXECUTION_POLICY_UNSUPPORTED_MESSAGE = "此运行使用较新的执行策略，需要兼容版本恢复。"
 CREDENTIAL = re.compile(
     r"(?i)(\b(?:[\w-]*(?:api[_-]?key|password|secret|token)|authorization|cookie|set-cookie)"
     r"\b[\x22\x27]?\s*[:=]\s*)(?:Bearer\s+)?(?:\x22[^\x22\n]*\x22|\x27[^\x27\n]*\x27|[^\s,;]+)"
@@ -39,6 +44,7 @@ SENSITIVE_FLAG = re.compile(r"(?i)(--[\w-]*(?:password|secret|token|api[-_]?key)
 TOKEN_VALUE = re.compile(r"\b(?:hf_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
                          r"|sk-(?:proj-)?[A-Za-z0-9_-]{16,})\b")
 PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
+_LINE_BREAK = re.compile(r"(\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029])")
 
 
 def canonical_hash(value: dict) -> str:
@@ -46,10 +52,24 @@ def canonical_hash(value: dict) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def clean_text(text: str) -> str:
-    text = PRIVATE_KEY.sub(lambda match: "[已隐藏]" + "\n" * match[0].count("\n"), text)
+def redact_preserving_lines(text: str, replacement: str) -> str:
+    parts = _LINE_BREAK.split(text)
+    parts[::2] = [replacement if part else "" for part in parts[::2]]
+    return "".join(parts)
+
+
+def clean_text(text: str, *, preserve_lines: bool = False) -> str:
+    if preserve_lines:
+        text = PRIVATE_KEY.sub(lambda match: redact_preserving_lines(match[0], "[已隐藏]"), text)
+        text = CREDENTIAL.sub(lambda match: match[1] + redact_preserving_lines(
+            match[0][len(match[1]):], "[已隐藏]"
+        ), text)
+    else:
+        text = PRIVATE_KEY.sub(lambda match: "[已隐藏]" + "\n" * match[0].count("\n"), text)
     text = TOKEN_VALUE.sub("[已隐藏]", URL_CREDENTIAL.sub(r"\1[已隐藏]@", text))
-    return SENSITIVE_FLAG.sub(r"\1[已隐藏]", CREDENTIAL.sub(r"\1[已隐藏]", text))
+    if not preserve_lines:
+        text = CREDENTIAL.sub(r"\1[已隐藏]", text)
+    return SENSITIVE_FLAG.sub(r"\1[已隐藏]", text)
 
 
 def read_verified_log(workspace: Path | None, step_id: str, stream: str, ref: dict, limit: int) -> bytes | None:
@@ -100,12 +120,24 @@ def projection(run) -> dict:
     return scrub(result)
 
 
+def touch_owner(session: Session, run_id: str, owner: str) -> bool:
+    now = time.time()
+    return session.execute(update(ReproCheckpointTable).where(
+        ReproCheckpointTable.run_id == run_id, ReproCheckpointTable.owner == owner,
+        or_(ReproCheckpointTable.heartbeat.is_(None), ReproCheckpointTable.heartbeat >= now - LEASE_SECONDS),
+    ).values(heartbeat=now)).rowcount == 1
+
+
+def _supports_execution_policy(policy) -> bool:
+    # Snapshots written before policies were versioned used the same fields without the marker.
+    if not isinstance(policy, dict):
+        return False
+    version = policy.get("schema_version", EXECUTION_POLICY_SCHEMA_VERSION)
+    return type(version) is int and version == EXECUTION_POLICY_SCHEMA_VERSION
+
+
 def write(session: Session, run) -> None:
-    if run.lease_owner and not session.execute(
-        update(ReproCheckpointTable).where(ReproCheckpointTable.run_id == run.id,
-                                            ReproCheckpointTable.owner == run.lease_owner)
-        .values(heartbeat=time.time())
-    ).rowcount:
+    if run.lease_owner and not touch_owner(session, run.id, run.lease_owner):
         return
     row = session.get(ReproRunTable, run.id)
     if row is None:
@@ -115,8 +147,11 @@ def write(session: Session, run) -> None:
         checkpoint = ReproCheckpointTable(run_id=run.id, snapshot={})
     if checkpoint.owner is not None and checkpoint.owner != run.lease_owner:
         return
+    if not _supports_execution_policy(checkpoint.snapshot.get("_execution_policy", {})):
+        return
     snapshot = projection(run)
     snapshot["_workspace_attempt"] = run.workspace_attempt
+    snapshot["_execution_policy"] = scrub({**run.execution_policy, "schema_version": EXECUTION_POLICY_SCHEMA_VERSION})
     checkpoint.snapshot = snapshot
     checkpoint.plan_hash = run.plan["hash"] if run.plan else None
     checkpoint.checkpoint = run.checkpoint
@@ -150,7 +185,7 @@ def transition(run_id: str, current: str, target: str, plan_hash: str, *, owner:
             update(ReproCheckpointTable).where(
                 ReproCheckpointTable.run_id == run_id,
                 ReproCheckpointTable.plan_hash == plan_hash,
-                ReproCheckpointTable.checkpoint != "superseded",
+                ReproCheckpointTable.checkpoint.notin_(RETIRED_CHECKPOINTS),
                 ReproCheckpointTable.run_id.in_(select(ReproRunTable.id).where(ReproRunTable.status == current)),
             ).values(owner=owner, heartbeat=time.time() if owner else None,
                      checkpoint=boundary or ("claimed" if owner else "approved"))
@@ -167,13 +202,16 @@ def transition(run_id: str, current: str, target: str, plan_hash: str, *, owner:
 
 
 def heartbeat(run_id: str, owner: str, checkpoint: str | None = None) -> bool:
-    values = {"heartbeat": time.time()}
+    now = time.time()
+    values = {"heartbeat": now}
     if checkpoint is not None:
         values["checkpoint"] = checkpoint
     with Session(db.get_engine()) as session:
         changed = session.execute(
-            update(ReproCheckpointTable).where(ReproCheckpointTable.run_id == run_id,
-                                                ReproCheckpointTable.owner == owner).values(**values)
+            update(ReproCheckpointTable).where(
+                ReproCheckpointTable.run_id == run_id, ReproCheckpointTable.owner == owner,
+                or_(ReproCheckpointTable.heartbeat.is_(None), ReproCheckpointTable.heartbeat >= now - LEASE_SECONDS),
+            ).values(**values)
         ).rowcount
         session.commit()
         return changed == 1
@@ -208,7 +246,7 @@ def revise_environment(previous, run) -> bool:
         changed = session.execute(
             update(ReproCheckpointTable).where(
                 ReproCheckpointTable.run_id == previous.id,
-                ReproCheckpointTable.checkpoint != "superseded",
+                ReproCheckpointTable.checkpoint.notin_(RETIRED_CHECKPOINTS),
                 ReproCheckpointTable.plan_hash == previous.plan["hash"],
                 ReproCheckpointTable.run_id.in_(
                     select(ReproRunTable.id).where(ReproRunTable.status == previous.status,
@@ -223,6 +261,39 @@ def revise_environment(previous, run) -> bool:
         _insert_attempt(session, run, reuse_workspace=True)
         session.commit()
         return True
+
+
+def create_recovery(previous, run, *, reuse_workspace: bool) -> str | None:
+    """Fence the prior attempt and insert a new draft in the same transaction."""
+    before = previous.snapshot["status"]
+    allowed = {before} if before != "interrupted" else ACTIVE | {before}
+    with Session(db.get_engine()) as session:
+        changed = session.execute(
+            update(ReproCheckpointTable).where(
+                ReproCheckpointTable.run_id == previous.snapshot["id"],
+                ReproCheckpointTable.plan_hash == previous.snapshot["plan"]["hash"],
+                ReproCheckpointTable.checkpoint == previous.checkpoint,
+                ReproCheckpointTable.checkpoint.notin_(RETIRED_CHECKPOINTS),
+                or_(ReproCheckpointTable.heartbeat.is_(None),
+                    ReproCheckpointTable.heartbeat < time.time() - LEASE_SECONDS),
+                ReproCheckpointTable.run_id.in_(select(ReproRunTable.id).where(ReproRunTable.status.in_(allowed))),
+            ).values(owner=f"recovery:{run.id}", heartbeat=None, checkpoint="recovery_planned")
+        ).rowcount
+        checkpoint = session.get(ReproCheckpointTable, previous.snapshot["id"])
+        if checkpoint is None:
+            return None
+        if changed != 1:
+            candidate_id = checkpoint.snapshot.get("recovery_candidate_id")
+            candidate = session.get(ReproRunTable, candidate_id) if candidate_id else None
+            return candidate.id if candidate and candidate.status in {"awaiting_approval", "approved"} else None
+        if before == "interrupted":
+            row = session.get(ReproRunTable, previous.snapshot["id"])
+            row.status = "interrupted"
+            row.finished_at = row.finished_at or datetime.now(timezone.utc)
+        checkpoint.snapshot = {**checkpoint.snapshot, "recovery_candidate_id": run.id}
+        _insert_attempt(session, run, reuse_workspace=reuse_workspace)
+        session.commit()
+        return run.id
 
 
 def _insert_attempt(session: Session, run, *, reuse_workspace: bool) -> None:
@@ -244,6 +315,7 @@ class HistoricalRun:
     checkpoint: str
     reports: list
     workspace_attempt: int
+    execution_policy: dict
 
     @property
     def report_md(self) -> str | None:
@@ -262,6 +334,8 @@ class HistoricalRun:
     def to_dict(self, full: bool = False) -> dict:
         result = {**self.snapshot}
         if full:
+            from .compare import target_metric_rows
+
             result["report_md"] = self.report_md
             unavailable = []
             for step in result.get("steps", []):
@@ -270,12 +344,13 @@ class HistoricalRun:
                                 for stream, ref in logs.items()):
                     unavailable.append(step.get("id"))
             result["unavailable_evidence"] = unavailable
+            result["target_metrics"] = target_metric_rows(result.get("verification_target"), result.get("steps", []))
             if unavailable:
                 result["evidence_notice"] = "部分日志文件已移动、删除或发生变化，已保留原报告和校验摘要。"
             return result
         return {k: v for k, v in result.items() if k not in {
             "steps", "timeline", "questions", "fixes", "diagnoses", "artifacts", "env",
-            "comparison", "report_md", "loaded_skills", "preflight", "source_changes",
+            "comparison", "target_metrics", "report_md", "loaded_skills", "preflight", "source_changes",
         }}
 
 
@@ -310,12 +385,19 @@ def _historical(session: Session, row, project, checkpoint) -> HistoricalRun:
     if status in ACTIVE:
         if checkpoint is None or not checkpoint.heartbeat or checkpoint.heartbeat < time.time() - LEASE_SECONDS:
             status = "interrupted" if snapshot.get("plan") else "stale"
-    readonly = status not in {"awaiting_approval", "approved"}
-    recoverable = bool(status == "interrupted" and checkpoint and checkpoint.checkpoint == "claimed"
-                       and snapshot.get("plan"))
     workspace_attempt = snapshot.pop("_workspace_attempt", row.attempt)
+    execution_policy = snapshot.pop("_execution_policy", {})
+    policy_supported = _supports_execution_policy(execution_policy)
+    readonly = not policy_supported or status not in {"awaiting_approval", "approved"}
+    recoverable = bool(policy_supported and status == "interrupted" and checkpoint and checkpoint.checkpoint == "claimed"
+                       and snapshot.get("plan"))
     snapshot.update(status=status, readonly=readonly, attempt=row.attempt, recoverable=recoverable,
-                    can_revise_environment=False)
+                    can_revise_environment=False, timer_running=False)
+    snapshot["can_recover"] = bool(policy_supported and snapshot.get("plan") and status in RECOVERY_STATES
+                                   and not snapshot.get("superseded_by") and not snapshot.get("recovery_candidate_id")
+                                   and (checkpoint is not None and checkpoint.checkpoint != "recovered"))
+    if not policy_supported:
+        snapshot.update(error_code=EXECUTION_POLICY_UNSUPPORTED, error=EXECUTION_POLICY_UNSUPPORTED_MESSAGE)
     if readonly:
         snapshot["pending_questions"] = []
     workspace = Path(project.workspace_path) if project.workspace_path else None
@@ -323,7 +405,7 @@ def _historical(session: Session, row, project, checkpoint) -> HistoricalRun:
     if workspace_attempt > 1 and workspace is not None:
         workspace = workspace.parent / f"repro-{project.id}-{workspace_attempt}"
     return HistoricalRun(snapshot, workspace, checkpoint.checkpoint if checkpoint else "legacy",
-                         list(checkpoint.reports) if checkpoint else [], workspace_attempt)
+                         list(checkpoint.reports) if checkpoint else [], workspace_attempt, execution_policy)
 
 
 def _query():

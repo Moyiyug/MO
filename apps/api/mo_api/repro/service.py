@@ -27,7 +27,10 @@ from ..kernel.tools.builtin.bash import argv_handler, shell_tool
 from ..kernel.tools.builtin.files import EDIT_TOOL, GLOB_TOOL, GREP_TOOL, READ_TOOL, WRITE_TOOL
 from ..kernel.tools.registry import ToolSet
 from ..kernel.tools.schema import ToolContext, ToolError, ToolSpec
+from ..models.experiment_design import ExperimentDesign, ExperimentReview
+from ..services.experiment_design import design_needs_confirmation
 from . import persistence
+from .experiment_design import bind_experiment_design
 from .flow import STAGE_ZH, VERDICT_ZH, Evidence, Flow
 from .tools import repro_tools
 from .contracts import VerificationTarget
@@ -106,7 +109,7 @@ def _refused(run: "ReproRun") -> None:
 
 
 _CMD_TOOLS = ("run_and_verify", "bash", "pwsh")
-_NOT_COUNTED = ("ASK_SCALE_FIRST", "BACKGROUND_UNSUPPORTED", "CREDENTIAL_MISSING")
+_NOT_COUNTED = ("ASK_SCALE_FIRST", "SCALE_DECLINED", "BACKGROUND_UNSUPPORTED", "CREDENTIAL_MISSING")
 _SHELL_SYNTAX = re.compile(r"""[\n\r'"\x60$\\%&|<>^;]""")
 
 
@@ -204,6 +207,8 @@ def _guard_repeats(spec: ToolSpec, run: "ReproRun") -> ToolSpec:
             for k in [k for k in run._repeat if not k.startswith("rv")]:
                 del run._repeat[k]
             try:
+                if run.lease_owner and not persistence.heartbeat(run.id, run.lease_owner):
+                    raise ToolError("RUN_INTERRUPTED", "执行权已失效，请检查历史并生成恢复计划")
                 environment_intact = getattr(run, "approved_environment_intact", None)
                 target = target_of(run) if spec.name == "run_and_verify" and environment_intact else None
                 if target and command_matches(target, args.cmd, args.argv, args.cwd):
@@ -284,6 +289,9 @@ class ReproRun:
     questions: list[dict] = field(default_factory=list)  # every card ever asked (with answer)
     fixes: list[dict] = field(default_factory=list)
     diagnoses: list[dict] = field(default_factory=list)
+    recovery_attempts: list[dict] = field(default_factory=list)
+    recovery_state: dict | None = None
+    dependency_verification: dict | None = None
     artifacts: list[dict] = field(default_factory=list)
     env: dict = field(default_factory=dict)
     cuda: str | None = None
@@ -298,6 +306,7 @@ class ReproRun:
     last_text: str | None = None
     stop: str | None = None
     error: str | None = None
+    error_code: str | None = None
     attempt: int = 1
     workspace_attempt: int = 1
     plan: dict | None = None
@@ -310,13 +319,28 @@ class ReproRun:
     started: float = field(default_factory=_now)
     finished: float | None = None
     active_s: float = 0.0
+    execution_policy: dict = field(default_factory=dict)
+    _round_started_at: float | None = None
+    _cancel_requested: bool = False
     _seq: int = 0
     _call_names: dict = field(default_factory=dict)
     _repeat: dict = field(default_factory=dict)
     _repeat_err: dict = field(default_factory=dict)
     _model_retries: int = 0
-    _scale_asked: bool = False
-    _need_scale_card: bool = False
+
+    def start_timer(self) -> None:
+        self._round_started_at = time.monotonic()
+
+    def settle_timer(self) -> None:
+        if self._round_started_at is not None:
+            self.active_s += time.monotonic() - self._round_started_at
+            self._round_started_at = None
+
+    def check_scale_choice(self, args):
+        from .execution_policy import require_scale_choice
+        from .tools import LONG_RUN_S
+
+        return require_scale_choice(self, args, long_run_s=LONG_RUN_S)
 
     # ---- tool callbacks ------------------------------------------------------------
     def on_stage(self, stage: str, note: str) -> None:
@@ -338,7 +362,8 @@ class ReproRun:
     def begin_step(self, kind: str, command: str, purpose: str = "") -> dict:
         self._seq += 1
         step = {"id": uuid.uuid4().hex[:12], "seq": self._seq, "stage": self.flow.stage, "kind": kind,
-                "command": command, "purpose": purpose, "status": "running", "started": _now()}
+                "command": command, "purpose": purpose, "status": "running", "started": _now(),
+                "last_output_at": None}
         self.steps.append(step)
         self._db_run()
         return step
@@ -357,6 +382,7 @@ class ReproRun:
         self.question_rounds += 1
         for c in cards:
             self.questions.append({**c, "round": self.question_rounds, "asked_at": _now(), "answer": None})
+        self.settle_timer()
         self.status = "needs_user"
         self._db_question(cards)
 
@@ -418,12 +444,14 @@ class ReproRun:
         if write_file:
             path = inside(self.workspace, self.report_path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(md, encoding="utf-8")
+            path.write_text(md, encoding="utf-8", newline="\n")
             self.add_artifact("report", self.report_path, digest(path), len(md.encode()))
         self._db_run()
         return md
 
     def render_report(self, next_steps: list[str], downgrade: str | None) -> str:
+        from .compare import command_summary, target_metric_rows
+
         o = self.env.get("os", {})
         verdict_label = VERDICT_ZH.get(self.verdict or "", self.verdict)
         if self.verification.get("target_verified"):
@@ -434,26 +462,41 @@ class ReproRun:
         interpreter = ([f"- 解释器：Python {python['version']}（工作区虚拟环境）"
                         if environment.get("workspace_venv") else f"- 解释器：Python {python['version']}"]
                        if python else [])
+        review = (self.plan or {}).get("experiment_review") or {}
+        design_status = {"blocked": "条件冲突", "needs_information": "还需确认",
+                         "conditionally_consistent": "已核对已知条件"}.get(review.get("status"), "未核对实验设计")
+        design_issues = [f"- {issue['message']}" for issue in review.get("issues", [])]
         lines = [f"# 复现报告：{self.title}", "",
                  f"- 仓库：{self.repo_url}", f"- 论文：{self.paper_ref or '未提供'}",
                  f"- 结论：**{verdict_label}**" +
                  (f"（模型声称更高，编排器依据证据降级：{downgrade}）" if downgrade else ""),
                  f"- 平台：{o.get('system', '?')} {o.get('arch', '')}；GPU：{self.env.get('gpu_summary', '未探测')}",
                  *interpreter,
+                 "", "## 实验设计检查", "", design_status, *design_issues,
                  "", "## 验收范围", "",
                  (f"{self.verification_target['description']}（{self.verification_target['kind']}）；"
                   f"来源：{self.verification_target['source_ref']}。结论仅适用于此目标，不代表论文完整复现。"
                   if self.verification_target else "未固定验收目标；本次只能记录执行与局部验证，不能判定完整复现。"),
                  self.verification.get("reason") or "",
                  "", "## 结论摘要", "", self.summary or "", "", "## 验证过的步骤", "",
-                 "| # | 阶段 | 命令 | 退出码 | 验证 |", "|---|---|---|---|---|"]
+                 "| # | 阶段 | 命令 | 退出码 | 进程结果 | 验证 |", "|---|---|---|---|---|---|"]
         for s in self.steps:
-            cmd = (s.get("command") or "").replace("|", "\\|").replace("\n", " ")[:90]
-            lines.append(f"| {s['seq']} | {STAGE_ZH.get(s['stage'], s['stage'])} | `{cmd}` | {s.get('exit_code')} | "
+            cmd = command_summary(s).replace("|", "\\|").replace("`", "'")
+            lines.append(f"| {s['seq']} | {STAGE_ZH.get(s['stage'], s['stage'])} | `{cmd}` | {s.get('exit_code')} | {s.get('outcome') or '未记录'} | "
                          f"{'✅' if s.get('verified') else '❌'} |")
-        measured = [o for step in self.steps for o in step.get("observations", [])]
+        target_rows = target_metric_rows(self.verification_target, self.steps)
+        if target_rows:
+            lines += ["", "## 目标指标", "", "| 指标 | 预期值 | 实测值 | 单位 | 执行步骤 | 日志行 |", "|---|---|---|---|---|---|"]
+            for row in target_rows:
+                obs = row["evidence"]
+                location = f"`{obs['step_id']}` | `{obs['log']['path']}:{obs['line']}`" if obs else "未获得 | 未获得"
+                unit = row["unit"]
+                if obs and obs.get("unit") and obs["unit"] != unit:
+                    unit = f"{unit}（实测 {obs['unit']}）"
+                lines.append(f"| {row['metric']} | {row['paper']} | {row['ours'] if obs else '未获得'} | {unit} | {location} |")
+        measured = [o for step in self.steps if not step.get("target_checks") for o in step.get("observations", [])]
         if measured:
-            lines += ["", "## 实测证据", "", "| 指标 | 实测值 | 单位 | 执行步骤 | 日志行 |", "|---|---|---|---|---|"]
+            lines += ["", "## 其他实测证据", "", "| 指标 | 实测值 | 单位 | 执行步骤 | 日志行 |", "|---|---|---|---|---|"]
             for obs in measured:
                 lines.append(f"| {obs['metric']} | {obs['value']} | {obs['unit']} | `{obs['step_id']}` | "
                              f"`{obs['log']['path']}:{obs['line']}` |")
@@ -500,26 +543,39 @@ class ReproRun:
         return round(estimate_cost(self.usage), 6)
 
     def to_dict(self, full: bool = False) -> dict:
+        from datetime import datetime, timezone
+
+        from .compare import target_metric_rows
+
         hit, miss = self.usage.cache_hit_tokens, self.usage.cache_miss_tokens
+        timer_running = self._round_started_at is not None and self.status == "running"
+        elapsed = time.monotonic() - self._round_started_at if timer_running else 0
         d = {"id": self.id, "project_id": self.project_id, "title": self.title, "repo_url": self.repo_url,
              "paper_ref": self.paper_ref, "mode": self.mode, "status": self.status, "stage": self.flow.stage,
              "stage_zh": STAGE_ZH.get(self.flow.stage), "visited": self.flow.visited, "verdict": self.verdict,
              "verdict_zh": VERDICT_ZH.get(self.verdict or ""), "rounds": self.rounds,
              "question_rounds": self.question_rounds, "started": self.started, "finished": self.finished,
-             "active_s": round(self.active_s, 1), "session_id": self.session.id if self.session else None,
+             "active_s": round(self.active_s + elapsed, 1), "session_id": self.session.id if self.session else None,
+             "timer_running": timer_running, "observed_at": datetime.now(timezone.utc).isoformat(),
              "usage": {"prompt": self.usage.prompt_tokens, "completion": self.usage.completion_tokens,
                        "cache_hit": hit, "cache_miss": miss, "requests": self.requests,
                        "cache_hit_rate": round(hit / (hit + miss), 4) if hit + miss else None},
              "cost_usd": self.cost_usd(), "cost_cny": round(self.cost_usd() * CNY_PER_USD, 4),
-             "pending_questions": self.pending_questions(), "error": self.error, "stop": self.stop,
+             "pending_questions": self.pending_questions() if self.status == "needs_user" else [],
+             "error": self.error, "error_code": self.error_code,
+             "stop": self.stop,
              "last_text": self.last_text, "attempt": self.attempt, "readonly": False,
-             "can_revise_environment": self.can_revise_environment,
+             "can_revise_environment": self.can_revise_environment, "recovery_state": self.recovery_state,
              "verification_target": self.verification_target, "verification": self.verification,
-             "plan": self.plan}
+             "plan": self.plan,
+             "can_recover": bool(self.plan and self.status in persistence.RECOVERY_STATES
+                                 and (self.task is None or self.task.done()))}
         if full:
-            d.update(steps=[{k: v for k, v in s.items()} for s in self.steps], timeline=self.timeline[-400:],
+            d.update(steps=[step.copy() for step in self.steps], timeline=self.timeline[-400:],
                      questions=self.questions, fixes=self.fixes, diagnoses=self.diagnoses[-20:],
+                     recovery_attempts=self.recovery_attempts, dependency_verification=self.dependency_verification,
                      artifacts=self.artifacts, env=self.env, comparison=self.comparison, summary=self.summary,
+                     target_metrics=target_metric_rows(self.verification_target, self.steps),
                      report_md=self.report_md, report_version=self.report_version, loaded_skills=self.flow.loaded_skills,
                      preflight=self.preflight, source_changes=self.source_changes)
         return d
@@ -575,6 +631,8 @@ class ReproRun:
         from ..storage.repro_memory_tables import ReproStepTable
 
         def fn(s):
+            if self.lease_owner and not persistence.touch_owner(s, self.id, self.lease_owner):
+                return
             s.merge(ReproStepTable(id=step["id"], run_id=self.id, seq=step["seq"], stage=step["stage"], kind=step["kind"],
                                    command=persistence.scrub(step.get("command")), exit_code=step.get("exit_code"),
                                    outcome=step.get("status"),
@@ -613,7 +671,8 @@ class ReproService:
 
     async def create_planned(self, source_id: str, *, paper_ref: str | None = None, notes: str = "",
                              mode: str = "reproduce", notebook_id: str | None = None,
-                             verification_target: dict | None = None) -> ReproRun:
+                             verification_target: dict | None = None,
+                             experiment_design: ExperimentDesign | None = None) -> ReproRun:
         root = workspace_root()
         source_store = self.sources()
         project_id, run_id = uuid.uuid4().hex[:12], uuid.uuid4().hex[:12]
@@ -625,13 +684,14 @@ class ReproService:
         run = ReproRun(run_id, project_id, title, source.get("repo_url") or f"source:{source_id}",
                        persistence.scrub(paper_ref), persistence.clean_text(notes), root / f"repro-{project_id}",
                        mode=mode, notebook_id=notebook_id, status="awaiting_approval")
-        await asyncio.to_thread(self._prepare_plan, run, source_store, source, verification_target)
+        await asyncio.to_thread(self._prepare_plan, run, source_store, source, verification_target, experiment_design)
         self._db_create(run)
         self.runs[run.id] = run
         return run
 
     @staticmethod
-    def _prepare_plan(run: ReproRun, source_store, source: dict, target_value: dict | None) -> None:
+    def _prepare_plan(run: ReproRun, source_store, source: dict, target_value: dict | None,
+                      experiment_design: ExperimentDesign | None = None) -> None:
         from .planner import plan, resolve
         from .probe import probe
 
@@ -646,10 +706,13 @@ class ReproService:
                                    python_candidates=candidates)
             static = plan(checkout)
             selected = dependencies.get("selected_python")
-            executable = (selected or {}).get("executable") or (selected or {}).get("path")
             pinned = None
-            if executable and Path(executable).is_absolute() and Path(executable).is_file():
-                pinned = {"executable": executable, "version": selected["version"], "sha256": digest(Path(executable))}
+            if selected and selected.get("sha256") and selected.get("canonical_path"):
+                pinned = {"executable": selected["path"], "canonical_path": selected["canonical_path"],
+                          "version": selected["version"], "sha256": selected["sha256"]}
+                if selected.get("base_sha256") and selected.get("base_canonical_path") != selected["canonical_path"]:
+                    pinned["base"] = {"path": selected["base_path"], "canonical_path": selected["base_canonical_path"],
+                                      "sha256": selected["base_sha256"]}
             target = None
             source_hashes = {}
             if target_value is not None:
@@ -689,8 +752,9 @@ class ReproService:
                                 "dependencies": dependencies.get("environment") or dependencies,
                                 "os": facts.get("os"), "profile": dependencies.get("profile"),
                                 "unsupported": dependencies.get("unsupported")},
-                "repository": {k: static[k] for k in ("readme", "deps_files", "entrypoints", "readme_commands",
-                                                     "open_questions") if k in static},
+                "repository": {**{k: static[k] for k in ("readme", "deps_files", "entrypoints", "readme_commands",
+                                                        "open_questions", "gpu_mentions") if k in static},
+                               "gpu_support": dependencies.get("gpu_support", "unknown")},
                 "target": target, "target_source_hashes": source_hashes,
                 "authorization": {
                     "approved_command": _reviewed_command(target, run.mode, pinned),
@@ -701,10 +765,16 @@ class ReproService:
                 },
                 "blockers": [] if pinned or run.mode == "diagnose" else ["当前没有符合要求且可执行的 Python 解释器"],
             })
+            if experiment_design is not None:
+                design_body = experiment_design.model_dump(mode="json")
+                if persistence.scrub(design_body) != design_body:
+                    raise ReproError("BAD_EXPERIMENT_DESIGN", "请移除实验条件中的凭据或敏感参数。")
+                bind_experiment_design(plan_body, source, experiment_design, source_store=source_store)
             run.plan = {**plan_body, "hash": persistence.canonical_hash(plan_body)}
 
     def _planned_run(self, run_id: str, version: int, plan_hash: str) -> ReproRun:
         existing = self.get(run_id)
+        self._require_compatible_history(existing)
         data = existing.to_dict(full=True)
         plan = data.get("plan")
         if (not plan or plan["version"] != version or plan["hash"] != plan_hash
@@ -717,6 +787,12 @@ class ReproService:
         return self._restore_planned(existing)
 
     @staticmethod
+    def _require_compatible_history(existing: ReproRun | persistence.HistoricalRun | None) -> None:
+        if (isinstance(existing, persistence.HistoricalRun)
+                and existing.snapshot.get("error_code") == persistence.EXECUTION_POLICY_UNSUPPORTED):
+            raise ReproError(persistence.EXECUTION_POLICY_UNSUPPORTED, persistence.EXECUTION_POLICY_UNSUPPORTED_MESSAGE)
+
+    @staticmethod
     def _restore_planned(existing: persistence.HistoricalRun) -> ReproRun:
         data = existing.snapshot
         plan = data["plan"]
@@ -725,16 +801,150 @@ class ReproService:
                        status=data["status"], plan=plan, preflight=data.get("preflight"), env=data.get("env") or {},
                        attempt=data["attempt"], started=data["started"], verification_target=plan.get("target"),
                        workspace_attempt=existing.workspace_attempt,
-                       target_source_hashes=plan["target_source_hashes"])
+                       target_source_hashes=plan["target_source_hashes"], execution_policy=existing.execution_policy,
+                       dependency_verification=data.get("dependency_verification") or
+                       plan["environment"].get("dependency_verification"))
         run.flow = Flow(mode=run.mode, os_name=(run.env.get("os") or {}).get("system", "linux"),
                         has_gpu=bool(run.env.get("gpu")))
         run.flow.enter("plan")
         return run
 
+    @staticmethod
+    def _recovery_context(data: dict, reason: str, *, reuse_workspace: bool) -> dict:
+        earlier = (data.get("plan") or {}).get("recovery", {})
+        spent = data.get("cost_usd")
+        earlier_spent = earlier.get("previous_cost_usd", 0)
+        return {"reason": reason, "workspace_reused": reuse_workspace, "previous_status": data["status"],
+                "previous_cost_usd": round(spent + earlier_spent, 6)
+                if spent is not None and earlier_spent is not None else None,
+                "previous_requests": (data.get("usage") or {}).get("requests", 0) + earlier.get("previous_requests", 0),
+                "previous_active_s": round((data.get("active_s") or 0) + earlier.get("previous_active_s", 0), 1)}
+
+    async def recover(self, run_id: str, version: int, plan_hash: str) -> ReproRun:
+        """Prepare a new approval without replaying tools from the prior attempt."""
+        previous = persistence.get(run_id)
+        if previous is None:
+            raise ReproError("RUN_NOT_FOUND", "没有这个复现运行")
+        self._require_compatible_history(previous)
+        data = previous.snapshot
+        prior_plan = data.get("plan")
+        if (not prior_plan or prior_plan["version"] != version or prior_plan["hash"] != plan_hash
+                or persistence.canonical_hash({k: v for k, v in prior_plan.items() if k != "hash"}) != plan_hash):
+            raise ReproError("PLAN_MISMATCH", "计划已变更，请重新打开并核对计划")
+        if candidate_id := data.get("recovery_candidate_id"):
+            candidate = persistence.get(candidate_id)
+            if candidate is None or candidate.snapshot["status"] not in {"awaiting_approval", "approved"}:
+                raise ReproError("RUN_BUSY", "恢复计划已经启动或结束，请打开该尝试")
+            return self._planned_run(candidate_id, version + 1, candidate.snapshot["plan"]["hash"])
+        if data["status"] not in persistence.RECOVERY_STATES or data.get("superseded_by"):
+            raise ReproError("RUN_BUSY", "运行仍可能占用工作区，请等待停止后再恢复")
+        live = self.runs.get(run_id)
+        if live and live.task and not live.task.done():
+            raise ReproError("RUN_BUSY", "运行正在收尾，请稍后再恢复")
+        root = workspace_root()
+        if root is None or previous.workspace is None or previous.workspace.parent != root:
+            raise ReproError("WORKSPACE_ENV_UNAVAILABLE", "原工作区与当前配置不匹配")
+        draft = self._restore_planned(previous)
+        draft.id, draft.status, draft.started = uuid.uuid4().hex[:12], "awaiting_approval", _now()
+        draft.execution_policy = {}
+        reuse = await asyncio.to_thread(self._prepare_recovery, draft, previous)
+        candidate_id = persistence.create_recovery(previous, draft, reuse_workspace=reuse)
+        if candidate_id is None:
+            raise ReproError("RUN_BUSY", "运行状态已变化，请重新打开当前记录")
+        if candidate_id != draft.id:
+            candidate = persistence.get(candidate_id)
+            if candidate is None or candidate.snapshot["status"] not in {"awaiting_approval", "approved"}:
+                raise ReproError("RUN_BUSY", "恢复计划已经启动或结束，请打开该尝试")
+            return self._planned_run(candidate_id, version + 1, candidate.snapshot["plan"]["hash"])
+        self.runs.pop(run_id, None)
+        self.runs[draft.id] = draft
+        return draft
+
+    def _prepare_recovery(self, draft: ReproRun, previous: persistence.HistoricalRun) -> bool:
+        from ..models.experiment_design import ExperimentDesign
+        from .environment import candidate_path, inspect_workspace_environment
+        from .experiment_design import bind_experiment_design
+        from .probe import probe
+        from .recovery_dependencies import partial_install_needs_verification, reusable_dependency_verification
+        from .sources import SourceError
+
+        plan = draft.plan
+        source_store = self.sources()
+        source = source_store.verify_snapshot(plan["source_id"])
+        if source["manifest_hash"] != plan["source_manifest_hash"]:
+            raise ReproError("SOURCE_CHANGED", "批准的源快照已变化，请重新导入")
+        unknown = previous.snapshot["status"] == "interrupted"
+        occupied = previous.snapshot.get("error_code") == "SOURCE_DESTINATION_EXISTS"
+        may_reuse = not unknown and not occupied
+        if may_reuse and draft.workspace.exists() and not self._approved_source_intact(draft):
+            raise ReproError("SOURCE_CHANGED", "原工作区源文件已变化，请重新导入并生成计划")
+        environment = None
+        if may_reuse and draft.mode == "reproduce" and candidate_path(draft.workspace):
+            requirement = plan["environment"].get("python_requirement")
+            try:
+                facts = probe(str(draft.workspace.parent), ["python"])
+                environment = inspect_workspace_environment(source_store, draft.workspace, requirement,
+                                                            host_python=facts.get("python", []))
+                draft.preflight = {**(draft.preflight or {}), "python": facts.get("python", [])}
+            except SourceError:
+                # A fresh isolated draft remains available if the prior environment cannot be verified.
+                pass
+        evidence = None
+        unverified_partial_install = False
+        if environment is not None:
+            evidence = reusable_dependency_verification(draft, environment)
+            unverified_partial_install = partial_install_needs_verification(
+                previous.snapshot.get("recovery_attempts") or [], evidence)
+        if environment is not None and not unverified_partial_install:
+            body = {**plan, "environment": {**plan["environment"], **environment}, "blockers": []}
+            body["environment"].pop("dependency_verification", None)
+            draft.dependency_verification = evidence
+            if evidence:
+                body["environment"]["dependency_verification"] = evidence
+            pinned = environment["python"]
+            dependencies = plan["environment"].get("dependencies")
+            if isinstance(dependencies, dict):
+                body["environment"]["dependencies"] = {**dependencies, "python": pinned}
+            if draft.verification_target:
+                target = draft.verification_target
+                draft.verification_target = {**target, "argv": [pinned["executable"], *target["argv"][1:]]}
+                body["target"] = draft.verification_target
+            body["authorization"] = {**plan["authorization"], "approved_command": _reviewed_command(
+                draft.verification_target, draft.mode, pinned)}
+            reuse = True
+            recovery_reason = "已静态核对原工作区解释器；批准后仍需显式执行并验证依赖。"
+        else:
+            target = draft.verification_target
+            draft.dependency_verification = None
+            if target:
+                target = {**target, "argv": ["python", *target["argv"][1:]]}
+            self._prepare_plan(draft, source_store, source, target)
+            body = dict(draft.plan)
+            reuse = False
+            recovery_reason = "新尝试使用独立工作区和原始源快照。"
+            if unknown:
+                recovery_reason = "上次执行是否已停止无法确认。" + recovery_reason
+            elif occupied:
+                recovery_reason = "原工作区已被占用。" + recovery_reason
+            elif unverified_partial_install:
+                recovery_reason = "上次安装留下的环境尚未通过依赖核验。" + recovery_reason
+        if design := plan.get("experiment_design"):
+            bind_experiment_design(body, source, ExperimentDesign.model_validate(design), source_store=source_store)
+        body.update(version=plan["version"] + 1, previous_run_id=previous.snapshot["id"],
+                    previous_plan_hash=plan["hash"], recovery=self._recovery_context(
+                        previous.snapshot, recovery_reason, reuse_workspace=reuse))
+        body.pop("hash", None)
+        body = persistence.scrub(body)
+        draft.plan = {**body, "hash": persistence.canonical_hash(body)}
+        draft.note_event("recovery_plan", recovery_reason)
+        return reuse
+
     async def revise_environment(self, run_id: str, version: int, plan_hash: str) -> ReproRun:
         from .environment import inspect_workspace_environment
         from .planner import plan as repository_plan
+        from .recovery_dependencies import partial_install_needs_verification, reusable_dependency_verification
 
+        self._require_compatible_history(persistence.get(run_id))
         previous = self.runs.get(run_id)
         if previous is None or not previous.can_revise_environment:
             raise ReproError("WORKSPACE_ENV_UNAVAILABLE",
@@ -749,32 +959,46 @@ class ReproService:
             requirement = previous.plan["environment"].get("python_requirement")
             if requirement is None:
                 requirement = repository_plan(previous.workspace).get("python_req")
-            return requirement, inspect_workspace_environment(
+            environment = inspect_workspace_environment(
                 self.sources(), previous.workspace, requirement, host_python=(previous.preflight or {}).get("python", []))
+            return requirement, environment, reusable_dependency_verification(previous, environment)
 
-        requirement, environment = await asyncio.to_thread(inspect)
+        requirement, environment, evidence = await asyncio.to_thread(inspect)
         if previous.task is not prior_task or not previous.can_revise_environment:
             raise ReproError("RUN_BUSY", "运行状态已变化，请重新打开当前计划")
+        if partial_install_needs_verification(previous.recovery_attempts, evidence):
+            raise ReproError("WORKSPACE_DEPENDENCIES_UNVERIFIED",
+                             "上次安装留下的环境尚未通过依赖核验。请创建独立工作区的恢复计划。")
         pinned = environment["python"]
         target = previous.plan["target"]
         if target:
             target = {**target, "argv": [pinned["executable"], *target["argv"][1:]]}
         prior_env = previous.plan["environment"]
         revised_env = {**prior_env, **environment, "python_requirement": requirement}
+        revised_env.pop("dependency_verification", None)
+        if evidence:
+            revised_env["dependency_verification"] = evidence
         if isinstance(prior_env.get("dependencies"), dict):
             revised_env["dependencies"] = {**prior_env["dependencies"], "python": pinned}
         authorization = dict(previous.plan["authorization"])
         authorization["approved_command"] = _reviewed_command(target, previous.mode, pinned)
         body = {key: value for key, value in previous.plan.items() if key != "hash"}
         body.update(version=version + 1, previous_run_id=previous.id, previous_plan_hash=plan_hash,
-                    environment=revised_env, target=target, authorization=authorization, blockers=[])
+                    environment=revised_env, target=target, authorization=authorization, blockers=[],
+                    recovery=self._recovery_context(previous.to_dict(), "已核对工作区虚拟环境指纹。", reuse_workspace=True))
+        if body.get("experiment_design") is not None:
+            source = self.sources().get(body["source_id"])
+            if source["manifest_hash"] != body["source_manifest_hash"]:
+                raise ReproError("SOURCE_CHANGED", "工作区源文件已变化，请重新导入并生成计划")
+            bind_experiment_design(body, source, ExperimentDesign.model_validate(body["experiment_design"]),
+                                   source_store=self.sources())
         body = persistence.scrub(body)
         revised_plan = {**body, "hash": persistence.canonical_hash(body)}
         run = ReproRun(uuid.uuid4().hex[:12], previous.project_id, previous.title, previous.repo_url, previous.paper_ref,
                        previous.notes, previous.workspace, mode=previous.mode, notebook_id=previous.notebook_id,
                        status="awaiting_approval", preflight=previous.preflight, env=previous.env,
                        workspace_attempt=previous.workspace_attempt, plan=revised_plan, verification_target=target,
-                       target_source_hashes=previous.target_source_hashes)
+                       target_source_hashes=previous.target_source_hashes, dependency_verification=evidence)
         run.flow = Flow(mode=run.mode, os_name=previous.flow.os_name, has_gpu=previous.flow.has_gpu)
         run.flow.enter("plan")
         run.note_event("environment_revision", "工作区虚拟环境已读取指纹，等待批准后验证解释器")
@@ -786,6 +1010,7 @@ class ReproService:
 
     def approve(self, run_id: str, version: int, plan_hash: str) -> ReproRun:
         run = self._planned_run(run_id, version, plan_hash)
+        self._verify_experiment_review(run)
         if run.status == "approved":
             return run
         if not persistence.transition(run_id, "awaiting_approval", "approved", plan_hash):
@@ -798,6 +1023,7 @@ class ReproService:
         run = self._planned_run(run_id, version, plan_hash)
         if run.status != "approved":
             raise ReproError("PLAN_NOT_APPROVED", "请先批准此计划")
+        await asyncio.to_thread(self._verify_experiment_review, run)
         owner = uuid.uuid4().hex
         if not persistence.transition(run_id, "approved", "preparing", plan_hash, owner=owner):
             raise ReproError("RUN_BUSY", "此计划已开始执行")
@@ -805,6 +1031,35 @@ class ReproService:
         self.runs[run.id] = run
         run.task = asyncio.create_task(self._execute_approved(run, provider=provider, limits=limits, store=store))
         return run
+
+    def _verify_experiment_review(self, run: ReproRun) -> None:
+        from .sources import SourceError
+
+        plan = run.plan
+        if plan.get("experiment_design") is None and plan.get("experiment_review") is None:
+            return
+        source_store = self.sources()
+        try:
+            source = source_store.verify_snapshot(plan["source_id"])
+        except (SourceError, KeyError, TypeError) as exc:
+            raise ReproError("SOURCE_CHANGED", "实验设计绑定的来源已不可用，请重新导入。") from exc
+        if source["manifest_hash"] != plan["source_manifest_hash"]:
+            raise ReproError("SOURCE_CHANGED", "实验设计绑定的来源已变化，请重新生成计划。")
+        try:
+            design = ExperimentDesign.model_validate(plan["experiment_design"])
+            expected: dict = {}
+            bind_experiment_design(expected, source, design, source_store=source_store)
+            review = ExperimentReview.model_validate(plan["experiment_review"])
+        except (KeyError, ValueError) as exc:
+            raise ReproError("PLAN_MISMATCH", "实验设计检查无效，请重新生成计划。") from exc
+        if expected["experiment_review"] != review.model_dump(mode="json"):
+            raise ReproError("PLAN_MISMATCH", "实验设计检查已失效，请重新生成计划。")
+        if run.mode == "diagnose" and not run.verification_target:
+            return
+        if review.status == "blocked":
+            raise ReproError("EXPERIMENT_DESIGN_BLOCKED", "实验设计有冲突，请修订方案后批准。")
+        if design_needs_confirmation(design, review):
+            raise ReproError("EXPERIMENT_DESIGN_NEEDS_INFORMATION", "请先核对影响实验方案的条件。")
 
     async def _keep_lease(self, run: ReproRun, work: asyncio.Task) -> None:
         while True:
@@ -818,9 +1073,14 @@ class ReproService:
             return
 
     async def _execute_approved(self, run: ReproRun, *, provider, limits, store) -> None:
+        from .sources import SourceError
+
         task = asyncio.current_task()
         pulse = asyncio.create_task(self._keep_lease(run, task))
         try:
+            if run._cancel_requested:
+                run.status = "cancelled"
+                return
             plan = run.plan
             if plan["blockers"]:
                 run.finish("blocked", plan["blockers"][0], ["准备兼容的 Python 后创建新计划"], None, write_file=False)
@@ -838,18 +1098,37 @@ class ReproService:
                 if not await asyncio.to_thread(run.approved_environment_intact):
                     raise ReproError("ENV_CHANGED", "批准的工作区环境已变化，请重新修订并审批")
             else:
-                if pinned and await asyncio.to_thread(digest, Path(pinned["executable"])) != pinned["sha256"]:
+                if pinned and not await asyncio.to_thread(self._approved_host_python_intact, pinned):
                     raise ReproError("ENV_CHANGED", "批准的 Python 解释器已变化，请重新生成计划")
+                if pinned:
+                    run.approved_environment_intact = lambda: self._approved_host_python_intact(pinned)
                 await asyncio.to_thread(source_store.copy_to, plan["source_id"], run.workspace)
             if await asyncio.to_thread(snapshot_sources, run) != run.target_source_hashes:
                 raise ReproError("SOURCE_CHANGED", "验收来源已变化，请重新导入")
+            if run._cancel_requested:
+                run.status = "cancelled"
+                return
             run.approved_source_intact = lambda: self._approved_source_intact(run)
             # Mark the irreversible boundary before session tools can perform any work.
             if not persistence.heartbeat(run.id, run.lease_owner, "tools_started"):
                 raise ReproError("RUN_INTERRUPTED", "执行权已失效，请检查历史记录")
             run.checkpoint = "tools_started"
             await self._setup_session(run, provider, store)
-            if pinned and run.mode == "reproduce" and not await self._confined_preflight(run, pinned):
+            if run._cancel_requested:
+                run.status = "cancelled"
+                return
+            if pinned and run.approved_environment_intact is not None and not await asyncio.to_thread(
+                run.approved_environment_intact
+            ):
+                raise ReproError("ENV_CHANGED", "批准的 Python 环境已变化，请重新生成或修订计划。")
+            if run._cancel_requested:
+                run.status = "cancelled"
+                return
+            valid = not pinned or run.mode != "reproduce" or await self._confined_preflight(run, pinned)
+            if run._cancel_requested:
+                run.status = "cancelled"
+                return
+            if not valid:
                 run.finish("blocked", "已批准的 Python 在当前沙箱内不可用", ["检查沙箱与 Python 配置后创建新计划"], None)
                 run.status = "done"
                 return
@@ -857,10 +1136,14 @@ class ReproService:
         except asyncio.CancelledError:
             run.status, run.error = "interrupted", "执行已中断，请检查最后一步"
             raise
-        except (ReproError, OSError, ToolError) as exc:
-            run.status = "failed"
-            run.error = str(exc) if isinstance(exc, ReproError) else "工作区或已批准环境无法使用"
-            log.warning("planned reproduction preparation failed", exc_info=True)
+        except (ReproError, SourceError, OSError, ToolError) as exc:
+            if run._cancel_requested:
+                run.status = "cancelled"
+            else:
+                run.status = "failed"
+                run.error = str(exc) if isinstance(exc, (ReproError, SourceError)) else "工作区或已批准环境无法使用"
+                run.error_code = getattr(exc, "code", None)
+                log.warning("planned reproduction preparation failed", exc_info=True)
         except Exception:
             run.status, run.error = "failed", "复现准备失败，请检查工作区和服务配置"
             log.warning("planned reproduction failed", exc_info=True)
@@ -877,6 +1160,21 @@ class ReproService:
         try:
             return self.sources().workspace_manifest_hash(run.workspace) == run.plan["source_manifest_hash"]
         except (OSError, SourceError):
+            return False
+
+    @staticmethod
+    def _approved_host_python_intact(pinned: dict) -> bool:
+        from .probe import python_binary_identity
+
+        try:
+            executable = Path(pinned["executable"])
+            canonical, sha256 = python_binary_identity(executable)
+            if sha256 != pinned["sha256"] or (pinned.get("canonical_path") and canonical != Path(pinned["canonical_path"])):
+                return False
+            if base := pinned.get("base"):
+                return python_binary_identity(Path(base["path"])) == (Path(base["canonical_path"]), base["sha256"])
+            return True
+        except (KeyError, OSError, ValueError, RuntimeError):
             return False
 
     def _approved_environment_intact(self, run: ReproRun) -> bool:
@@ -1050,7 +1348,8 @@ class ReproService:
                     "UV_PYTHON_INSTALL_DIR": str(cache / "uv-python"), "UV_LINK_MODE": "copy",
                     "HF_HOME": str(cache / "hf"), "TORCH_HOME": str(cache / "torch"),
                     "XDG_CACHE_HOME": str(cache), "MPLCONFIGDIR": str(cache / "mpl"), "PYTHONUTF8": "1",
-                    "PIP_DISABLE_PIP_VERSION_CHECK": "1", "MPLBACKEND": "Agg", "WANDB_MODE": "disabled",
+                    "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_RETRIES": "0", "UV_HTTP_RETRIES": "0",
+                    "MPLBACKEND": "Agg", "WANDB_MODE": "disabled",
                     "PYTHONDONTWRITEBYTECODE": "1"}
         venv_bin = run.workspace / ".venv" / ("Scripts" if run.flow.os_name == "windows" else "bin")
         # `python`/`pip` resolve to the workspace venv from any cwd once it exists (no ../../.venv guessing).
@@ -1094,10 +1393,11 @@ class ReproService:
         if run.plan:
             parts.append("服务端已完成环境预检。以下计划已批准，请严格遵守其验收目标、解释器和工作目录。"
                          "有固定目标时，直接以 run_and_verify 提交已批准的完整 argv 和 cwd。"
-                         "解释器探测由服务端完成，无需另起命令再次检查。"
+                         "本计划已核对的解释器和依赖证据可沿用。来源、环境或相关命令改变时需重新验证。"
                          "查看文件和目录使用 read、grep、glob。"
                          "如果已批准安装依赖，用已预检的 Python 在工作区创建普通文件形式的 .venv（venv --copies）。"
-                         "安装完成后，请提示用户修订并批准环境计划，再用新解释器验收固定目标。"
+                         "安装完成后，请提示用户修订并批准环境计划，受控验证依赖导入和版本后再验收固定目标。"
+                         "安装故障按服务端返回的恢复选项处理，换索引或改依赖需修订计划。"
                          "新增命令、安装、下载仍需单独确认。无固定验收目标时，仅做探索性诊断及局部验证。\n"
                          + json.dumps(run.plan, ensure_ascii=False))
         parts.append("请从 repro_stage('plan') 开始。")
@@ -1105,10 +1405,11 @@ class ReproService:
 
     def _observe(self, run: ReproRun, ev: Event) -> None:
         p, t = ev.payload, ev.type
-        if t == "request/usage":
+        if t == "request/start":
+            run.requests += 1
+        elif t == "request/usage":
             run.usage = run.usage + Usage(int(p.get("prompt") or 0), int(p.get("completion") or 0),
                                           int(p.get("cache_hit") or 0), int(p.get("cache_miss") or 0))
-            run.requests += 1
         elif t == "assistant/message":
             msg = p.get("message") or {}
             calls = msg.get("tool_calls") or []
@@ -1138,7 +1439,12 @@ class ReproService:
     async def _round(self, run: ReproRun, text: str, limits: Limits | None = None, *,
                      budget: LimitTracker | None = None) -> None:
         assert run.session is not None and run.hooks is not None
-        run.status, run.error, run.stop = "running", None, None
+        if run._cancel_requested:
+            run.status, run.finished = "cancelled", _now()
+            run._db_run()
+            return
+        run.status, run.error, run.stop, run.error_code = "running", None, None, None
+        run.start_timer()
         run.rounds += 1
         run._refusals = 0
         run.control = TurnControl()
@@ -1151,19 +1457,19 @@ class ReproService:
         # A nudge, short wrap-up and transport recovery all belong to this same
         # approved round; their local limits must not replenish its allowance.
         budget = budget if budget is not None else LimitTracker(loop.limits)
-        t0 = time.time()
         retry = False
         try:
             result = await loop.run(text, budget=budget)
-            if (result.stop == "final" and not run.verdict and not run.pending_questions()
+            if (result.stop == "final" and not run._cancel_requested and not run.verdict and not run.pending_questions()
                     and run.control.token.reason is None):
                 # The model ended the round without a verdict or a question: one nudge, same session/prefix.
                 run.note_event("nudge", "Agent 结束了本轮但没给结论，提醒它出报告或提问")
                 result = await loop.run(NUDGE, budget=budget)
             stuck = run.control.token.reason == "doom_loop"
-            if ((result.stop.startswith("limit:") or stuck or result.stop == "final")
-                    and not run.verdict and not run.pending_questions() and run.mode != "diagnose"
-                    or (stuck and not run.verdict)):
+            needs_wrapup = ((result.stop.startswith("limit:") or stuck or result.stop == "final")
+                            and not run.verdict and not run.pending_questions() and run.mode != "diagnose"
+                            or (stuck and not run.verdict))
+            if needs_wrapup and not run._cancel_requested:
                 # Budget ran out / stuck in a loop / ignored the nudge: a short, tool-light wrap-up so the user
                 # still gets an honest, evidence-based report.
                 why = "反复重复同一调用" if stuck else result.stop
@@ -1177,19 +1483,24 @@ class ReproService:
             if result.text:
                 run.last_text = run.summary if run.verification.get("downgrade_reason") else result.text
             reason = run.control.token.reason
-            if run.pending_questions():
+            if run._cancel_requested or (result.stop == "cancelled" and reason == "user"):
+                run.status = "cancelled"
+            elif run.pending_questions():
                 run.status = "needs_user"
             elif run.verdict:
                 run.status = "done"
-            elif result.stop == "cancelled" and reason == "user":
-                run.status = "cancelled"
             elif result.stop.startswith("limit:") or stuck:
                 run.status = "blocked"
                 run.note_event("limit", f"本轮达到上限（{result.stop}），可点“继续”接着跑")
             else:  # model answered without a verdict: treat as waiting for the user
                 run.status = "needs_user" if run.mode != "diagnose" else "done"
         except Exception as exc:  # noqa: BLE001
-            if type(exc).__name__ == "ModelCallError" and run._model_retries < 2:
+            if run._cancel_requested:
+                run.status = "cancelled"
+            elif type(exc).__name__ == "ModelCallError" and (stop := budget.exceeded()):
+                run.status, run.stop = "blocked", f"limit:{stop}"
+                run.note_event("limit", f"本轮达到上限（{run.stop}）")
+            elif type(exc).__name__ == "ModelCallError" and run._model_retries < 2:
                 run._model_retries += 1
                 retry = True
                 run.status = "running"
@@ -1201,7 +1512,7 @@ class ReproService:
             for st in run.steps:
                 if st.get("status") == "running":
                     st.update(status="failed", finished=_now(), tail=(st.get("tail") or "") + "\n（本轮结束时仍未完成）")
-            run.active_s += time.time() - t0
+            run.settle_timer()
             if run.status in ("done", "failed", "cancelled"):
                 run.finished = _now()
                 await run.hooks.emit(Event("session/end", {"stop": run.status}, run.session.id))
@@ -1210,22 +1521,33 @@ class ReproService:
             run._db_run()
         if retry:
             await asyncio.sleep(5 * run._model_retries)
+            if run._cancel_requested:
+                run.status, run.finished = "cancelled", _now()
+                run._db_run()
+                return
             run.rounds -= 1
             await self._round(run, "（上一次模型调用中断了，请接着刚才的进度继续。）", limits, budget=budget)
 
-    def _start_round(self, run: ReproRun, text: str) -> None:
-        if run.status in ("running", "preparing") or (run.task and not run.task.done()):
+    @staticmethod
+    def _claim_round(run: ReproRun) -> None:
+        owner = uuid.uuid4().hex
+        if not persistence.transition(run.id, run.status, "running", run.plan["hash"],
+                                      owner=owner, boundary="tools_started"):
+            raise ReproError("RUN_BUSY", "无法取得此轮执行权")
+        run.status, run.lease_owner, run.checkpoint = "running", owner, "tools_started"
+
+    def _start_round(self, run: ReproRun, text: str, *, claimed: bool = False) -> None:
+        if (not claimed and run.status in ("running", "preparing")) or (run.task and not run.task.done()):
             raise ReproError("RUN_BUSY", "运行中，不能同时开始新一轮")
         if run.session is None:
             raise ReproError("RUN_STALE", "该运行来自之前的服务进程，无法续跑；请新建复现")
         if run.plan:
-            owner = uuid.uuid4().hex
-            if not persistence.transition(run.id, run.status, "running", run.plan["hash"],
-                                          owner=owner, boundary="tools_started"):
-                raise ReproError("RUN_BUSY", "无法取得此轮执行权")
-            run.status, run.lease_owner, run.checkpoint = "running", owner, "tools_started"
+            if not claimed:
+                self._claim_round(run)
+            run._cancel_requested = False
             run.task = asyncio.create_task(self._leased_round(run, text))
         else:
+            run._cancel_requested = False
             run.task = asyncio.create_task(self._round(run, text))
 
     async def _leased_round(self, run: ReproRun, text: str) -> None:
@@ -1241,7 +1563,11 @@ class ReproService:
             await asyncio.gather(pulse, return_exceptions=True)
 
     async def answer(self, run_id: str, answers: dict[str, Any]) -> ReproRun:
+        from .execution_policy import is_blocking_scale, scale_answer
+        from .recovery import is_install_recovery_card
+
         run = self.get(run_id)
+        self._require_compatible_history(run)
         if isinstance(run, persistence.HistoricalRun):
             raise ReproError("RUN_STALE", "历史记录为只读，请打开仍在运行的会话")
         if run.task and not run.task.done():
@@ -1251,17 +1577,34 @@ class ReproService:
             raise ReproError("NOT_WAITING", "当前没有待回答的问题")
         from .credentials import get_credentials
 
+        for q in pending:
+            raw = answers.get(q["id"])
+            if is_blocking_scale(q) and raw not in (None, "", "skip", "no") and not any(
+                raw == option["value"] for option in q.get("options", [])
+            ):
+                raise ReproError("BAD_SCALE_CHOICE", "请选择规模卡提供的选项")
+            if (is_install_recovery_card(q) and raw not in (None, "", "skip")
+                    and not any(raw == option["value"] for option in q.get("options", []))):
+                raise ReproError("BAD_INSTALL_RECOVERY_CHOICE", "请选择安装恢复卡提供的选项。")
+        if run.session is None:
+            raise ReproError("RUN_STALE", "该会话已结束，请打开恢复计划")
+        claimed = bool(run.plan)
+        if claimed:
+            self._claim_round(run)
+        event_id = uuid.uuid4().hex
         lines = ["我对你问题的回答："]
         for q in pending:
             raw = answers.get(q["id"])
-            if raw is None or (isinstance(raw, str) and not raw.strip()):
+            if is_blocking_scale(q) and raw in (None, "", "skip", "no"):
+                q["answer"], q["answer_display"] = "skip", "未授权执行"
+            elif raw is None or (isinstance(raw, str) and not raw.strip()):
                 if q.get("blocking", True) and q["kind"] != "secret" and q.get("default") is None:
                     q["answer"], q["answer_display"] = "skip", "跳过/不知道"
                 else:
                     q["answer"] = q.get("default") or "skip"
                     q["answer_display"] = q["answer"]
             elif q["kind"] == "secret":
-                name = re.sub(r"[^A-Za-z0-9_.-]", "_", q["id"])[:64]
+                name = re.sub(r"[^A-Za-z0-9_.-]", "_", q["id"])[:64] or "secret"
                 ref = get_credentials().put(name, str(raw))
                 q["answer"], q["answer_display"] = ref, f"已保存到本机凭据库（{ref}）"
             else:
@@ -1269,18 +1612,40 @@ class ReproService:
                 label = next((o["label"] for o in q.get("options", []) if o["value"] == raw), None)
                 q["answer_display"] = f"{label}（{raw}）" if label else str(raw)
             q["answered_at"] = _now()
+            if is_blocking_scale(q):
+                scale_answer(run, q, q["answer"], event_id)
             shown = q["answer_display"] if q["kind"] != "secret" else f"凭据引用 {q['answer']}（在 run_and_verify 的 env_refs 中使用）"
             lines.append(f"- [{q['id']}] {q['question']} → {shown}")
             if q.get("remember") in ("user", "project") and q["kind"] != "secret" and q["answer"] != "skip":
                 run._remember({"scope": q["remember"], "project_id": run.project_id,
                                "content": f"{q['question']} → {q['answer_display']}", "source": "user"})
-        run.persist_event("answers", {q["id"]: q["answer"] for q in pending})
+        run.persist_event("answers", {"event_id": event_id, "answers": {q["id"]: q["answer"] for q in pending}})
+        if recovery_card := next((card for card in pending if is_install_recovery_card(card)), None):
+            decision = recovery_card["answer"]
+            run.recovery_state = {**(run.recovery_state or {}), "decision": decision, "answer_event_id": event_id}
+            if decision == "use_verified_cache":
+                lines.append("仅按已核对的离线命令申请本次批准，工作目录为仓库根目录："
+                             + json.dumps(run.recovery_state["offline_argv"], ensure_ascii=False))
+            elif decision == "retry_approved_index":
+                lines.append("按失败步骤的相同参数、工作目录、依赖和索引申请一次重试批准。")
+            elif decision == "verify_workspace_dependencies":
+                lines.append("仅按此参数数组申请依赖检查批准，工作目录为仓库根目录："
+                             + json.dumps(run.recovery_state["dependency_probe"]["argv"], ensure_ascii=False))
+            else:
+                run.status = "blocked"
+                run._db_run()
+                return run
+        run._db_run()
         lines.append("请据此继续。")
-        self._start_round(run, "\n".join(lines))
+        self._start_round(run, "\n".join(lines), claimed=claimed)
         return run
 
     async def continue_(self, run_id: str, text: str = "") -> ReproRun:
+        from .execution_policy import is_blocking_scale
+        from .recovery import is_install_recovery_card
+
         run = self.get(run_id)
+        self._require_compatible_history(run)
         if isinstance(run, persistence.HistoricalRun):
             if run.snapshot.get("superseded_by"):
                 raise ReproError("RUN_STALE", "工作区已交给新的计划，请打开新尝试")
@@ -1298,27 +1663,46 @@ class ReproService:
             raise ReproError("PLAN_NOT_APPROVED", "请通过计划审批和执行入口启动")
         if run.status not in ("blocked", "needs_user", "done", "failed", "cancelled"):
             raise ReproError("RUN_BUSY", "运行中")
+        if any(is_blocking_scale(q) for q in run.pending_questions()):
+            raise ReproError("SCALE_ANSWER_REQUIRED", "请先回答当前规模卡")
+        if any(is_install_recovery_card(q) for q in run.pending_questions()):
+            raise ReproError("INSTALL_RECOVERY_ANSWER_REQUIRED", "请先处理安装恢复卡。")
+        if run.plan and (run.recovery_state or {}).get("decision") == "stop":
+            raise ReproError("INSTALL_RECOVERY_PLAN_REQUIRED", "已停止安装恢复。请创建新的恢复计划。")
+        if run.status == "done" and not text.strip():
+            raise ReproError("RUN_DONE", "已完成；如需继续请写下补充说明")
+        if run.task and not run.task.done():
+            raise ReproError("RUN_BUSY", "本轮正在收尾，请稍后再继续")
+        claimed = bool(run.plan)
+        if claimed:
+            self._claim_round(run)
         for q in run.pending_questions():
             q["answer"], q["answer_display"] = "skip", "用户未回答，直接继续"
         run.verdict = None if text.strip() else run.verdict
-        if run.status == "done" and not text.strip():
-            raise ReproError("RUN_DONE", "已完成；如需继续请写下补充说明")
         run.finished = None
-        self._start_round(run, text.strip() or "继续。")
+        self._start_round(run, text.strip() or "继续。", claimed=claimed)
         return run
 
     def cancel(self, run_id: str) -> bool:
         run = self.runs.get(run_id)
-        if run is None or run.control is None or run.status != "running":
+        if run is None or run.status not in {"running", "preparing"}:
             return False
-        run.control.token.cancel("user")
+        run._cancel_requested = True
+        if run.control is not None:
+            run.control.token.cancel("user")
         return True
 
     def get(self, run_id: str) -> ReproRun | persistence.HistoricalRun:
         run = self.runs.get(run_id)
-        if run is not None and (not run.plan or run.task is not None or run.session is not None):
+        if run is not None and not run.plan:
             return run
         historical = persistence.get(run_id)
+        if historical is not None and (historical.checkpoint in persistence.RETIRED_CHECKPOINTS
+                                       or historical.snapshot["status"] == "interrupted"
+                                       or historical.snapshot.get("error_code") == persistence.EXECUTION_POLICY_UNSUPPORTED):
+            return historical
+        if run is not None and (run.task is not None or run.session is not None):
+            return run
         if historical is not None:
             if run is not None and historical.snapshot["status"] in {"awaiting_approval", "approved"}:
                 run.status, run.checkpoint = historical.snapshot["status"], historical.checkpoint
@@ -1330,6 +1714,10 @@ class ReproService:
         items = {row["id"]: row for row in self._db_list()}
         for run in self.runs.values():
             # A different process may have acted on a plan with no live session here.
+            saved = items.get(run.id, {})
+            if (saved.get("recovery_candidate_id") or saved.get("superseded_by") or saved.get("status") == "interrupted"
+                    or saved.get("error_code") == persistence.EXECUTION_POLICY_UNSUPPORTED):
+                continue
             if not run.plan or run.session is not None or run.task is not None or run.id not in items:
                 items[run.id] = run.to_dict()
         return sorted(items.values(), key=lambda row: row["started"], reverse=True)

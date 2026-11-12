@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from pathlib import Path
 from typing import Literal
 
@@ -12,9 +13,11 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..models.experiment_design import ExperimentDesign, ExperimentReview
 from .bundle import build_bundle
 from .contracts import VerificationTarget
-from .persistence import clean_text, read_verified_log
+from .persistence import read_verified_log
+from .public_view import public_log_text, public_run_summary, public_run_view
 from .service import ReproError, get_repro_service
 from .sources import SourceError
 
@@ -55,6 +58,8 @@ class SourceImportBody(BaseModel):
 
 
 class CreateRunBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     source_id: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
     repo_url: str | None = Field(None, max_length=2000)
     paper_ref: str | None = Field(None, max_length=2000)
@@ -62,6 +67,7 @@ class CreateRunBody(BaseModel):
     mode: Literal["reproduce", "diagnose"] = "reproduce"
     notebook_id: str | None = None
     verification_target: VerificationTarget | None = None
+    experiment_design: ExperimentDesign | None = None
 
 
 class PlanBinding(BaseModel):
@@ -80,6 +86,8 @@ class PlanResponse(BaseModel):
     target: dict | None
     authorization: dict
     blockers: list[str]
+    experiment_design: ExperimentDesign | None = Field(None, exclude_if=lambda value: value is None)
+    experiment_review: ExperimentReview | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class SourceResponse(BaseModel):
@@ -106,8 +114,12 @@ def _err(exc: ReproError | SourceError, status: int = 400) -> JSONResponse:
     if exc.code in {"RUN_NOT_FOUND", "SOURCE_NOT_FOUND"}:
         status = 404
     elif exc.code in {"RUN_BUSY", "NOT_WAITING", "RUN_DONE", "RUN_STALE", "PLAN_MISMATCH",
+                      "EXPERIMENT_DESIGN_BLOCKED", "EXPERIMENT_DESIGN_NEEDS_INFORMATION",
                       "PLAN_NOT_APPROVED", "RECOVERY_UNSAFE", "SOURCE_CHANGED", "SOURCE_PREVIEW_INVALID",
-                      "WORKSPACE_ENV_UNAVAILABLE", "WORKSPACE_ENV_INCOMPATIBLE"}:
+                      "WORKSPACE_ENV_UNAVAILABLE", "WORKSPACE_ENV_INCOMPATIBLE", "WORKSPACE_DEPENDENCIES_UNVERIFIED",
+                      "HOST_PYTHON_REPROBE_REQUIRED",
+                      "SCALE_ANSWER_REQUIRED", "INSTALL_RECOVERY_ANSWER_REQUIRED", "INSTALL_RECOVERY_PLAN_REQUIRED",
+                      "EXECUTION_POLICY_UNSUPPORTED"}:
         status = 409
     return JSONResponse(status_code=status, content={"error": exc.code, "message": str(exc), "detail": str(exc)})
 
@@ -118,7 +130,7 @@ def list_runs() -> dict:
     from ..kernel.workspace_root import resolve
 
     return {"workspace_root_configured": workspace_root() is not None, "workspace_root": resolve().to_dict(),
-            "items": get_repro_service().list()}
+            "items": [public_run_summary(item) for item in get_repro_service().list()]}
 
 
 @router.post("/workspace-root/repair")
@@ -167,27 +179,29 @@ async def import_source(body: SourceImportBody):
 
 @router.post("/runs", response_model=RunResponse)
 async def create_run(body: CreateRunBody):
-    options = body.model_dump(exclude={"source_id", "repo_url"})
+    options = body.model_dump(exclude={"source_id", "repo_url", "experiment_design"})
     try:
         svc = get_repro_service()
         if body.source_id:
             if body.repo_url:
                 return _err(ReproError("AMBIGUOUS_SOURCE", "请只提供一种复现来源"))
-            run = await svc.create_planned(body.source_id, **options)
+            run = await svc.create_planned(body.source_id, experiment_design=body.experiment_design, **options)
         else:
+            if body.experiment_design is not None:
+                return _err(ReproError("BAD_EXPERIMENT_DESIGN", "请先导入来源快照以核对实验设计。"))
             run = await svc.create(body.repo_url or "", **options)
     except (ReproError, SourceError) as exc:
         return _err(exc)
-    return run.to_dict(full=True)
+    return public_run_view(run)
 
 
 @router.post("/runs/{run_id}/plan/approve", response_model=RunResponse)
 async def approve_plan(run_id: str, body: PlanBinding):
     try:
-        run = get_repro_service().approve(run_id, body.plan_version, body.plan_hash)
+        run = await asyncio.to_thread(get_repro_service().approve, run_id, body.plan_version, body.plan_hash)
     except ReproError as exc:
         return _err(exc)
-    return run.to_dict(full=True)
+    return public_run_view(run)
 
 
 @router.post("/runs/{run_id}/plan/revise-environment", response_model=RunResponse)
@@ -196,7 +210,7 @@ async def revise_environment(run_id: str, body: PlanBinding):
         run = await get_repro_service().revise_environment(run_id, body.plan_version, body.plan_hash)
     except (ReproError, SourceError) as exc:
         return _err(exc)
-    return run.to_dict(full=True)
+    return public_run_view(run)
 
 
 @router.post("/runs/{run_id}/execute", response_model=RunResponse)
@@ -205,13 +219,22 @@ async def execute_plan(run_id: str, body: PlanBinding):
         run = await get_repro_service().execute(run_id, body.plan_version, body.plan_hash)
     except ReproError as exc:
         return _err(exc)
-    return run.to_dict(full=True)
+    return public_run_view(run)
+
+
+@router.post("/runs/{run_id}/recover", response_model=RunResponse)
+async def recover_run(run_id: str, body: PlanBinding):
+    try:
+        run = await get_repro_service().recover(run_id, body.plan_version, body.plan_hash)
+    except (ReproError, SourceError) as exc:
+        return _err(exc)
+    return public_run_view(run)
 
 
 @router.get("/runs/{run_id}", response_model=RunResponse)
 def get_run(run_id: str):
     try:
-        return get_repro_service().get(run_id).to_dict(full=True)
+        return public_run_view(get_repro_service().get(run_id), verify_live_evidence=True)
     except ReproError as exc:
         return _err(exc)
 
@@ -222,7 +245,7 @@ async def answer(run_id: str, body: dict):
         run = await get_repro_service().answer(run_id, dict(body.get("answers") or {}))
     except ReproError as exc:
         return _err(exc)
-    return run.to_dict(full=True)
+    return public_run_view(run)
 
 
 @router.post("/runs/{run_id}/continue")
@@ -231,11 +254,11 @@ async def cont(run_id: str, body: dict):
         run = await get_repro_service().continue_(run_id, str(body.get("text") or ""))
     except ReproError as exc:
         return _err(exc)
-    return run.to_dict(full=True)
+    return public_run_view(run)
 
 
 @router.post("/runs/{run_id}/cancel")
-def cancel(run_id: str):
+async def cancel(run_id: str):
     if not get_repro_service().cancel(run_id):
         return JSONResponse(status_code=409, content={"error": "RUN_NOT_RUNNING"})
     return {"ok": True}
@@ -283,5 +306,7 @@ def step_log(run_id: str, step_id: str, stream: Literal["stdout", "stderr"]):
     ref = (step.get("logs") or {}).get(stream, {})
     data = read_verified_log(run.workspace, step_id, stream, ref, 4 * 1024 * 1024)
     if data is not None:
-        return PlainTextResponse(clean_text(data.decode("utf-8", "replace")))
+        body = public_log_text(data.decode("utf-8", "replace")).encode("utf-8")
+        return PlainTextResponse(body, headers={"X-Repro-Evidence-SHA256": ref["sha256"],
+                                                "X-Repro-View-SHA256": hashlib.sha256(body).hexdigest()})
     return _err(ReproError("EVIDENCE_UNAVAILABLE", "日志不可用或校验失败"), status=404)

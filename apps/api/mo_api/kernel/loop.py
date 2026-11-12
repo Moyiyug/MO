@@ -98,16 +98,16 @@ class AgentLoop:
             if tools_off:
                 messages.append({"role": "user", "content": FINISH_NOTE})
             await self._emit("request/start", step=tracker.steps, toolset_hash=self.session.toolset.hash)
-            reply: ProviderReply = await token.race(self.provider.complete(
-                messages, self.session.toolset.provider_tools(),
-                tool_choice="none" if tools_off else "auto",
-                model=self.session.model, thinking=self.thinking))
-            tracker.add(reply.usage)
-            if budget is not None:
-                budget.add(reply.usage)
-            await self._emit("request/usage", step=tracker.steps, prompt=reply.usage.prompt_tokens,
-                             completion=reply.usage.completion_tokens,
-                             cache_hit=reply.usage.cache_hit_tokens, cache_miss=reply.usage.cache_miss_tokens)
+            try:
+                reply: ProviderReply = await token.race(self.provider.complete(
+                    messages, self.session.toolset.provider_tools(),
+                    tool_choice="none" if tools_off else "auto",
+                    model=self.session.model, thinking=self.thinking))
+            except Exception as exc:
+                if isinstance(usage := getattr(exc, "kernel_usage", None), Usage):
+                    await self._record_usage(usage, tracker, budget)
+                raise
+            await self._record_usage(reply.usage, tracker, budget)
             calls = () if tools_off else reply.tool_calls
             calls = tuple(c if c.id else ToolCall(uuid.uuid4().hex, c.name, c.arguments) for c in calls)
             await self._append(Message("assistant", reply.content, calls, reasoning=reply.reasoning),
@@ -115,6 +115,14 @@ class AgentLoop:
             if not calls:
                 return RunResult(reply.content, "final", tracker.steps, tracker.usage)
             await self._run_batch(list(calls))
+
+    async def _record_usage(self, usage: Usage, tracker: LimitTracker, budget: LimitTracker | None) -> None:
+        tracker.add(usage)
+        if budget is not None:
+            budget.add(usage)
+        await self._emit("request/usage", step=tracker.steps, prompt=usage.prompt_tokens,
+                         completion=usage.completion_tokens, cache_hit=usage.cache_hit_tokens,
+                         cache_miss=usage.cache_miss_tokens)
 
     async def _run_batch(self, calls: list[ToolCall]) -> None:
         """Consecutive parallel-safe calls run together; others run alone, in order.
@@ -156,7 +164,7 @@ class AgentLoop:
         if refusal:
             return render(ToolError("TOOL_REFUSED", refusal).to_payload())
         if self.gate is not None:
-            denied = await self.gate(self.session, spec, args, call)
+            denied = await self.control.token.race(self.gate(self.session, spec, args, call))
             if denied is not None:
                 return render(denied.to_payload())
         ctx = ToolContext(self.session.id, call.id, self.session.workspace, self.session.services)

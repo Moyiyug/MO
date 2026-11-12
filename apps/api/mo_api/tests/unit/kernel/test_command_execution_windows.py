@@ -134,6 +134,21 @@ async def test_actual_shell_uses_apostrophe_unicode_cwd(tmp_path):
     assert result["exit_code"] == 0 and str(cwd) in result["stdout"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="requires actual Windows PowerShell")
+@pytest.mark.parametrize(("command", "stream", "expected", "exit_code"), [
+    ("Write-Output 'plain text'", "stdout", "plain text", 0),
+    ("Get-ChildItem | Select-Object Name", "stdout", "sample-file.txt", 0),
+    ("[Console]::Error.WriteLine('probe stderr')", "stderr", "probe stderr", 0),
+    ("Write-Output 'before exit'; exit 3", "stdout", "before exit", 3),
+])
+async def test_windows_shell_distinguishes_plain_objects_stderr_and_nonzero_exit(tmp_path, command, stream,
+                                                                               expected, exit_code):
+    (tmp_path / "sample-file.txt").write_text("sample", encoding="utf-8")
+    result = await B.bash_handler(_ctx(tmp_path), B.BashArgs(command=command))
+    assert result["exit_code"] == exit_code
+    assert expected in result[stream]
+
+
 @pytest.mark.parametrize("threads", [True, False])
 def test_output_bound_does_not_block_large_streams(tmp_path, monkeypatch, threads):
     monkeypatch.setattr(R, "_use_threads", lambda _: threads)

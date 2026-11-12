@@ -63,6 +63,26 @@ async def test_model_retry_keeps_the_same_round_budget(monkeypatch):
     assert run.status == "blocked" and run.stop == "limit:max_steps"
 
 
+async def test_billed_failed_model_response_is_charged_to_the_same_round(monkeypatch):
+    from mo_api.adapters.model_gateway.gateway import ModelCallError, _usage_sink
+    from mo_api.kernel.provider import GatewayProvider
+
+    class Gateway:
+        calls = 0
+
+        async def complete_recipe_with_tools(self, *_args, **_kwargs):
+            self.calls += 1
+            _usage_sink.get().append({"prompt_tokens": 100_000})
+            raise ModelCallError("invalid response after provider metering")
+
+    svc, run, _ = make_run(monkeypatch, [])
+    gateway = Gateway()
+    run.session.services["provider"] = GatewayProvider(gateway)
+    await svc._round(run, "start", Limits(max_steps=10, max_cost_usd=.02))
+    assert gateway.calls == 1 and run.requests == 1
+    assert run.cost_usd() == .03 and run.status == "blocked" and run.stop == "limit:max_cost"
+
+
 def test_live_list_keeps_verification_scope(monkeypatch):
     service, run, _ = make_run(monkeypatch, [])
     run.verdict = "reproduced"

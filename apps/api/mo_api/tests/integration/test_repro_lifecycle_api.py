@@ -1,14 +1,134 @@
 """Exercise durable approval, execution claims and read-only history through the HTTP surface."""
 import asyncio
+import hashlib
 import io
 import json
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from mo_api.repro import routes, service
+
+
+@pytest.mark.asyncio
+async def test_run_list_redacts_diagnostics_and_preserves_plan_bindings(tmp_path, monkeypatch):
+    from mo_api.kernel import runs, workspace_root
+
+    unsafe = r"Read D:\private-fixture\source.py with token=fixture_token"
+    run = service.ReproRun("run", "project", "Example", "", None, "", tmp_path,
+                           status="needs_user", question_rounds=1)
+    run.error = run.last_text = unsafe
+    run.plan = {"hash": "plan-binding", "target": {"argv": [r"D:\approved\python.exe", "verify.py"]}}
+    run.questions = [{"id": "q", "question": "Choose a source", "why": unsafe, "round": 1, "answer": None,
+                      "options": [{"label": unsafe, "value": "opaque-answer"}]}]
+    summary = run.to_dict()
+    rows = [summary, {**summary, "id": "previous", "readonly": True}]
+    monkeypatch.setattr(routes, "get_repro_service", lambda: SimpleNamespace(list=lambda: rows))
+    monkeypatch.setattr(runs, "workspace_root", lambda: None)
+    monkeypatch.setattr(workspace_root, "resolve", lambda: workspace_root.RootInfo(None, None, False, None))
+    app = FastAPI()
+    app.include_router(routes.router)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/repro/runs")
+
+    assert response.status_code == 200
+    assert "private-fixture" not in response.text and "fixture_token" not in response.text
+    for row in response.json()["items"]:
+        assert row["plan"] == run.plan
+        assert row["pending_questions"][0]["options"][0]["value"] == "opaque-answer"
+    assert summary["error"] == run.questions[0]["why"] == unsafe
+
+
+@pytest.mark.asyncio
+async def test_browser_log_redacts_verified_bytes_without_moving_observation_lines(tmp_path, monkeypatch):
+    run = service.ReproRun("run", "project", "Example", "", None, "", tmp_path)
+    step_id = "a" * 12
+    path = f".mo/evidence/{step_id}.stdout.txt"
+    evidence = tmp_path / path
+    evidence.parent.mkdir(parents=True)
+    original = (
+        'begin\r\nTraceback (most recent call last):\r\n  File "D:\\private-fixture\\worker.py", line 7\r\n'
+        "RuntimeError: private stack detail\r\n-----BEGIN PRIVATE KEY-----\r\nfixture_key_bytes\r\n"
+        "-----END PRIVATE KEY-----\r\nAuthorization: Bearer\r\nfixture_folded_token\r\nrecall=0.93\r\n"
+    ).encode()
+    evidence.write_bytes(original)
+    source_hash = hashlib.sha256(original).hexdigest()
+    ref = {"path": path, "sha256": source_hash}
+    run.steps = [{"id": step_id, "logs": {"stdout": ref}}]
+    monkeypatch.setattr(routes, "get_repro_service", lambda: SimpleNamespace(get=lambda _: run))
+    app = FastAPI()
+    app.include_router(routes.router)
+    url = f"/repro/runs/{run.id}/steps/{step_id}/logs/stdout"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get(url)
+        assert response.status_code == 200
+        assert all(secret not in response.text for secret in (
+            "private-fixture", "private stack detail", "fixture_key_bytes", "fixture_folded_token",
+        ))
+        assert response.text.splitlines()[9] == "recall=0.93"
+        assert response.content.count(b"\r\n") == original.count(b"\r\n")
+        assert response.headers["X-Repro-Evidence-SHA256"] == source_hash
+        assert response.headers["X-Repro-View-SHA256"] == hashlib.sha256(response.content).hexdigest() != source_hash
+        assert evidence.read_bytes() == original and ref["sha256"] == source_hash
+        evidence.write_bytes(original.replace(b"0.93", b"0.99"))
+        refused = await client.get(url)
+        assert refused.status_code == 404
+        assert "X-Repro-Evidence-SHA256" not in refused.headers
+
+
+@pytest.mark.asyncio
+async def test_experiment_review_is_bound_to_approved_plan(tmp_path, engine, monkeypatch):
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    original = tmp_path / "source"
+    original.mkdir()
+    (original / "README.md").write_text("# Dataset: 1797 samples", encoding="utf-8")
+    monkeypatch.setattr(service, "workspace_root", lambda: root)
+    monkeypatch.setattr("mo_api.storage.db.get_engine", lambda: engine)
+    svc = service.ReproService()
+    monkeypatch.setattr(routes, "get_repro_service", lambda: svc)
+    preview = svc.sources().preview(original)
+    imported = svc.sources().import_source(preview["preview_id"], preview["manifest_hash"])
+    app = FastAPI()
+    app.include_router(routes.router)
+    calls = []
+
+    async def execute(run, **kwargs):
+        calls.append(run.id)
+
+    monkeypatch.setattr(service.ReproService, "_execute_approved", staticmethod(execute))
+    design = {"objective": "比较检索方法", "total_samples": 1797, "held_out_samples": 200,
+              "disjoint_query_base": True, "planned_base_sizes": [1800],
+              "evidence_refs": {"total_samples": ["README.md:1"]}}
+    body = {"source_id": imported["source_id"], "experiment_design": design}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.post("/repro/runs", json={**body, "experiment_review": {}})).status_code == 422
+        created = await client.post("/repro/runs", json=body)
+        assert created.status_code == 200, created.text
+        run = created.json()
+        assert run["plan"]["experiment_review"]["status"] == "blocked"
+        assert run["plan"]["experiment_review"]["source_binding"] == imported["manifest_hash"]
+        old_binding = {"plan_version": run["plan"]["version"], "plan_hash": run["plan"]["hash"]}
+        response = await client.post(f"/repro/runs/{run['id']}/plan/approve", json=old_binding)
+        assert response.status_code == 409 and response.json()["error"] == "EXPERIMENT_DESIGN_BLOCKED"
+        design["planned_base_sizes"] = [1597]
+        corrected = (await client.post("/repro/runs", json=body)).json()
+        endpoint = f"/repro/runs/{corrected['id']}"
+        binding = {"plan_version": corrected["plan"]["version"], "plan_hash": corrected["plan"]["hash"]}
+        assert binding["plan_hash"] != old_binding["plan_hash"]
+        assert (await client.post(endpoint + "/plan/approve", json=binding)).status_code == 200
+        assert not calls
+        assert (await client.post(endpoint + "/execute", json=old_binding)).status_code == 409
+        snapshot = svc.sources().root / imported["source_id"] / "content"
+        (snapshot / "README.md").write_text("# Source changed", encoding="utf-8")
+        refused = await client.post(endpoint + "/execute", json=binding)
+        assert refused.status_code == 409 and refused.json()["error"] == "SOURCE_CHANGED"
+        assert not calls
 
 
 @pytest.mark.asyncio
@@ -143,7 +263,7 @@ async def test_reviewed_target_runs_through_agent_and_history_keeps_missing_evid
     original.mkdir()
     (original / "README.md").write_text("# Example\npython example.py -> 42\n", encoding="utf-8")
     fixture_secret = "sensitive-fixture-value"
-    source_code = f"print(42)\nprint('HF_TOKEN={fixture_secret}')\n"
+    source_code = f"print(42)\nprint('recall=0.93')\nprint('HF_TOKEN={fixture_secret}')\n"
     (original / "example.py").write_text(source_code, encoding="utf-8")
     monkeypatch.setattr(service, "workspace_root", lambda: root)
     monkeypatch.setattr("mo_api.storage.db.get_engine", lambda: engine)
@@ -156,6 +276,7 @@ async def test_reviewed_target_runs_through_agent_and_history_keeps_missing_evid
         "kind": "readme_example", "description": "输出 42", "source_ref": "README.md:2",
         "source_files": ["README.md", "example.py"], "argv": ["python", "example.py"],
         "stdout_regex": "^42$",
+        "metrics": [{"name": "recall", "value": 0.93}],
     })
     version, plan_hash = run.plan["version"], run.plan["hash"]
     assert not run.workspace.exists()
@@ -173,11 +294,26 @@ async def test_reviewed_target_runs_through_agent_and_history_keeps_missing_evid
     assert run.status == "done", (run.error, run.timeline)
     assert run.verification["target_verified"], run.steps
     experiment = next(step for step in run.steps if step["stage"] == "smoke")
+    private_path = r"D:\private-fixture\worker.py"
+    unsafe_trace = f'Traceback (most recent call last):\n  File "{private_path}", line 3\nRuntimeError: password={fixture_secret}'
+    experiment["tail"] = unsafe_trace
+    run.summary = f'请核对 "{private_path}"、file:///private-fixture/a.py 和 /private-fixture/b.py。'
+    run.diagnoses.append({"category": "unknown", "confidence": 1, "evidence_lines": [unsafe_trace],
+                          "suggested_fixes": []})
+    run.timeline.append({"type": "tool", "call_id": "experiment", "result": json.dumps({
+        "verified": False, "outcome": "failed", "stderr_tail": unsafe_trace,
+    })})
     app = FastAPI()
     app.include_router(routes.router)
-    monkeypatch.setattr(routes, "get_repro_service", service.ReproService)
+    monkeypatch.setattr(routes, "get_repro_service", lambda: svc)
+    detail_url = f"/repro/runs/{run.id}"
     log_url = f"/repro/runs/{run.id}/steps/{experiment['id']}/logs/stdout"
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        live = await client.get(detail_url)
+        assert live.status_code == 200 and live.json()["plan"] == run.plan
+        assert fixture_secret not in live.text and "private-fixture" not in live.text and "Traceback" not in live.text
+        assert experiment["tail"] == unsafe_trace and private_path in run.summary
+        assert live.json()["target_metrics"][0]["ours"] == 0.93
         log = await client.get(log_url)
         assert log.text.splitlines()[0] == "42" and fixture_secret not in log.text
         response = await client.get(f"/repro/runs/{run.id}/bundle")
@@ -188,6 +324,11 @@ async def test_reviewed_target_runs_through_agent_and_history_keeps_missing_evid
             assert exported["source_sha256"] == experiment["logs"]["stdout"]["sha256"]
             assert fixture_secret.encode() not in bundle.read(exported["path"])
         (run.workspace / experiment["logs"]["stdout"]["path"]).unlink()
+        live = (await client.get(detail_url)).json()
+        assert live["unavailable_evidence"] == [experiment["id"]]
+        assert live["target_metrics"][0]["ours"] is None and live["target_metrics"][0]["evidence"] is None
+        assert live["verification"]["target_verified"]
+        assert experiment["observations"][0]["value"] == 0.93
         assert (await client.get(log_url)).status_code == 404
         response = await client.get(f"/repro/runs/{run.id}/bundle")
         with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
@@ -285,15 +426,21 @@ async def test_environment_revision_rebinds_attempt_and_rechecks_before_probe(tm
 
 
 @pytest.mark.asyncio
-async def test_approved_environment_revision_runs_workspace_python(tmp_path, engine, monkeypatch):
+@pytest.mark.parametrize("environment_kind", ["standard", "windows-uv-alias"])
+async def test_approved_environment_revision_runs_workspace_python(tmp_path, engine, monkeypatch, environment_kind):
     import os
+    import shutil
     import subprocess
     import sys
+    from pathlib import Path
 
     from mo_api.kernel.messages import ProviderReply, ToolCall
     from mo_api.kernel.provider import ScriptedProvider
     from mo_api.kernel.sandbox.seam import ConfinedArgv, SandboxProvider
     from mo_api.kernel.session.store import SessionStore
+
+    if environment_kind == "windows-uv-alias" and (os.name != "nt" or not shutil.which("uv")):
+        pytest.skip("requires Windows and an existing uv installation")
 
     class FixtureBackend:
         name = "fixture"
@@ -333,13 +480,28 @@ async def test_approved_environment_revision_runs_workspace_python(tmp_path, eng
     previous.finish("blocked", "原报告", [], None)
 
     env = previous.workspace / ".venv"
-    subprocess.run([sys.executable, "-m", "venv", "--copies", "--without-pip", str(env)],
-                   check=True, timeout=30)
+    managed = None
+    if environment_kind == "windows-uv-alias":
+        managed = next((candidate for candidate in previous.preflight["python"]
+                        if Path(candidate["path"]).parent.is_junction()
+                        and Path(candidate["canonical_path"]).parent != Path(candidate["path"]).parent), None)
+        if managed is None:
+            pytest.skip("requires an already installed uv Python version alias")
+        subprocess.run([shutil.which("uv"), "--offline", "--no-config", "--cache-dir", str(tmp_path / "uv-cache"),
+                        "venv", "--no-python-downloads", "--python", managed["path"], str(env)],
+                       env={**os.environ, "TEMP": str(tmp_path), "TMP": str(tmp_path)}, check=True, timeout=30)
+    else:
+        subprocess.run([sys.executable, "-m", "venv", "--copies", "--without-pip", str(env)],
+                       check=True, timeout=30)
     packages = env / ("Lib" if os.name == "nt" else f"lib/python{sys.version_info.major}.{sys.version_info.minor}") / "site-packages"
     (packages / "revised_fixture.py").write_text("value = 42\n", encoding="utf-8")
     revised = await svc.revise_environment(previous.id, version, plan_hash)
     assert revised.workspace == previous.workspace
     assert revised.plan["environment"]["workspace_venv"]["entry_count"] >= 3
+    if managed is not None:
+        base = revised.plan["environment"]["workspace_venv"]["base_python"]
+        assert Path(base["configured_home"]).is_junction()
+        assert base["executable"] == managed["canonical_path"] and base["sha256"] == managed["sha256"]
     revised_binding = revised.plan["version"], revised.plan["hash"]
     svc.approve(revised.id, *revised_binding)
     provider = ScriptedProvider([

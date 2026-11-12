@@ -37,19 +37,31 @@ def target_of(run) -> VerificationTarget | None:
     return VerificationTarget.model_validate(value) if value is not None else None
 
 
+def parse_source_reference(ref: str) -> tuple[str, int | None, int | None] | None:
+    match = _SOURCE_REFERENCE.fullmatch(ref)
+    if match is None:
+        return None
+    path, raw_start, raw_end = match.groups()
+    if not raw_start:
+        return path, None, None
+    # Imported sources are bounded. Guard integer conversion on an arbitrary reference string.
+    if len(raw_start) > 10 or (raw_end and len(raw_end) > 10):
+        return None
+    start, end = int(raw_start), int(raw_end or raw_start)
+    return (path, start, end) if end >= start else None
+
+
 def snapshot_sources(run) -> dict[str, str]:
     target = target_of(run)
     if target is None:
         return {}
-    reference = _SOURCE_REFERENCE.fullmatch(target.source_ref)
+    reference = parse_source_reference(target.source_ref)
     files = {name: inside(run.workspace, name) for name in target.source_files}
-    if reference is None or inside(run.workspace, reference[1]) not in files.values():
+    if reference is None or inside(run.workspace, reference[0]) not in files.values():
         raise ToolError("INVALID_TARGET_SOURCE", "验收来源必须引用已列出的来源文件")
-    if reference[2]:
-        start, end = int(reference[2]), int(reference[3] or reference[2])
-        if end < start:
-            raise ToolError("INVALID_TARGET_SOURCE", "验收来源的行范围无效")
-        with inside(run.workspace, reference[1]).open("rb") as source:
+    if reference[2] is not None:
+        end = reference[2]
+        with inside(run.workspace, reference[0]).open("rb") as source:
             if not any(line_no == end for line_no, _ in enumerate(source, 1)):
                 raise ToolError("INVALID_TARGET_SOURCE", "验收来源引用的行不存在")
     return {name: digest(path) for name, path in files.items()}

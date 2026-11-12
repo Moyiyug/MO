@@ -68,7 +68,7 @@ class GatewayProvider:
 
         defs = [ModelToolDefinition(name=t["function"]["name"], description=t["function"]["description"],
                                     parameters=t["function"]["parameters"]) for t in tools]
-        from ..adapters.model_gateway.gateway import _usage_sink, push_usage_sink, reset_usage_sink
+        from ..adapters.model_gateway.gateway import ModelCallError, _usage_sink, push_usage_sink, reset_usage_sink
 
         outer = _usage_sink.get()
         seen = _ForwardSink(outer)
@@ -77,6 +77,10 @@ class GatewayProvider:
             turn = await self.gateway.complete_recipe_with_tools(
                 self.recipe_thinking if thinking else self.recipe_fast, messages,
                 tools=defs, tool_choice=tool_choice, retry_ambiguous=False)
+        except ModelCallError as exc:
+            if seen:
+                exc.kernel_usage = sum((_usage(item) for item in seen), Usage())
+            raise
         finally:
             reset_usage_sink(token)
         usage = getattr(turn, "usage", None)

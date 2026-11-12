@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+import json
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 METRIC_WORDS = r"(acc(?:uracy)?|top-?1|top-?5|f1|bleu|rouge(?:-l)?|map|miou|iou|auc|loss|perplexity|ppl|psnr|ssim|" \
                r"precision|recall|rmse|mae|mse|r2|em|exact match|wer|cer|fid|准确率|召回率)"
@@ -13,6 +14,38 @@ _NUM = re.compile(r"^-?\d+(?:\.\d+)?%?$")
 _INLINE = re.compile(r"(?<![\w.])" + METRIC_WORDS + r"(?![\w.])"
                      r"(?:\s*[:=：]\s*|\s+(?:(?:was|is|of|at|为|达到)\s*)?)"
                      r"(-?\d+(?:\.\d+)?)(?!\w|[.,]\d)\s*(%)?", re.I)
+
+
+def command_summary(step: dict) -> str:
+    command = step.get("command") or ""
+    argv = step.get("argv")
+    if argv is None and command.startswith("["):
+        try:
+            argv = json.loads(command)
+        except ValueError:
+            pass
+    if isinstance(argv, list) and argv and all(isinstance(arg, str) for arg in argv):
+        parts = [PureWindowsPath(argv[0]).name, *argv[1:]]
+        command = " ".join(f'"{part}"' if " " in part else part for part in parts)
+    return command.replace("\r", " ").replace("\n", " ")
+
+
+def target_metric_rows(target: dict | None, steps: list[dict]) -> list[dict]:
+    """Project fixed target values and observations recorded by its execution step."""
+    target = target or {}
+    step = next((step for step in reversed(steps) if step.get("target_checks")), {})
+    checks = step.get("target_checks", {})
+    linked = not any(checks.get(key) is False for key in (
+        "target:sources", "target:approved_snapshot", "target:environment", "target:stdout_complete"))
+    observations = {obs["metric"]: obs for obs in step.get("observations", []) if obs.get("log")} if linked else {}
+    rows = []
+    for metric in target.get("metrics", []):
+        name = metric["name"]
+        observation = observations.get(name)
+        rows.append({"metric": name, "paper": metric["value"], "unit": metric.get("unit", "number"),
+                     "evidence": observation, "ours": observation["value"] if observation else None,
+                     "within_tol": checks.get(f"target:{name}") if observation else None})
+    return rows
 
 
 def _tables(text: str) -> list[list[list[str]]]:

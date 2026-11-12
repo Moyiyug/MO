@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,141 @@ def test_snapshot_is_independent_and_excludes_private_files(tmp_path):
     (destination / "demo.py").write_text("changed")
     assert (original / "demo.py").read_text() == "print(1)"
     assert store.copy_to(snapshot["source_id"], tmp_path / "run2").joinpath("demo.py").read_text() == "print(1)"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory rename errors")
+@pytest.mark.parametrize("busy_attempts", [1, 4])
+def test_snapshot_publish_handles_windows_access_denied(tmp_path, monkeypatch, busy_attempts):
+    original = tmp_path / "source"
+    original.mkdir()
+    (original / "demo.py").write_text("print(1)", encoding="utf-8")
+    store = sources.SourceStore(tmp_path / "store")
+    preview = store.preview(original)
+    source_id = preview["preview_id"]
+    target = store.root / source_id
+    rename = Path.rename
+    attempts = []
+
+    def deny_staged_publish(staged, destination):
+        if destination == target:
+            attempts.append(staged)
+            if busy_attempts == 1 and len(attempts) == 1:
+                # This native file handle omits delete sharing until the rename returns.
+                with (staged / "content" / "demo.py").open("rb"):
+                    return rename(staged, destination)
+            if len(attempts) <= busy_attempts:
+                raise OSError(13, "access denied", str(staged), 5)
+        return rename(staged, destination)
+
+    monkeypatch.setattr(Path, "rename", deny_staged_publish)
+    if busy_attempts == 1:
+        snapshot = store.import_source(source_id, preview["manifest_hash"])
+        assert snapshot["manifest_hash"] == preview["manifest_hash"]
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert (target / "content" / "demo.py").is_file()
+    else:
+        with pytest.raises(sources.SourceError) as error:
+            store.import_source(source_id, preview["manifest_hash"])
+        assert error.value.code == "SOURCE_IMPORT_FAILED"
+        assert len(attempts) == 4 and not target.exists()
+        assert not list(store.root.glob(".import-*"))
+        snapshot = store.import_source(source_id, preview["manifest_hash"])
+        assert snapshot["source_id"] == source_id
+
+
+def test_import_refuses_unreadable_existing_destination(tmp_path):
+    original = tmp_path / "source"
+    original.mkdir()
+    (original / "demo.py").write_text("print(1)", encoding="utf-8")
+    store = sources.SourceStore(tmp_path / "store")
+    preview = store.preview(original)
+    target = store.root / preview["preview_id"]
+    target.mkdir(parents=True)
+    with pytest.raises(sources.SourceError) as error:
+        store.import_source(preview["preview_id"], preview["manifest_hash"])
+    assert error.value.code == "SOURCE_PREVIEW_INVALID"
+    assert not list(target.iterdir())
+
+
+def test_import_reuses_snapshot_published_before_preview_lookup(tmp_path, monkeypatch):
+    original = tmp_path / "source"
+    original.mkdir()
+    (original / "demo.py").write_text("print(1)", encoding="utf-8")
+    store = sources.SourceStore(tmp_path / "store")
+    preview = store.preview(original)
+    source_id, manifest_hash = preview["preview_id"], preview["manifest_hash"]
+    lookup = store._existing_snapshot
+    winner = None
+
+    def publish_between_lookups(request_id, request_hash):
+        nonlocal winner
+        current = lookup(request_id, request_hash)
+        with monkeypatch.context() as during_publish:
+            during_publish.setattr(store, "_existing_snapshot", lookup)
+            if current is None and winner is None:
+                winner = store.import_source(source_id, manifest_hash)
+        return current
+
+    monkeypatch.setattr(store, "_existing_snapshot", publish_between_lookups)
+    assert store.import_source(source_id, manifest_hash) == winner
+
+
+def test_import_does_not_create_storage_through_linked_ancestor(tmp_path):
+    original = tmp_path / "source"
+    original.mkdir()
+    (original / "demo.py").write_text("print(1)", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    linked_parent = tmp_path / "linked"
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(linked_parent))
+    else:
+        linked_parent.symlink_to(outside, target_is_directory=True)
+
+    try:
+        store = sources.SourceStore(linked_parent / "new" / "store")
+        preview = store.preview(original)
+        with pytest.raises(sources.SourceError) as error:
+            store.import_source(preview["preview_id"], preview["manifest_hash"])
+        assert error.value.code == "SOURCE_UNSUPPORTED"
+        assert not (outside / "new").exists()
+    finally:
+        if os.name == "nt":
+            linked_parent.rmdir()
+        else:
+            linked_parent.unlink()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory rename errors")
+def test_publish_reports_changed_staging_after_windows_backoff(tmp_path, monkeypatch):
+    original = tmp_path / "source"
+    original.mkdir()
+    (original / "demo.py").write_text("print(1)", encoding="utf-8")
+    store = sources.SourceStore(tmp_path / "store")
+    preview = store.preview(original)
+    source_id, manifest_hash = preview["preview_id"], preview["manifest_hash"]
+    target = store.root / source_id
+    rename = Path.rename
+    blocked = []
+
+    def deny_first_publish(staged, destination):
+        if destination == target and not blocked:
+            blocked.append(staged)
+            raise OSError(13, "access denied", str(staged), 5)
+        return rename(staged, destination)
+
+    def move_staging(_delay):
+        staged, = blocked
+        rename(staged, staged.with_name("displaced"))
+
+    monkeypatch.setattr(Path, "rename", deny_first_publish)
+    monkeypatch.setattr(sources, "sleep", move_staging)
+    with pytest.raises(sources.SourceError) as error:
+        store.import_source(source_id, manifest_hash)
+    assert error.value.code == "SOURCE_CHANGED"
+    assert not target.exists()
+    assert store.import_source(source_id, manifest_hash)["source_id"] == source_id
 
 
 def test_changed_preview_is_refused(tmp_path):

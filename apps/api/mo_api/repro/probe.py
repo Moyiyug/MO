@@ -3,14 +3,18 @@ needed: it only reads versions), never asks the user what it can detect itself."
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
+
+from .sources import SourceError, _local_root, _open_source_file, _reject_link
 
 ALL_CHECKS = ("os", "python", "gpu", "disk", "compilers", "tools", "memory")
 
@@ -31,9 +35,56 @@ def _run(argv: list[str], timeout: float = 8.0) -> str | None:
     return data.decode("utf-8", "replace").strip()
 
 
+def local_python_path(path: Path) -> Path:
+    if not path.is_absolute() or ".." in path.parts or path.as_posix().startswith("//"):
+        raise ValueError("expected a local, absolute Python path")
+    return path
+
+
+def python_binary_identity(path: Path) -> tuple[Path, str]:
+    canonical = local_python_path(local_python_path(path).resolve(strict=True))
+    _local_root(canonical.parent)
+    info = canonical.lstat()
+    _reject_link(info)
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("expected a regular Python executable")
+    with _open_source_file(canonical) as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return canonical, digest
+
+
+def _uv_pythons(which) -> list[Path]:
+    uv = which("uv")
+    if not uv:
+        return []
+    install_dir = _run([uv, "--offline", "--no-config", "python", "dir"], timeout=3)
+    if not install_dir:
+        return []
+    try:
+        root = _local_root(Path(install_dir))
+        candidates = sorted(root.iterdir())
+    except (OSError, SourceError):
+        return []
+    name = re.compile(r"cpython-3\.\d+(?:\.\d+(?:[a-z]+\d+)?)?[+\w-]*-\w+-.+\Z")
+    relative = "python.exe" if os.name == "nt" else "bin/python3"
+    paths = []
+    for directory in candidates:
+        if not name.fullmatch(directory.name):
+            continue
+        path = directory / relative
+        try:
+            if path.resolve(strict=True).is_relative_to(root):
+                paths.append(path)
+        except (OSError, RuntimeError):
+            continue
+        if len(paths) == 24:
+            break
+    return paths
+
+
 def _pythons(which=shutil.which) -> list[dict]:
     names = [*(f"python3.{minor}" for minor in range(15, 7, -1)), "python3", "python"]
-    paths = [sys.executable, *(which(name) for name in names)]
+    paths = [sys.executable, getattr(sys, "_base_executable", sys.executable), *(which(name) for name in names)]
     launcher = which("py") if os.name == "nt" else None
     if launcher:
         listing = _run([launcher, "-0p"]) or ""
@@ -41,11 +92,14 @@ def _pythons(which=shutil.which) -> list[dict]:
             match = re.search(r"([A-Za-z]:[\\/].+?\.exe)\s*$", line, re.I)
             if match:
                 paths.append(match[1])
+    paths.extend(_uv_pythons(which))
     seen: set[str] = set()
     matches = []
-    code = ("import json, platform, sys; "
-            "print(json.dumps({'path':sys.executable, 'version':platform.python_version(),"
-            " 'implementation':platform.python_implementation(), 'arch':platform.machine()}))")
+    code = ("import json, platform, struct, sys, sysconfig; "
+            "print(json.dumps({'path':sys.executable, 'base_path':getattr(sys, '_base_executable', sys.executable),"
+            " 'version':platform.python_version(),"
+            " 'implementation':platform.python_implementation(), 'arch':platform.machine(), 'bits':struct.calcsize('P')*8,"
+            " 'wheel_abi': 'cp%d%d%s' % (*sys.version_info[:2], 't' if sysconfig.get_config_var('Py_GIL_DISABLED') else '')}))")
     for path in paths:
         if not path:
             continue
@@ -54,17 +108,35 @@ def _pythons(which=shutil.which) -> list[dict]:
         if key in seen or "windowsapps" in Path(absolute).as_posix().lower().split("/"):
             continue
         seen.add(key)
-        result = _run([absolute, "-I", "-S", "-c", code], timeout=3)
+        try:
+            canonical, sha256 = python_binary_identity(Path(absolute))
+        except (OSError, RuntimeError, ValueError):
+            continue
+        result = _run([absolute, "-I", "-S", "-c", code], timeout=6 if key in {
+            os.path.normcase(os.path.abspath(sys.executable)),
+            os.path.normcase(os.path.abspath(getattr(sys, "_base_executable", sys.executable))),
+        } else 3)
         if not result:
             continue
         try:
             data = json.loads(result)
         except ValueError:
             continue
-        if (isinstance(data, dict) and isinstance(data.get("version"), str)
+        if not (isinstance(data, dict) and isinstance(data.get("version"), str)
                 and re.fullmatch(r"\d+\.\d+\.\d+(?:[a-z0-9]+)?", data["version"])
                 and isinstance(data.get("path"), str) and Path(data["path"]).is_absolute()):
-            matches.append(data)
+            continue
+        try:
+            if (Path(data["path"]).resolve(strict=True) != canonical
+                    or python_binary_identity(Path(absolute)) != (canonical, sha256)):
+                continue
+            base_path = Path(data["base_path"])
+            base_canonical, base_sha256 = ((canonical, sha256) if base_path == Path(absolute)
+                                          else python_binary_identity(base_path))
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+            continue
+        matches.append({**data, "path": absolute, "canonical_path": str(canonical), "sha256": sha256,
+                        "base_canonical_path": str(base_canonical), "base_sha256": base_sha256})
     return matches
 
 

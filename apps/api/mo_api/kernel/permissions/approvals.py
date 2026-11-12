@@ -61,7 +61,11 @@ class ApprovalService:
         await self.hooks.emit(Event("approval/asked", {
             "approval_id": req.id, "tool": req.tool_name, "call_id": req.call_id,
             "kind": req.kind, "reason": req.reason, "detail": req.detail}, req.session_id))
-        outcome = await self._decide(req, cancel)
+        try:
+            outcome = await self._decide(req, cancel)
+        except asyncio.CancelledError:
+            await self.hooks.emit(Event("approval/decided", {"approval_id": req.id, "outcome": "cancelled"}, req.session_id))
+            raise
         await self.hooks.emit(Event("approval/decided", {
             "approval_id": req.id, "outcome": outcome}, req.session_id))
         return outcome
@@ -77,12 +81,16 @@ class ApprovalService:
                 if cancel is not None:
                     task = asyncio.ensure_future(coro)
                     waiter = asyncio.ensure_future(cancel.wait())
-                    done, _ = await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
-                    waiter.cancel()
-                    if task not in done:
-                        task.cancel()
-                        return "cancelled"
-                    answer = task.result()
+                    try:
+                        done, _ = await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+                        if task not in done:
+                            return "cancelled"
+                        answer = task.result()
+                    finally:
+                        if not task.done():
+                            task.cancel()
+                        waiter.cancel()
+                        await asyncio.gather(task, waiter, return_exceptions=True)
                 else:
                     answer = await coro
             except Exception:  # noqa: BLE001 - throwing answerer fails closed
