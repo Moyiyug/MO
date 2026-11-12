@@ -125,6 +125,7 @@ export interface NotebookGuide {
 }
 
 export type StudioKind = 'study_guide' | 'principles' | 'call_paths' | 'glossary' | 'faq' | 'quiz' | 'practices'
+export type StudioIntent = 'experiment' | 'repository'
 
 export interface CallPathGraph {
   paths: {
@@ -244,6 +245,7 @@ export interface NoteMeta {
   stage?: 'collecting' | 'generating' | 'checking' | 'done' | 'failed'
   stage_label?: string
   focus?: string
+  intent?: StudioIntent | null
   source_count?: number
   quality?: { citations?: number; warning?: string; dropped_refs?: string[] }
   graph?: CallPathGraph

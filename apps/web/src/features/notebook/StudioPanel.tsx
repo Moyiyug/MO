@@ -38,7 +38,7 @@ import { Button } from '@/components/ui/button'
 import { BrandLoader, PhaseText, Skeleton } from '@/components/ui/loading'
 import { Menu } from '@/components/ui/menu'
 import { Textarea } from '@/components/ui/textarea'
-import type { NotebookNote, StudioKind } from '@/types/notebook'
+import type { NotebookNote, StudioIntent, StudioKind } from '@/types/notebook'
 
 import { CallPathView } from './callpath/CallPathView'
 import { GlossaryView } from './GlossaryView'
@@ -155,12 +155,14 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
     if (openTimer.current !== null) window.clearTimeout(openTimer.current)
   }, [])
   const [focus, setFocus] = useState('')
-  const run = (kind: StudioKind, extra?: string) => {
+  const [intent, setIntent] = useState<StudioIntent | ''>('')
+  const run = (kind: StudioKind, extra?: string, selectedIntent?: StudioIntent) => {
     if (runBlocked) return
     // Stay on the Studio home: the tile sweeps and a skeleton row appears; the finished output lands in the list (M8).
-    start.mutate({ notebookId, kind, focus: extra })
+    start.mutate({ notebookId, kind, focus: extra, intent: selectedIntent })
     setCustomizing(null)
     setFocus('')
+    setIntent('')
   }
   const generating = new Map<string, NotebookNote>()
   for (const note of notes) if (note.status === 'generating' && note.kind) generating.set(note.kind, note)
@@ -205,7 +207,10 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
                   aria-label={`定制${item.label}`}
                   aria-expanded={customizing === item.kind}
                   disabled={noSources || active}
-                  onClick={() => setCustomizing(customizing === item.kind ? null : item.kind)}
+                  onClick={() => {
+                    setCustomizing(customizing === item.kind ? null : item.kind)
+                    setIntent('')
+                  }}
                 >
                   <Pencil aria-hidden="true" />
                 </button>
@@ -223,7 +228,7 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
             className="mo-studio-custom"
             onSubmit={(event) => {
               event.preventDefault()
-              run(customizing, focus)
+              run(customizing, focus, intent || undefined)
             }}
           >
             <p className="mo-studio-custom-title">
@@ -236,6 +241,20 @@ function StudioHome({ notebookId, notes, enabledSources, onResearch, onOpenSetti
               placeholder="这一份重点讲什么？例如：只讲训练时的标签分配；面向完全不懂检测的同学"
               onChange={(event) => setFocus(event.target.value)}
             />
+            {customizing === 'study_guide' || customizing === 'principles' ? (
+              <label className="flex items-center gap-2">
+                组织方式
+                <select
+                  className="mo-quiz-input min-w-0"
+                  value={intent}
+                  onChange={(event) => setIntent(event.target.value as StudioIntent | '')}
+                >
+                  <option value="">按来源和方案选择</option>
+                  <option value="experiment">解释实验</option>
+                  <option value="repository">阅读仓库</option>
+                </select>
+              </label>
+            ) : null}
             <div className="mo-studio-custom-foot">
               <button type="button" className="ui-btn ui-btn--link" onClick={onOpenSettings}>修改学习目标</button>
               <span className="flex-1" />
@@ -511,7 +530,7 @@ function NoteViewer({
           label="笔记操作"
           items={[
             ...(editable && !editing ? [{ key: 'edit', label: '编辑内容', icon: <Pencil aria-hidden="true" />, onSelect: () => { setDraft(note.content ?? ''); setEditing(true) } }] : []),
-            ...(note.status === 'failed' && note.kind ? [{ key: 'retry', label: '按当前设置重新生成', icon: <Repeat2 aria-hidden="true" />, disabled: runBlocked, onSelect: () => { if (!runBlocked) start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus }) } }] : []),
+            ...(note.status === 'failed' && note.kind ? [{ key: 'retry', label: '按当前设置重新生成', icon: <Repeat2 aria-hidden="true" />, disabled: runBlocked, onSelect: () => { if (!runBlocked) start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus, intent: note.meta?.intent }) } }] : []),
             {
               key: 'delete',
               label: '删除',
@@ -567,7 +586,7 @@ function NoteViewer({
         {note.status === 'failed' ? (
           <div className="ui-callout ui-callout--danger mo-note-failed" role="alert">
             <p>{note.meta?.error ?? '生成失败，请重试。'}</p>
-            {note.kind ? <Button type="button" size="sm" disabled={runBlocked} onClick={() => { if (!runBlocked) start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus }) }}><Repeat2 aria-hidden="true" />按当前设置重新生成</Button> : null}
+            {note.kind ? <Button type="button" size="sm" disabled={runBlocked} onClick={() => { if (!runBlocked) start.mutate({ notebookId, kind: note.kind!, focus: note.meta?.focus, intent: note.meta?.intent }) }}><Repeat2 aria-hidden="true" />按当前设置重新生成</Button> : null}
           </div>
         ) : null}
         {note.meta?.quality?.warning ? (

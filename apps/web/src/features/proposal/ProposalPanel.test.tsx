@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -87,6 +87,50 @@ describe('ProposalPanel', () => {
     expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('修订有冲突或待确认的条件'))
   })
 
+  it('keeps a conflicting editable draft separate from the structured experiment conditions', () => {
+    const old = base()
+    const scope = '比较 2200 条底库和 1000 条底库两种容量方案'
+    renderPanel(base({
+      stage: 'converge',
+      contract: { ...old.contract, version: 3, research_question: '检索对照', scope: [scope] },
+      gate: { ok: false, reason: '需要确认数据范围', can_force: false },
+      experiment_design: {
+        objective: '检索对照', total_samples: 2460, held_out_samples: 310, disjoint_query_base: true,
+        planned_base_sizes: [2150, 1000], evaluation_goal: 'same_corpus_accuracy',
+        candidate_scope: '各档底库', truth_scope: '各档底库上的精确结果',
+      },
+      experiment_review: { schema_version: 1, design_hash: 'a'.repeat(64), source_binding: 'b'.repeat(64),
+        status: 'needs_information', issues: [{ code: 'COMPARISON_SCOPE_UNKNOWN', field: 'truth_scope',
+          severity: 'question', message: '请确认数据范围。' }], checked_fields: [], unconfirmed_fields: ['truth_scope'] },
+    }))
+
+    const declarations = within(screen.getByRole('region', { name: '结构化实验条件' }))
+    expect(declarations.getByText('2460 条')).toBeInTheDocument()
+    expect(declarations.getByText('310 条')).toBeInTheDocument()
+    expect(declarations.getByText('2460 − 310 = 2150 条')).toBeInTheDocument()
+    expect(declarations.getByText('2150、1000 条')).toBeInTheDocument()
+    expect(declarations.getByText('各档底库上的精确结果')).toBeInTheDocument()
+    expect(screen.getByText('请确认数据范围。')).toBeInTheDocument()
+    const editableDraft = within(screen.getByRole('region', { name: '研究契约草稿' }))
+    expect(editableDraft.getByDisplayValue(scope)).toBeInTheDocument()
+    expect(editableDraft.getByText(/可能与上方结构化实验条件不同/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '下一阶段' })).toBeDisabled()
+  })
+
+  it('shows declared overlap and zero holdout without computing a disjoint capacity', () => {
+    const old = base()
+    renderPanel(base({
+      stage: 'contract', contract: { ...old.contract, research_question: '覆盖实验' },
+      experiment_design: { objective: '覆盖实验', total_samples: 1000, held_out_samples: 0,
+        disjoint_query_base: false, planned_base_sizes: [250, 1000], evaluation_goal: 'corpus_coverage' },
+    }))
+    const declarations = within(screen.getByRole('region', { name: '结构化实验条件' }))
+    expect(declarations.getByText('0 条')).toBeInTheDocument()
+    expect(declarations.getByText('可重叠')).toBeInTheDocument()
+    expect(declarations.getByText('候选覆盖')).toBeInTheDocument()
+    expect(declarations.queryByText(/底库容量上限/)).not.toBeInTheDocument()
+  })
+
   it('knowledge map: a wrong answer shows both answers and sends them to the Agent', async () => {
     const node = { id: 'n1', label: '向量索引', summary: '', prereqs: [], status: 'untested' as const, attempts: 0, last_answer: null,
       question: { stem: 'ANN 是?', options: ['近似最近邻', '人工神经网络'] } }
@@ -140,6 +184,8 @@ describe('ProposalPanel', () => {
     const onAsk = renderPanel(base({ stage: 'converge', gate: { ok: false, reason: '研究问题草案还没写进契约' } }))
     expect(screen.getByTestId('draft-contract')).toHaveTextContent('起草研究契约')
     expect(onAsk).toHaveBeenCalledWith(DRAFT_CONTRACT_ASK)
+    expect(screen.queryByRole('region', { name: '结构化实验条件' })).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '研究契约' })).toBeInTheDocument()
     onAsk.mockClear()
     fireEvent.click(screen.getByTestId('draft-contract'))
     expect(onAsk).toHaveBeenCalledWith(DRAFT_CONTRACT_ASK)

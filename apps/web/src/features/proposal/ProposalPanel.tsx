@@ -9,6 +9,7 @@ import { notebookErrorText, notebookKeys } from '@/api/notebooks'
 import { routePaths } from '@/app/routePaths'
 import { ExperimentReviewPanel } from '@/components/ExperimentReviewPanel'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import type { ExperimentDesign } from '@/types/experimentDesign'
 import type { CheckpointResult, LandscapeLabel, ProposalQuestion, ProposalStage, ProposalView, ResearchContract } from '@/types/proposal'
 
 import { KnowledgeMap } from './KnowledgeMap'
@@ -87,6 +88,13 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
   const pending = busy || action.isPending
   const stageInfo = view.stages.find((s) => s.id === viewing)!
   const isCurrent = viewing === view.stage
+  const design = view.experiment_design
+  const review = view.experiment_review
+  const experimentPending = Boolean(design || review) && review?.status !== 'conditionally_consistent'
+  const experimentDraftNotice = design
+    ? '以下文字可编辑，可能与上方结构化实验条件不同。请先核对待确认的实验条件。'
+    : '以下文字可编辑。实验条件仍待核对。'
+  const draftNotice = experimentPending ? experimentDraftNotice : undefined
   const earlier = STAGE_ORDER.indexOf(viewing) < STAGE_ORDER.indexOf(view.stage)
   const nodes = view.knowledge_map?.nodes ?? []
   const mapEdges = view.knowledge_map?.edges
@@ -137,8 +145,11 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
           <GapsView view={view} onOpenMap={() => setMapOpen(true)} onAsk={onAsk} />
         ) : null}
         {(['converge', 'vet', 'contract'] as ProposalStage[]).includes(viewing) && (
-          <ExperimentReviewPanel review={view.experiment_review} busy={pending} onReview={isCurrent ? () =>
-            onAsk('请核对当前实验设计。根据已有来源修订有冲突或待确认的条件，并写入研究契约。') : undefined} />
+          <>
+            <ExperimentReviewPanel review={review} busy={pending} onReview={isCurrent ? () =>
+              onAsk('请核对当前实验设计。根据已有来源修订有冲突或待确认的条件，并写入研究契约。') : undefined} />
+            {design && <ExperimentDeclarations design={design} />}
+          </>
         )}
         {viewing === 'converge' ? (
           <>
@@ -152,7 +163,8 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
                 icon={<FileSignature aria-hidden="true" />}
               />
             ) : null}
-            <ContractEditor contract={view.contract} busy={pending} compact onSave={(fields) => void run({ type: 'contract', fields })} />
+            <ContractEditor contract={view.contract} busy={pending} compact draftNotice={draftNotice}
+              onSave={(fields) => void run({ type: 'contract', fields })} />
           </>
         ) : null}
         {viewing === 'vet' ? (
@@ -172,7 +184,8 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
                 icon={<FileSignature aria-hidden="true" />}
               />
             ) : null}
-            <ContractEditor contract={view.contract} busy={pending} onSave={(fields) => void run({ type: 'contract', fields })} />
+            <ContractEditor contract={view.contract} busy={pending} draftNotice={draftNotice}
+              onSave={(fields) => void run({ type: 'contract', fields })} />
             <TaskProposals view={view} busy={pending} isCurrent={isCurrent} onAsk={onAsk}
               onDerive={(ids) => void run({ type: 'derive', proposalIds: ids })} />
           </>
@@ -447,6 +460,48 @@ function DirectionsView({ view, busy, isCurrent, onAsk, onChoose, onResolve }: {
   )
 }
 
+const evaluationGoalLabels = {
+  same_corpus_accuracy: '同库准确性',
+  corpus_coverage: '候选覆盖',
+  other: undefined,
+} as const
+
+function ExperimentDeclarations({ design }: { design: ExperimentDesign }) {
+  const {
+    total_samples: total, held_out_samples: heldOut, disjoint_query_base: disjoint,
+    planned_base_sizes: sizes, evaluation_goal: goal, candidate_scope: candidate, truth_scope: truth,
+  } = design
+  let capacity: string | undefined
+  if (disjoint === true && total != null && heldOut != null) {
+    const remaining = total - heldOut
+    capacity = remaining < 0 ? '无可用底库' : `${total} − ${heldOut} = ${remaining} 条`
+  }
+  const entries = [
+    ['数据总量', total != null ? `${total} 条` : undefined],
+    ['查询留出量', heldOut != null ? `${heldOut} 条` : undefined],
+    ['查询与底库', disjoint == null ? undefined : disjoint ? '互斥' : '可重叠'],
+    ['底库容量上限（按声明）', capacity],
+    ['计划底库规模', sizes?.length ? `${sizes.join('、')} 条` : undefined],
+    ['评测目标', goal && evaluationGoalLabels[goal]],
+    ['候选库范围', candidate],
+    ['真值范围', truth],
+  ].filter(([, value]) => value)
+  if (!entries.length) return null
+  return (
+    <section aria-label="结构化实验条件" className="grid gap-2 rounded-xl bg-m3-surface-container-low p-3 text-sm text-m3-on-surface">
+      <h3 className="font-medium">结构化实验条件</h3>
+      <dl className="grid gap-y-2">
+        {entries.map(([label, value]) => (
+          <div key={label} className="grid grid-cols-[minmax(0,9rem)_1fr] gap-x-2">
+            <dt className="text-m3-on-surface-variant">{label}</dt>
+            <dd className="min-w-0 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
 const LIST_FIELDS: { key: keyof ResearchContract; label: string }[] = [
   { key: 'scope', label: '范围' },
   { key: 'inclusion_criteria', label: '纳入标准' },
@@ -464,7 +519,9 @@ function contractDraft(contract: ResearchContract): Record<string, string> {
   }
 }
 
-function ContractEditor({ contract, busy, compact, onSave }: { contract: ResearchContract; busy: boolean; compact?: boolean; onSave: (f: Partial<ResearchContract>) => void }) {
+function ContractEditor({ contract, busy, compact, draftNotice, onSave }: {
+  contract: ResearchContract; busy: boolean; compact?: boolean; draftNotice?: string; onSave: (f: Partial<ResearchContract>) => void
+}) {
   const [draft, setDraft] = useState<Record<string, string>>(() => contractDraft(contract))
   const [seenContract, setSeenContract] = useState(contract)
   if (seenContract !== contract) {
@@ -476,9 +533,11 @@ function ContractEditor({ contract, busy, compact, onSave }: { contract: Researc
     research_question: draft.research_question,
     ...Object.fromEntries(fields.map((f) => [f.key, (draft[f.key] ?? '').split('\n').map((x) => x.trim()).filter(Boolean)])),
   })
+  const title = draftNotice ? '研究契约草稿' : '研究契约'
   return (
-    <section className="mo-pr-section mo-pr-contract" aria-label="研究契约">
-      <h3><FileSignature aria-hidden="true" />研究契约{contract.version ? <small> v{contract.version}</small> : <small> 草稿</small>}</h3>
+    <section className="mo-pr-section mo-pr-contract" aria-label={title}>
+      <h3><FileSignature aria-hidden="true" />{title}{contract.version ? <small> v{contract.version}</small> : !draftNotice && <small> 草稿</small>}</h3>
+      {draftNotice && <p className="text-sm text-m3-on-surface-variant">{draftNotice}</p>}
       <label className="mo-pr-field">
         <span>研究问题</span>
         <textarea rows={3} value={draft.research_question ?? ''} onChange={(e) => setDraft((d) => ({ ...d, research_question: e.target.value }))} />

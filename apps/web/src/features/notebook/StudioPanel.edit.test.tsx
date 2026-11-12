@@ -7,10 +7,10 @@ import type { NotebookNote } from '@/types/notebook'
 import { StudioPanel } from './StudioPanel'
 import type { ChunkIndex } from './useChunkIndex'
 
-const { updateMutate } = vi.hoisted(() => ({ updateMutate: vi.fn() }))
+const { startMutate, updateMutate } = vi.hoisted(() => ({ startMutate: vi.fn(), updateMutate: vi.fn() }))
 
 vi.mock('@/api/notebooks', () => ({
-  useStartStudio: () => ({ mutate: vi.fn(), isPending: false, variables: undefined }),
+  useStartStudio: () => ({ mutate: startMutate, isPending: false, variables: undefined }),
   useCreateNote: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteNote: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateNote: () => ({ mutate: updateMutate, isPending: false, isError: false, error: null }),
@@ -50,6 +50,16 @@ function renderPanel(openNoteId: string | null, setOpenNoteId = vi.fn(), notes =
 }
 
 describe('studio note content editing', () => {
+  it('sends an explicit experiment intent from Studio customization', async () => {
+    const user = userEvent.setup()
+    startMutate.mockClear()
+    renderPanel(null)
+    await user.click(screen.getByRole('button', { name: '定制学习指南' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: '组织方式' }), 'experiment')
+    await user.click(screen.getByRole('button', { name: /^生成$/ }))
+    expect(startMutate).toHaveBeenCalledWith({ notebookId: 'nb', kind: 'study_guide', focus: '', intent: 'experiment' })
+  })
+
   it('opens an empty manual note straight in the editor and saves the content', async () => {
     const user = userEvent.setup()
     updateMutate.mockClear()

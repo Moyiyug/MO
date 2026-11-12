@@ -14,6 +14,7 @@ import type {
   NotebookSourceFile,
   RepoOption,
   RepoTree,
+  StudioIntent,
   StudioKind,
   NotebookPage,
   NotebookSource,
@@ -221,8 +222,8 @@ export function useNoteCallGraph(notebookId: string | undefined, note: NotebookN
 export function useStartStudio() {
   const invalidate = useInvalidateNotebook()
   return useMutation({
-    mutationFn: ({ notebookId, kind, focus }: { notebookId: string; kind: StudioKind; focus?: string }) =>
-      api<NotebookNote>(`${nb(notebookId)}/studio`, { method: 'POST', body: JSON.stringify({ kind, focus: focus || null }) }, 202),
+    mutationFn: ({ notebookId, kind, focus, intent }: { notebookId: string; kind: StudioKind; focus?: string; intent?: StudioIntent | null }) =>
+      api<NotebookNote>(`${nb(notebookId)}/studio`, { method: 'POST', body: JSON.stringify({ kind, focus: focus || null, intent }) }, 202),
     onSuccess: (_d, { notebookId }) => invalidate(notebookId),
   })
 }
