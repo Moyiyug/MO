@@ -83,6 +83,11 @@ async def _stage(ctx: ToolContext, a: StageArgs) -> dict:
     out: dict[str, Any] = {"stage": a.stage, "stage_zh": STAGE_ZH[a.stage], "visited": run.flow.visited}
     if skills:
         out["skills"] = {name: skill_text(name) for name in skills}
+    if a.stage in {"experiment", "compare", "report"} and getattr(run, "verification_target", None):
+        verified = await asyncio.to_thread(evaluate_target, run)
+        if verified["target_verified"]:
+            out["verified_target"] = verified
+            out["next_action"] = "固定目标已验证。复用这一步的证据生成 repro_report，不重复执行固定命令。"
     return out
 
 
@@ -109,6 +114,10 @@ async def _env_probe(ctx: ToolContext, a: ProbeArgs) -> dict:
     run = ctx.services.get("repro_run")
     if run is not None:
         run.on_probe(out)
+    if "trusted_uv_aliases" in out:
+        return {"uv_alias_instruction": "如用户要求已有 uv 别名，选用 trusted_uv_aliases 中的绝对路径，"
+                "原样提交 venv_argv 到 run_and_verify 并单独审批。uv python list 的版本键不能代替主机别名。"
+                "列表为空时说明未探测到可信别名。", **out}
     return out
 
 
@@ -747,6 +756,7 @@ def repro_tools() -> list[ToolSpec]:
                  concurrent=False),
         ToolSpec("load_skill", "Load an extra skill by name when needed: " + ", ".join(SKILLS), SkillArgs, _load_skill, "read"),
         ToolSpec("env_probe", "Read-only host facts: OS, python versions, GPU/CUDA, disk, memory, compilers, tools. "
+                 "On Windows, trusted_uv_aliases gives exact host paths and offline venv argv for separate approval. "
                  "Never ask the user what this can detect.", ProbeArgs, _env_probe, "read", timeout_s=60),
         ToolSpec("repo_plan", "Static read of README + dependency files: commands, entrypoints, python/GPU requirements, "
                  "data/weight URLs, Windows risks, open questions.", PlanArgs, _repo_plan, "read"),

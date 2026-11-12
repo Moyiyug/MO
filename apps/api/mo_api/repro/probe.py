@@ -17,6 +17,7 @@ from pathlib import Path
 from .sources import SourceError, _local_root, _open_source_file, _reject_link
 
 ALL_CHECKS = ("os", "python", "gpu", "disk", "compilers", "tools", "memory")
+_UV_WINDOWS_ALIAS = re.compile(r"cpython-(3\.\d+)(t|\+\w+)?(-windows-\w+-\w+)\Z")
 
 
 def _run(argv: list[str], timeout: float = 8.0) -> str | None:
@@ -82,7 +83,23 @@ def _uv_pythons(which) -> list[Path]:
     return paths
 
 
-def _pythons(which=shutil.which) -> list[dict]:
+def _uv_alias_record(path: Path, canonical: Path, version: str, sha256: str) -> dict | None:
+    match = _UV_WINDOWS_ALIAS.fullmatch(path.parent.name)
+    if (match is None or match[1] != version.rsplit(".", 1)[0] or canonical.parent.parent != path.parent.parent
+            or canonical.parent.name != f"cpython-{version}{match[2] or ''}{match[3]}"
+            or canonical.name.casefold() != "python.exe"):
+        return None
+    try:
+        if not path.parent.is_junction() or path.parent.resolve(strict=True) != canonical.parent:
+            return None
+    except (OSError, RuntimeError):
+        return None
+    return {"path": str(path), "canonical_path": str(canonical), "version": version, "sha256": sha256,
+            "venv_argv": ["uv", "--offline", "--no-config", "venv", "--no-python-downloads",
+                          "--python", str(path), ".venv"]}
+
+
+def _pythons(which=shutil.which) -> tuple[list[dict], list[dict]]:
     names = [*(f"python3.{minor}" for minor in range(15, 7, -1)), "python3", "python"]
     paths = [sys.executable, getattr(sys, "_base_executable", sys.executable), *(which(name) for name in names)]
     launcher = which("py") if os.name == "nt" else None
@@ -92,9 +109,12 @@ def _pythons(which=shutil.which) -> list[dict]:
             match = re.search(r"([A-Za-z]:[\\/].+?\.exe)\s*$", line, re.I)
             if match:
                 paths.append(match[1])
-    paths.extend(_uv_pythons(which))
+    uv_paths = _uv_pythons(which)
+    paths.extend(uv_paths)
+    uv_candidates = set(uv_paths)
     seen: set[str] = set()
     matches = []
+    aliases = []
     code = ("import json, platform, struct, sys, sysconfig; "
             "print(json.dumps({'path':sys.executable, 'base_path':getattr(sys, '_base_executable', sys.executable),"
             " 'version':platform.python_version(),"
@@ -137,7 +157,11 @@ def _pythons(which=shutil.which) -> list[dict]:
             continue
         matches.append({**data, "path": absolute, "canonical_path": str(canonical), "sha256": sha256,
                         "base_canonical_path": str(base_canonical), "base_sha256": base_sha256})
-    return matches
+        if (os.name == "nt" and Path(absolute) in uv_candidates and data.get("implementation") == "CPython"
+                and base_canonical == canonical and base_sha256 == sha256):
+            if alias := _uv_alias_record(Path(absolute), canonical, data["version"], sha256):
+                aliases.append(alias)
+    return matches, aliases
 
 
 def _gpu(which=shutil.which) -> list[dict]:
@@ -200,7 +224,10 @@ def probe(workspace: str | None, checks: list[str] | None = None, which=shutil.w
                      "venv_python": r".venv\Scripts\python.exe" if is_win else ".venv/bin/python",
                      "cpu_count": os.cpu_count()}
     if "python" in want:
-        out["python"] = _pythons(which)
+        interpreters, aliases = _pythons(which)
+        if is_win:
+            out["trusted_uv_aliases"] = aliases
+        out["python"] = interpreters
     if "gpu" in want:
         gpus = _gpu(which)
         out["gpu"] = gpus

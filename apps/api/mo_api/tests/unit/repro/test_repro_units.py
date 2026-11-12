@@ -107,6 +107,90 @@ def test_flow_diagnose_mode_never_executes():
     assert f.judge("reproduced")[0] == "diagnosed"
 
 
+def test_approved_fixed_target_intake_reuses_plan_and_verified_observation(tmp_path):
+    from mo_api.repro.service import ReproRun, ReproService
+
+    target = {"argv": ["python", "target.py"], "cwd": "."}
+    run = ReproRun("run", "project", "fixed", "", None, "", tmp_path, status="running",
+                   verification_target=target, plan={"version": 1, "target": target})
+    run.flow.enter("plan")
+
+    prompt = ReproService()._intake_message(run)
+
+    assert "请从 repro_stage('probe') 开始" in prompt
+    assert "无需重新编写计划" in prompt
+    assert "复用该次观测" in prompt and "不重复执行固定命令" in prompt
+    assert "新增命令、安装、下载仍需单独确认" in prompt
+
+
+def test_revised_venv_plan_starts_after_the_server_environment_check(tmp_path):
+    from mo_api.repro.service import ReproRun, ReproService
+
+    target = {"argv": [".venv/Scripts/python.exe", "target.py"], "cwd": "."}
+    plan = {"version": 2, "target": target, "environment": {"workspace_venv": {"manifest_hash": "a" * 64}}}
+    run = ReproRun("run", "project", "fixed", "", None, "", tmp_path, status="running",
+                   verification_target=target, plan=plan)
+    run.flow.enter("plan")
+
+    prompt = ReproService()._intake_message(run)
+
+    assert "请从 repro_stage('setup') 开始" in prompt
+    assert "已绑定工作区虚拟环境" in prompt
+    assert "不再探测或创建环境" in prompt
+    assert "复用该次观测" in prompt
+
+
+def test_recovered_fixed_target_keeps_previous_commands_as_history(tmp_path):
+    from mo_api.repro.service import ReproRun, ReproService
+
+    target = {"argv": ["python", "target.py"], "cwd": "."}
+    old_notes = "版本 1 曾要求先安装依赖"
+    plan = {"version": 2, "target": target, "environment": {}, "recovery": {"previous_status": "cancelled"},
+            "notes": old_notes}
+    run = ReproRun("run", "project", "fixed", "", None, old_notes, tmp_path,
+                   status="running", verification_target=target, plan=plan)
+    run.flow.enter("plan")
+
+    prompt = ReproService()._intake_message(run)
+
+    assert "前次尝试的说明仅供理解历史" in prompt
+    assert f"前次尝试的历史说明：\n{old_notes}" in prompt
+    assert prompt.count(old_notes) == 1
+    assert "请从 repro_stage('setup') 开始" in prompt
+    assert "新版计划未要求环境准备时，直接验证固定目标" in prompt
+    assert "不要重放已取消或状态未知的命令" in prompt
+
+
+async def test_experiment_stage_points_to_intact_fixed_target_evidence(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mo_api.repro import tools
+    from mo_api.repro.service import ReproRun
+    from mo_api.repro.verification import save_logs, snapshot_sources
+
+    (tmp_path / "target.py").write_text("print('ok')\n", encoding="utf-8")
+    target = {"kind": "test_suite", "description": "Run the approved smoke target", "stdout_regex": "^ok$",
+              "source_ref": "target.py", "source_files": ["target.py"], "argv": ["python", "target.py"]}
+    run = ReproRun("run", "project", "fixed", "", None, "", tmp_path, verification_target=target)
+    monkeypatch.setattr(run, "_db_run", lambda: None)
+    for stage in ("plan", "probe", "setup", "smoke"):
+        run.flow.enter(stage)
+    run.target_source_hashes = snapshot_sources(run)
+    logs = save_logs(tmp_path, "verified-step", {"stdout": "ok\n", "stderr": ""})
+    run.flow.record(Evidence("smoke", "python target.py", 0, True, step_id="verified-step",
+                             logs=logs, target_checks={"target:sources": True}))
+    ctx = SimpleNamespace(services={"repro_run": run})
+
+    result = await tools._stage(ctx, tools.StageArgs(stage="experiment"))
+    assert result["verified_target"]["step_id"] == "verified-step"
+    assert "repro_report" in result["next_action"]
+    assert "不重复执行" in result["next_action"]
+
+    (tmp_path / logs["stdout"]["path"]).write_text("changed\n", encoding="utf-8")
+    stale = await tools._stage(ctx, tools.StageArgs(stage="compare"))
+    assert "verified_target" not in stale
+
+
 def test_numbers_and_compare(repo):
     claims = compare.readme_numbers(repo, "accuracy ours")
     vals = {(c["metric"], c["value"]) for c in claims}

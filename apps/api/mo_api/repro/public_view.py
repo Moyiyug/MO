@@ -71,6 +71,10 @@ def _question(data: dict) -> dict:
 
 def public_run_summary(data: dict) -> dict:
     view = _safe_strings(data, ("title", "error", "summary", "last_text", "report_md"))
+    for key in ("env", "preflight"):
+        facts = view.get(key)
+        if isinstance(facts, dict) and "trusted_uv_aliases" in facts:
+            view[key] = {name: value for name, value in facts.items() if name != "trusted_uv_aliases"}
     if "pending_questions" in view:
         view["pending_questions"] = [_question(question) for question in view["pending_questions"]]
     return view

@@ -1378,29 +1378,56 @@ class ReproService:
         gi.write_text("*\n", encoding="utf-8")
 
     def _intake_message(self, run: ReproRun) -> str:
+        plan = run.plan or {}
+        fixed_plan = bool(plan and run.verification_target and run.mode == "reproduce")
+        fixed_venv = fixed_plan and bool((plan.get("environment") or {}).get("workspace_venv"))
+        fixed_recovery = fixed_plan and bool(plan.get("recovery"))
         parts = [f"复现任务：{run.title}", f"仓库：{run.repo_url}（已克隆到工作区根目录）",
                  f"论文：{run.paper_ref or '未提供'}", f"模式：{'只诊断不执行' if run.mode == 'diagnose' else '复现'}",
                  f"本机系统：{run.flow.os_name}"]
+        if fixed_recovery:
+            parts.append("这是重新批准的恢复计划。前次尝试的说明仅供理解历史。"
+                         "不要重放已取消或状态未知的命令。新版计划未要求环境准备时，直接验证固定目标。")
         if run.notes.strip():
-            parts.append("用户说明：\n" + run.notes.strip())
+            notes_label = "前次尝试的历史说明：\n" if fixed_recovery else "用户说明：\n"
+            parts.append(notes_label + run.notes.strip())
         if run.verification_target:
-            parts.append("调用方已固定验收目标（不可修改来源/命令/容差；experiment 阶段执行并验证）：\n" +
+            parts.append("调用方已固定验收目标（不可修改来源、命令和容差）：\n" +
                          json.dumps(run.verification_target, ensure_ascii=False))
         else:
             parts.append("尚未固定验收目标。执行成功只能支持局部验证，不能报告 reproduced。")
         parts.append("优先用 run_and_verify 的 argv（程序和逐个参数）及 cwd，避免跨平台 shell 引号问题。"
                      "compare_results 仅使用 run_and_verify 返回的实测 observation_id，手填 ours 不作为证据。")
-        if run.plan:
-            parts.append("服务端已完成环境预检。以下计划已批准，请严格遵守其验收目标、解释器和工作目录。"
+        if plan:
+            if fixed_venv:
+                environment_guidance = ("已绑定工作区虚拟环境，服务端已重新核对解释器和依赖。"
+                                        "请直接验证固定目标，不再探测或创建环境。")
+            elif fixed_recovery:
+                environment_guidance = ("只在新版计划或固定目标的实际结果显示需要时，才采用准备阶段技能里的环境操作。"
+                                        "新增操作须核对当前条件并申请单次审批。")
+            else:
+                environment_guidance = (
+                    "如果已批准安装依赖，用已预检的 Python 在工作区创建普通文件形式的 .venv（venv --copies）。"
+                    "安装完成后，请提示用户修订并批准环境计划，受控验证依赖导入和版本后再验收固定目标。"
+                    "安装故障按服务端返回的恢复选项处理，换索引或改依赖需修订计划。"
+                )
+            execution_plan = {key: value for key, value in plan.items() if key != "notes"} if fixed_recovery else plan
+            parts.append("服务端已完成环境预检。以下是批准计划的执行字段，请严格遵守验收目标、解释器和工作目录。"
                          "有固定目标时，直接以 run_and_verify 提交已批准的完整 argv 和 cwd。"
                          "本计划已核对的解释器和依赖证据可沿用。来源、环境或相关命令改变时需重新验证。"
-                         "查看文件和目录使用 read、grep、glob。"
-                         "如果已批准安装依赖，用已预检的 Python 在工作区创建普通文件形式的 .venv（venv --copies）。"
-                         "安装完成后，请提示用户修订并批准环境计划，受控验证依赖导入和版本后再验收固定目标。"
-                         "安装故障按服务端返回的恢复选项处理，换索引或改依赖需修订计划。"
+                         "查看文件和目录使用 read、grep、glob。" + environment_guidance +
                          "新增命令、安装、下载仍需单独确认。无固定验收目标时，仅做探索性诊断及局部验证。\n"
-                         + json.dumps(run.plan, ensure_ascii=False))
-        parts.append("请从 repro_stage('plan') 开始。")
+                         + json.dumps(execution_plan, ensure_ascii=False))
+        if fixed_plan:
+            parts.append("复用服务端已核对的解释器和源文件。请跳过重复的版本检查、哈希计算和目录列表。")
+            if fixed_venv or fixed_recovery:
+                parts.append("请从 repro_stage('setup') 开始。用已批准的完整 argv 和 cwd 验证固定目标。")
+            else:
+                parts.append("请从 repro_stage('probe') 开始。批准计划已经包含来源和验收条件，无需重新编写计划或重复列目录、算哈希。"
+                             "按用户说明完成需要审批的环境准备。环境满足条件后，用已批准的完整 argv 和 cwd 验证固定目标。")
+            parts.append("在 setup、smoke 或 experiment 中验证通过后，复用该次观测完成后续阶段和报告，不重复执行固定命令。")
+        else:
+            parts.append("请从 repro_stage('plan') 开始。")
         return "\n".join(parts)
 
     def _observe(self, run: ReproRun, ev: Event) -> None:
