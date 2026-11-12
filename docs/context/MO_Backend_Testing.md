@@ -8,16 +8,20 @@
 
 ## 1. 命令与收集范围
 
-仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`）。按需逐级扩大范围。**CI 分钟已用完**，`.github/workflows/ci.yml` 仍在，但推送后不能指望它把关，所以快速层和全量都要在本地跑：
+仓库根运行（Windows 用 `apps/api/.venv/Scripts/python.exe`，Linux/macOS 用 `apps/api/.venv/bin/python`）。本地根据改动风险和验收要求选择一个足够的后端回归范围。
 
 | 级别 | 何时 | 命令 | 说明 |
 |---|---|---|---|
-| 0 | 每一步 | `python -m pytest -q -p no:cacheprovider <任务点名的测试文件或 ::用例>` | 少于约 50 个用例时串行（不加 `-n`）；多于时最多 `-n 2` |
-| 1 | 每次提交前 | `python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2` | 仓库根、不带路径；也可串行 |
-| 2 | 仅触发时，每任务最多一次 | `python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2` | `-n` 最多 4；触发条件见下 |
-| 全量 | 合并到 master 前，或负责人要求时 | `python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto` | 与 CI `backend-full` 相同 |
+| 0 | 影响范围明确 | `python -m pytest -q -m "not live_model" -p no:cacheprovider <对应测试文件或 ::用例>` | 少于约 50 个用例时串行（不加 `-n`），多于时最多 `-n 2` |
+| 1 | 影响范围分散，且已有可用 testmon 数据 | `python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2` | 仓库根、不带路径，也可串行 |
+| 2 | 共享基础设施改动、影响范围大或任务要求 | `python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 2` | `-n` 最多 4，另核对受影响的慢用例 |
+| 全量 | 合并到 master 前，或负责人要求时 | `python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto` | 包含慢用例，与 CI `backend-full` 同范围 |
 
-第 2 级触发条件：改了 `tests/conftest.py`、`pytest.ini`、持久化模型/`storage/tables.py`、数据库或迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py`；第 1 级 testmon 选中 >300 例；任务验收明确要求。
+已知会触发第 2 级时直接选它，省去第 1 级的重复执行。典型触发包括 `tests/conftest.py`、`pytest.ini`、持久化模型/`storage/tables.py`、数据库或迁移、`adapters/model_gateway/`、`services/execution_service.py`、`services/state_machine.py`、`config.py` 等共享设施变更，预计影响超过 300 个用例，或任务验收明确要求。第 2 级会排除 `slow`，要另外点名运行受影响的慢用例。已知需要全量且尚无相关结果时，直接运行全量即可。
+
+提交和合并可以引用同一受测代码、测试输入和相关环境的通过记录，前提是记录覆盖当前所需范围。交接记录应包含受测版本或快照、命令、依赖与离线环境，以及结果和覆盖范围。扩大范围时依据已有用例结果补齐缺项。如果现有记录无法确认覆盖，选择所需范围并说明原因。
+
+每次 CI 工作流运行只由 `backend-full` 执行一次后端全量离线回归。`backend-fast` 保留原检查名供分支保护使用，等待全量并转发其结果。PR 和 `master` 推送仍各自触发工作流，各次运行独立验收实际检出的版本。
 
 **已知存量失败**（2026-10-22 在 master `6ffa94f` 和关注视角分支上各跑同一组命令。两边失败名单相同，交接时只允许这些）：
 
@@ -81,6 +85,8 @@ apps/api/.venv/Scripts/python.exe -m pytest apps/api/mo_api/tests/unit/test_repo
 ## 2. 离线隔离与 fixture
 
 `apps/api/mo_api/tests/conftest.py` 提供临时 SQLite engine、Plan SQLite saver、Execute MemorySaver、API client，并替换模型、RepoDiscovery、摄取、PaperQA/Web Research、向量化等依赖。API 测试通过 ASGITransport 访问实际 routes/services，外围模型/网络使用 fake。
+
+实验问句分类和实验条件校验两个模块使用 `pure_unit` 标记。标记用例省略 SQLite 建表及执行图初始化，仍应用现有离线替身。显式依赖 `engine`、`plan_graph` 或 `execute_graph` 的标记用例会在收集时失败，尝试走数据库连接或工作流入口也会被拦截。
 
 注意真实边界：
 

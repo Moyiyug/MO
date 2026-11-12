@@ -57,7 +57,7 @@
 ## 3. 必守约定
 
 - **不入库**：`.env`、key/token、`runtime/`（数据库、checkpoint、索引、仓库快照、`runtime/secrets/`）、`*.db*`、`.testmondata`、日志。CI 的 `hygiene` job 也会检查。
-- **测试在本地跑**：CI 分钟已用完，推送不能指望 CI 把关。提交前按 §4 在本地跑相关测试，结果写进交接说明。
+- **测试在本地跑**：提交前按 §4 选择能满足本次验收的后端回归范围，结果写进交接说明。
 - **UI 风格**：除 `/welcome` 外，全站统一使用 Google Material 3 + NotebookLM 风格，品牌主色是钴蓝 `#2F4FD0`。只用 `styles/m3.css` 的 `--m3-*` 令牌和 `index.css` 的 `m3-*` Tailwind 工具类，不再新增旧 `--mo-*`/`--ui-*` 令牌、左侧色条、蓝图装饰或深色卡片。规则见 MO_Frontend §2。
 - **缓存前缀稳定**：DeepSeek 前缀缓存要求请求开头逐字节相同。改 prompt 前先读 MO_Tech §6，新增的可变内容（视角、偏好、本轮检索片段）追加在末尾，不插到共享前缀里。`REPORT_SHARED_PREFIX` 默认开启，用户明确要求优先保证命中率。
 - **计划生成幂等**：任何新入口都通过 `PlanService.generate`（同步）或 `ensure_generation`（后台、幂等）触发，不要直接跑计划图。同一任务同时只能有一次运行，已有计划不会被 ensure 重新生成。
@@ -76,16 +76,16 @@ apps/api/.venv/bin/python -m uvicorn mo_api.main:app --reload --reload-dir apps/
 cd apps/web && npm ci && npm run dev
 ```
 
-后端测试分级（细节见 `MO_Backend_Testing.md` §1）：
+后端按改动和验收要求选择一个足够的回归范围。相同受测代码、测试输入和相关环境已有通过记录，且覆盖本次所需用例时，提交或合并时直接引用记录。需要扩大范围时补跑缺少的用例，包括受影响的慢用例。详细规则见 `MO_Backend_Testing.md` §1。
 
 ```bash
-# 第 0 级：每一步只跑点名的文件或用例（少量用例时串行）
-apps/api/.venv/bin/python -m pytest -q -p no:cacheprovider apps/api/mo_api/tests/unit/test_xxx.py
-# 第 1 级：提交前用 testmon 选受影响用例（仓库根运行、不带路径）
+# 第 0 级：改动范围明确时跑对应文件或用例（少量用例时串行）
+apps/api/.venv/bin/python -m pytest -q -m "not live_model" -p no:cacheprovider apps/api/mo_api/tests/unit/test_xxx.py
+# 第 1 级：改动影响分散且已有 testmon 数据时，选受影响用例（仓库根运行、不带路径）
 apps/api/.venv/bin/python -m pytest -q --testmon --testmon-forceselect -m "not live_model" -n 2
-# 第 2 级：快速层；改了共享基础设施、testmon 选中超过 300 例或任务要求时跑
+# 第 2 级：改了共享基础设施、预计影响超过 300 例或任务要求时，直接选快速层
 apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n 4
-# 全量（含 slow）：合并到 master 前或负责人要求时跑
+# 全量（含 slow）：合并到 master 前或负责人要求时，需要有全量通过记录
 apps/api/.venv/bin/python -m pytest -q -ra -m "not live_model" -p no:cacheprovider -n auto
 ```
 
@@ -111,6 +111,6 @@ npm run build            # tsc -b && vite build
 ## 5. 完成说明与交接
 
 - 列出改动及对应的 PRD ID，不改无关文件，不回滚用户的改动。
-- 写明实际执行的命令，以及通过、失败、跳过的范围（存量失败单列）。不要拿旧测试数充当本次证据。
+- 写明实际执行的命令，以及通过、失败、跳过的范围（存量失败单列）。复用验证时给出与本次受测内容和环境一致的原始记录。
 - 当前架构或行为的变化写进对应 context；历史设计、prompt 保持原样。
 - 不向上游仓库提 PR；不 force push；合并到 master 前先征得负责人同意。

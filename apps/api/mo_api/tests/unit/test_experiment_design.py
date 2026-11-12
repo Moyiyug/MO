@@ -2,6 +2,9 @@ import pytest
 from pydantic import ValidationError
 
 
+pytestmark = pytest.mark.pure_unit
+
+
 @pytest.mark.parametrize(("values", "expected"), [
     ({"total_samples": 1797, "held_out_samples": 200, "disjoint_query_base": True,
       "planned_base_sizes": [200, 500, 1800]}, {"SAMPLE_CAPACITY_EXCEEDED"}),

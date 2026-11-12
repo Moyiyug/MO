@@ -26,33 +26,29 @@ jobs:
           fi
 
   backend-fast:
+    # Preserve the check name for branch protection. One backend job runs pytest.
+    needs: backend-full
+    if: ${{ always() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      PYTHONUTF8: "1"
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-          cache-dependency-glob: |
-            apps/api/requirements.txt
-            apps/api/constraints.txt
-      - name: Install locked dependencies
-        run: |
-          uv venv apps/api/.venv --python "$(which python)"
-          uv pip install --python apps/api/.venv/bin/python -r apps/api/requirements.txt -c apps/api/constraints.txt
-      - name: Fast layer (not slow, not live_model)
-        run: apps/api/.venv/bin/python -m pytest -q -ra -m "not slow and not live_model" -p no:cacheprovider -n auto
+      - name: Report offline backend result
+        env:
+          BACKEND_RESULT: ${{ needs.backend-full.result }}
+        run: test "$BACKEND_RESULT" = success
 
   backend-full:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       PYTHONUTF8: "1"
+      PYTHON_DOTENV_DISABLED: "1"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      MO_PAPER_SEMANTIC: "0"
+      MO_PAPER_TREE: "0"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      ANONYMIZED_TELEMETRY: "false"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

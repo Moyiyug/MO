@@ -3,6 +3,9 @@ from __future__ import annotations
 import pytest
 
 
+pytestmark = pytest.mark.pure_unit
+
+
 @pytest.mark.parametrize(("question", "source_context"), [
     ("按这份记录，把两组观察值的比率和差值算出来。", ""),
     ("Work out the observed failure fraction from the counts in my note.", ""),

@@ -23,6 +23,10 @@ from mo_api.workflows.graph import build_plan_graph
 from mo_api.workflows.execute_graph import build_execute_graph, reset_execute_graph_cache, set_execute_graph
 
 
+def _reject_pure_unit_infrastructure(*_args, **_kwargs):
+    pytest.fail("pure_unit tests cannot access databases or workflows", pytrace=False)
+
+
 def _code_understanding_payload(content: str) -> str:
     """Legacy object schema, or one repositories array when the prompt is v2."""
     if '"repositories"' in content and "\n## repo " in content:
@@ -119,7 +123,7 @@ def _isolate_network_trust_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def plan_generation_registry(tmp_path, monkeypatch):
+def plan_generation_registry(tmp_path, monkeypatch, request):
     """Background plan runs (Agent create_task / plan page ensure) end inside their test, and
     a PlanService built without a graph never touches the runtime checkpoint DB."""
     from mo_api.services.plan_generation import get_plan_generation_registry
@@ -129,7 +133,11 @@ def plan_generation_registry(tmp_path, monkeypatch):
     built: dict[str, object] = {}
     conns: list[sqlite3.Connection] = []
 
+    pure_unit = request.node.get_closest_marker("pure_unit") is not None
+
     def _isolated_plan_graph():
+        if pure_unit:
+            _reject_pure_unit_infrastructure()
         if "graph" not in built:
             conn = sqlite3.connect(str(tmp_path / "plan-checkpoints-auto.db"), check_same_thread=False)
             conns.append(conn)
@@ -139,6 +147,9 @@ def plan_generation_registry(tmp_path, monkeypatch):
         return built["graph"]
 
     monkeypatch.setattr("mo_api.services.plan_service.get_plan_graph", _isolated_plan_graph)
+    if pure_unit:
+        monkeypatch.setattr("mo_api.workflows.graph.get_plan_graph", _reject_pure_unit_infrastructure)
+        monkeypatch.setattr("mo_api.routers.plans.get_plan_graph", _reject_pure_unit_infrastructure)
     yield registry
     registry.wait_all(30)
     registry.clear()
@@ -147,9 +158,14 @@ def plan_generation_registry(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def execute_graph_patch(execute_graph):
-    """所有测试使用隔离 ExecuteGraph。"""
-    yield execute_graph
+def execute_graph_patch(request, monkeypatch):
+    """只在需要工作流的测试环境中建立隔离 ExecuteGraph。"""
+    if request.node.get_closest_marker("pure_unit") is not None:
+        monkeypatch.setattr("mo_api.workflows.execute_graph.get_execute_graph", _reject_pure_unit_infrastructure)
+        monkeypatch.setattr("mo_api.workflows.execute_graph.ensure_execute_graph", _reject_pure_unit_infrastructure)
+        monkeypatch.setattr("mo_api.services.execution_service.ensure_execute_graph", _reject_pure_unit_infrastructure)
+        return
+    return request.getfixturevalue("execute_graph")
 
 
 @pytest.fixture(autouse=True)
@@ -539,7 +555,18 @@ def fake_repo_vector_embedding(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def patch_get_engine(engine, monkeypatch):
+def patch_get_engine(request, monkeypatch):
+    if request.node.get_closest_marker("pure_unit") is not None:
+        monkeypatch.setattr("mo_api.storage.db.get_engine", _reject_pure_unit_infrastructure)
+        monkeypatch.setattr("mo_api.storage.db.create_engine", _reject_pure_unit_infrastructure)
+        monkeypatch.setattr("mo_api.services.event_bus.get_engine", _reject_pure_unit_infrastructure)
+        monkeypatch.setattr("mo_api.services.execution_service.get_engine", _reject_pure_unit_infrastructure)
+        monkeypatch.setattr(sqlite3, "connect", _reject_pure_unit_infrastructure)
+        monkeypatch.setattr(sqlite3.dbapi2, "connect", _reject_pure_unit_infrastructure)
+        yield
+        return
+
+    engine = request.getfixturevalue("engine")
     from mo_api.services.conversation_service import reset_conversation_service_cache
     from mo_api.services.event_bus import reset_event_bus_cache
     from mo_api.services.execution_service import reset_execution_service_cache
@@ -630,6 +657,11 @@ def pytest_collection_modifyitems(config, items):
         layer = rel.split("/", 1)[0]
         if layer in {"unit", "integration"}:
             item.add_marker(getattr(pytest.mark, layer))
+        if item.get_closest_marker("pure_unit") is not None:
+            heavy_fixtures = {"engine", "plan_graph", "execute_graph"}.intersection(item.fixturenames)
+            if heavy_fixtures:
+                names = ", ".join(sorted(heavy_fixtures))
+                raise pytest.UsageError(f"{item.nodeid}: pure_unit cannot use {names}")
         node = f"{rel}::{item.name}"
         base = f"{rel}::{item.originalname}" if getattr(item, "originalname", None) else node
         if node in slow_ids or base in slow_ids:
