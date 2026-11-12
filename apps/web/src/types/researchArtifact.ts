@@ -1,3 +1,4 @@
+import type { ExperimentDesign, ExperimentReview } from './experimentDesign'
 import type { ReportClaim } from './report'
 
 export const ARTIFACT_TYPES = [
@@ -182,6 +183,8 @@ export interface ExperimentPlanPayload {
   falsification_criteria: string[]
   expected_outputs: string[]
   execution_risks: string[]
+  experiment_design?: ExperimentDesign | null
+  experiment_review?: ExperimentReview | null
 }
 
 export interface DecisionMemoPayload {

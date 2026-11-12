@@ -71,6 +71,22 @@ describe('ProposalPanel', () => {
     expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).toEqual({ force: true })
   })
 
+  it('shows the design conflict and disables advancing without an override', () => {
+    const old = base()
+    const onAsk = renderPanel(base({ stage: 'converge',
+      contract: { ...old.contract, research_question: '检索准确性' },
+      gate: { ok: false, reason: '实验设计有冲突', can_force: false },
+      experiment_review: { schema_version: 1, design_hash: 'a'.repeat(64), source_binding: 'b'.repeat(64),
+        status: 'blocked', issues: [{ code: 'SAMPLE_CAPACITY_EXCEEDED', field: 'planned_base_sizes',
+          severity: 'block', message: '底库最多 1597 条。' }], checked_fields: [], unconfirmed_fields: [] },
+    }))
+    expect(screen.getByText('条件冲突')).toBeInTheDocument()
+    expect(screen.getByText('底库最多 1597 条。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '下一阶段' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '核对实验条件' }))
+    expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('修订有冲突或待确认的条件'))
+  })
+
   it('knowledge map: a wrong answer shows both answers and sends them to the Agent', async () => {
     const node = { id: 'n1', label: '向量索引', summary: '', prereqs: [], status: 'untested' as const, attempts: 0, last_answer: null,
       question: { stem: 'ANN 是?', options: ['近似最近邻', '人工神经网络'] } }

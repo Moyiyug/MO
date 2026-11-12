@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useProposalAction } from '@/api/proposals'
 import { notebookErrorText, notebookKeys } from '@/api/notebooks'
 import { routePaths } from '@/app/routePaths'
+import { ExperimentReviewPanel } from '@/components/ExperimentReviewPanel'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import type { CheckpointResult, LandscapeLabel, ProposalQuestion, ProposalStage, ProposalView, ResearchContract } from '@/types/proposal'
 
@@ -135,6 +136,10 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
         {viewing === 'landscape' || viewing === 'converge' ? (
           <GapsView view={view} onOpenMap={() => setMapOpen(true)} onAsk={onAsk} />
         ) : null}
+        {(['converge', 'vet', 'contract'] as ProposalStage[]).includes(viewing) && (
+          <ExperimentReviewPanel review={view.experiment_review} busy={pending} onReview={isCurrent ? () =>
+            onAsk('请核对当前实验设计。根据已有来源修订有冲突或待确认的条件，并写入研究契约。') : undefined} />
+        )}
         {viewing === 'converge' ? (
           <>
             {!(view.contract.research_question || '').trim() ? (
@@ -187,10 +192,10 @@ export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps
       {isCurrent && view.stage !== 'contract' ? (
         <footer className="mo-pr-foot">
           <p className={view.gate.ok ? 'is-ok' : ''}>{view.gate.ok ? '可以进入下一阶段' : view.gate.reason}</p>
-          <button type="button" className={`ui-btn ${view.gate.ok ? 'ui-btn--primary' : 'ui-btn--secondary'}`} disabled={pending}
-            title={view.gate.ok ? undefined : '条件未满足；仍可手动跳过'}
+          <button type="button" className={`ui-btn ${view.gate.ok ? 'ui-btn--primary' : 'ui-btn--secondary'}`} disabled={pending || view.gate.can_force === false}
+            title={view.gate.can_force === false ? view.gate.reason ?? undefined : view.gate.ok ? undefined : '条件未满足；仍可手动跳过'}
             onClick={() => void run({ type: 'advance', force: !view.gate.ok })}>
-            {view.gate.ok ? '下一阶段' : '跳过，继续'}<ArrowRight aria-hidden="true" />
+            {view.gate.ok || view.gate.can_force === false ? '下一阶段' : '跳过，继续'}<ArrowRight aria-hidden="true" />
           </button>
         </footer>
       ) : null}
@@ -527,7 +532,7 @@ function TaskProposals({ view, busy, isCurrent, onAsk, onDerive }: {
         ))}
       </ul>
       {open.length ? (
-        <button type="button" className="ui-btn ui-btn--primary" disabled={busy || !picked.length} onClick={() => { onDerive(picked); setPicked([]) }}>
+        <button type="button" className="ui-btn ui-btn--primary" disabled={busy || !picked.length || view.gate.can_derive === false} onClick={() => { onDerive(picked); setPicked([]) }}>
           {picked.length ? `冻结契约并创建 ${picked.length} 个任务` : '先勾选要创建的任务'}
         </button>
       ) : null}

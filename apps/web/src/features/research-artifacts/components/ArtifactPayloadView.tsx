@@ -2,6 +2,7 @@ import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
+import { ExperimentReviewPanel } from '@/components/ExperimentReviewPanel'
 import { isOpaqueId } from '@/lib/opaqueId'
 import { Button } from '@/components/ui/button'
 import type { ResearchArtifact } from '@/types'
@@ -96,6 +97,7 @@ export function ArtifactPayloadView({ taskId, artifact, onOpenRepository }: Arti
     case 'experiment_plan': {
       const payload = artifact.payload
       return <div className="space-y-5">
+        <ExperimentReviewPanel review={payload.experiment_review} />
         <section><h2 className="text-base font-semibold">可证伪假设</h2><div className="mt-3 space-y-3">{payload.hypotheses.map((hypothesis) => <article key={hypothesis.id} className="m3-sheet-card"><h3 className="font-medium">{hypothesis.statement}</h3><p className="mt-1 text-sm text-m3-on-surface-variant">{hypothesis.rationale}</p><div className="mt-2"><EvidenceLinks taskId={taskId} evidenceIds={hypothesis.evidence_ids} /></div><div className="mt-3"><ListSection title="假设证伪标准" items={hypothesis.falsification_criteria} warning /></div></article>)}</div></section>
         <div className="grid gap-5 md:grid-cols-2"><ListSection title="基线" items={payload.baselines} /><ListSection title="数据集" items={payload.datasets} /><ListSection title="指标" items={payload.metrics} /><ListSection title="消融实验" items={payload.ablations} /></div>
         <section className="border-t border-m3-outline-variant pt-4"><h2 className="text-base font-semibold">变量</h2><div className="mt-3 grid gap-4 md:grid-cols-3"><ListSection title="自变量" items={payload.variables.independent} /><ListSection title="因变量" items={payload.variables.dependent} /><ListSection title="控制变量" items={payload.variables.controlled} /></div></section>

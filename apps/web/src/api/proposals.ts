@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import type { ProposalDepth, ProposalStage, ProposalSummary, ProposalView, ResearchContract, LandscapeLabel } from '@/types/proposal'
+import type { ProposalContractPatch, ProposalDepth, ProposalStage, ProposalSummary, ProposalView, LandscapeLabel } from '@/types/proposal'
 
 import { api } from './client'
 
@@ -43,7 +43,7 @@ export type ProposalAction =
   | { type: 'checkpoint'; nodeId: string; choice: number | null }
   | { type: 'choose'; directionId: string }
   | { type: 'resolve'; critiqueId: string; resolution: 'accepted' | 'rebutted' | 'assumption' }
-  | { type: 'contract'; fields: Partial<ResearchContract> }
+  | { type: 'contract'; fields: ProposalContractPatch }
   | { type: 'derive'; proposalIds: string[] }
   | { type: 'guidedOffer'; decision: 'accept' | 'decline' }
 

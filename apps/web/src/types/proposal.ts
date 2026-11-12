@@ -1,3 +1,5 @@
+import type { ExperimentDesign, ExperimentReview } from './experimentDesign'
+
 export type ProposalStage = 'intake' | 'landscape' | 'converge' | 'vet' | 'contract'
 export type ProposalDepth = 'fast' | 'deep'
 
@@ -122,6 +124,11 @@ export interface ResearchContract {
   version?: number
 }
 
+export type ProposalContractPatch = Partial<Omit<ResearchContract, 'version'>> & {
+  experiment_design?: ExperimentDesign
+  experiment_design_required?: boolean
+}
+
 export interface TaskProposal {
   id: string
   title: string
@@ -143,7 +150,7 @@ export interface ProposalView {
   round_count: number
   limits: { stage_rounds: number; total_rounds: number; per_round: number; directions: number[] }
   stages: { id: ProposalStage; label: string; state: 'done' | 'active' | 'todo' | 'stale'; rounds: number }[]
-  gate: { ok: boolean; reason: string | null }
+  gate: { ok: boolean; reason: string | null; can_force?: boolean; can_derive?: boolean }
   intake: { motivation?: string; constraints?: string[]; seeds?: string[]; audience?: string }
   frontier: ProposalFrontier | null
   answered: ProposalAnswered[]
@@ -155,7 +162,11 @@ export interface ProposalView {
   directions: Direction[]
   chosen_direction: string | null
   contract: ResearchContract
-  contract_versions: { version: number; at: string }[]
+  experiment_design?: ExperimentDesign
+  experiment_review?: ExperimentReview
+  contract_versions: { version: number; at: string; contract?: ResearchContract & {
+    experiment_design?: ExperimentDesign; experiment_review?: ExperimentReview
+  } }[]
   task_proposals: TaskProposal[]
   stale: ProposalStage[]
   rounds: Record<string, number>
