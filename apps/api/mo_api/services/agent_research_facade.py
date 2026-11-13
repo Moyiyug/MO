@@ -717,6 +717,13 @@ class AgentDomainServiceFacade:
                 task = self.task_service.get_task(task_id)
                 return _success(action, {"status": task.status.value}, task_id=task_id)
             if action == "execution_manage.resolve_step_approval":
+                if arguments.get("approved"):
+                    return _failure(
+                        "STEP_APPROVAL_SCOPE_REQUIRED",
+                        "此聊天审批卡未绑定完整的步骤授权对象，不能批准执行",
+                        "请打开任务工作流，审阅当前完整对象与后果后批准；不要自动重试",
+                        task_id=task_id,
+                    )
                 if self.execution_service is None:
                     return _failure(
                         "CAPABILITY_UNAVAILABLE",

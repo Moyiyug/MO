@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { routePaths } from '@/app/routePaths'
 import { useDeleteAllTasks, useDeleteTask, useRerunTask, useTasks } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
+import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
 import { Button } from '@/components/ui/button'
 import { Menu } from '@/components/ui/menu'
 import {
@@ -16,14 +17,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { CTA_COPY, DESTRUCTIVE_CONFIRM_COPY, PAGE_GUIDE_COPY, TASK_STATUS_COPY } from '@/lib/uiCopy'
+import { DESTRUCTIVE_CONFIRM_COPY, PAGE_GUIDE_COPY } from '@/lib/uiCopy'
 import type { TaskResponse } from '@/types'
-
-import { getTaskPrimaryRoute } from '@/app/taskPrimaryRoute'
 
 import { TaskFilters, TaskSearch, type TaskStatusFilter } from './components/TaskFilters'
 import { TaskListItem } from './components/TaskListItem'
-import { activityBucket, matchesFilter, taskGroup } from './taskGroups'
+import { activityBucket, matchesFilter, taskActivityGroup } from './taskGroups'
 
 function matchesTask(task: TaskResponse, search: string, status: TaskStatusFilter): boolean {
   const normalized = search.trim().toLocaleLowerCase()
@@ -58,8 +57,8 @@ export function TaskListView() {
       const created = await rerun.mutateAsync(taskId)
       toast.success('已创建新的计划任务')
       navigate(routePaths.tasks.section(created.task_id, 'plan'))
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '重开任务失败')
+    } catch {
+      toast.error('暂时无法确认是否已重开任务，请刷新列表核对。')
     }
   }
 
@@ -69,8 +68,8 @@ export function TaskListView() {
       await deleteTask.mutateAsync(deleteTarget.task_id)
       toast.success('任务已删除')
       setDeleteTarget(null)
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '删除任务失败')
+    } catch {
+      toast.error('暂时无法确认是否已删除任务，请刷新列表核对。')
     }
   }
 
@@ -79,33 +78,26 @@ export function TaskListView() {
       const result = await deleteAll.mutateAsync()
       toast.success(`已删除 ${result.deleted_task_ids.length} 个任务`)
       setDeleteAllOpen(false)
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '批量删除失败')
+    } catch {
+      toast.error('暂时无法确认批量删除结果，请刷新列表核对。')
     }
   }
 
-  const isEmpty = (tasksQuery.data?.length ?? 0) === 0
+  const isEmpty = tasksQuery.data?.length === 0
   const guide = PAGE_GUIDE_COPY.history
   const all = useMemo(() => tasksQuery.data ?? [], [tasksQuery.data])
   const counts = useMemo(() => {
     const next: Partial<Record<TaskStatusFilter, number>> = { all: all.length }
     for (const task of all) {
-      const group = taskGroup(task.status)
+      const group = taskActivityGroup(task)
       next[group] = (next[group] ?? 0) + 1
     }
     return next
   }, [all])
-  const attention = useMemo(
-    () => [...all].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).find((task) => taskGroup(task.status) === 'attention'),
-    [all],
-  )
-
   return (
-    <div className="m3-page mo-tasks-page min-w-0">
-      <header className="m3-topbar m3-tasks-bar">
-        <h1 id="task-index-title" className="m3-tasks-title">研究任务</h1>
-        <TaskSearch search={search} onSearchChange={setSearch} />
-        <div className="m3-topbar-actions">
+    <div className="m3-page mo-tasks-page m3-fixed-task-index min-w-0">
+      <WorkspaceHeader title="研究任务" className="m3-fixed-task-page-heading" actions={
+        <div className="m3-fixed-task-actions">
           <Link to={routePaths.tasks.new()} className="m3-btn m3-btn--filled">
             <Plus aria-hidden />
             新建研究任务
@@ -118,7 +110,7 @@ export function TaskListView() {
                 label: '删除可删除任务',
                 icon: <Trash2 aria-hidden />,
                 danger: true,
-                disabled: isEmpty || deleteAll.isPending,
+                disabled: !all.length || deleteAll.isPending,
                 onSelect: () => setDeleteAllOpen(true),
               },
             ]}
@@ -129,23 +121,23 @@ export function TaskListView() {
             )}
           />
         </div>
-      </header>
+      } />
 
-      <div className="m3-page-body m3-grid-2 m3-grid-2--320">
-        <section className="m3-panel m3-tasks-main" aria-labelledby="task-index-title">
-          <div className="m3-tasks-filters">
+      <section className="m3-fixed-task-library" aria-label="任务列表">
+          <div className="m3-fixed-task-toolbar">
+            <TaskSearch search={search} onSearchChange={setSearch} />
             <TaskFilters status={status} counts={counts} onStatusChange={setStatus} />
-            <span className="m3-tasks-sort">最近活动优先</span>
           </div>
           <QueryState
             isLoading={tasksQuery.isLoading}
             isError={tasksQuery.isError}
             error={tasksQuery.error}
+            hasData={Boolean(tasksQuery.data)}
             onRetry={() => void tasksQuery.refetch()}
             isEmpty={isEmpty}
-            emptyTitle={guide.empty}
-            emptyDescription="创建第一个研究任务后，将在这里按最近活动排序。"
-            emptyAction={{ label: CTA_COPY.create, href: routePaths.tasks.new() }}
+            isNoMatch={Boolean(all.length) && tasks.length === 0}
+            emptyTitle={all.length ? '没有符合当前筛选条件的任务。' : guide.empty}
+            emptyDescription={all.length ? undefined : '创建第一个研究任务后，将在这里按最近活动排序。'}
           >
             {tasks.length > 0 ? (
               <ul aria-label="研究任务" className="m3-task-list">
@@ -166,35 +158,9 @@ export function TaskListView() {
                   )
                 })}
               </ul>
-            ) : !isEmpty ? (
-              <p className="mo-empty-line m3-empty-line">
-                没有符合当前筛选条件的任务。
-              </p>
             ) : null}
           </QueryState>
-        </section>
-
-        <aside className="m3-panel m3-tasks-side m3-sticky-side" aria-label="任务概览">
-          <h2 className="m3-side-title">概览</h2>
-          <div className="m3-kv">
-            <button type="button" className="m3-stat m3-stat--primary" onClick={() => setStatus('all')}><b>{counts.all ?? 0}</b><small>全部任务</small></button>
-            <button type="button" className="m3-stat" onClick={() => setStatus('active')}><b>{counts.active ?? 0}</b><small>进行中</small></button>
-            <button type="button" className="m3-stat" onClick={() => setStatus('draft')}><b>{counts.draft ?? 0}</b><small>报告草稿</small></button>
-            <button type="button" className="m3-stat" onClick={() => setStatus('done')}><b>{counts.done ?? 0}</b><small>已完成</small></button>
-          </div>
-          {attention ? (
-            <>
-              <h2 className="m3-side-title">需要你处理</h2>
-              <div className="m3-attention">
-                <b title={attention.goal}>{attention.goal}</b>
-                <small>{TASK_STATUS_COPY[attention.status]?.shortHelp ?? '等你确认后才会继续'}</small>
-                <Link to={getTaskPrimaryRoute(attention)} className="m3-btn m3-btn--tonal m3-btn--sm m3-attention-btn">去处理</Link>
-              </div>
-            </>
-          ) : null}
-          <p className="m3-side-note">任务按最近活动排序。点开一行进入它的下一步：计划未确认进计划页，执行中进进度页，有报告进报告页。</p>
-        </aside>
-      </div>
+      </section>
 
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <DialogContent>

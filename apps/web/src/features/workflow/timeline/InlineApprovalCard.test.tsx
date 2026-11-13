@@ -8,6 +8,17 @@ import { InlineApprovalCard } from './InlineApprovalCard'
 const copy = { ...DEFAULT_APPROVAL_COPY, why: '需要你看一眼再继续' }
 
 describe('InlineApprovalCard', () => {
+  it('can use a concrete action heading with the explanation supplied alongside its objects', () => {
+    const view = render(<InlineApprovalCard copy={copy} heading="下载仓库" showWhy={false} pending={false} onApprove={vi.fn()} onReject={vi.fn()} onOpenDetail={vi.fn()}><p>具体对象与后果</p></InlineApprovalCard>)
+    expect(screen.getByRole('heading', { name: '下载仓库' })).toBeVisible()
+    expect(screen.queryByText(copy.title)).not.toBeInTheDocument()
+    expect(screen.queryByText(copy.why)).not.toBeInTheDocument()
+    expect(screen.getByText('具体对象与后果')).toBeVisible()
+    expect(screen.getByRole('button', { name: copy.approveLabel })).toBeEnabled()
+    view.rerender(<InlineApprovalCard copy={copy} heading={null} showWhy={false} pending={false} onApprove={vi.fn()} onReject={vi.fn()} onOpenDetail={vi.fn()} />)
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+  })
+
   it('uses the copy for its labels and calls the matching action', async () => {
     const user = userEvent.setup()
     const onApprove = vi.fn()

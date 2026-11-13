@@ -7,7 +7,8 @@ from mo_api.services.repo_summary_text import readable_summary
 import logging
 
 from langgraph.errors import GraphInterrupt
-from langgraph.types import Command, interrupt
+from langgraph.types import Command, interrupt as checkpoint_interrupt
+from ..step_approval import request_step_approval as interrupt
 
 logger = logging.getLogger("mo_api.repo_ingest")
 
@@ -105,9 +106,13 @@ def _pause_for_window(ctx: object, window: str) -> None:
     """Stop after a durable stage. Resume continues this same call."""
     if getattr(ctx, "ingest_fail_window", None) != window:
         return
+    from ...storage.repo_ingest_repository import RepoIngestRepository
+    records = RepoIngestRepository(db.get_engine()).list_by_task(ctx.task_id)
     interrupt(
         {
             "action": "repo_ingest_window",
+            "targets": [{"repo_url": r.source_uri, "attempt_id": r.attempt_id, "reason_code": window}
+                        for r in records if r.plan_version == ctx.plan_version],
             "requires_approval": True,
             "node": NODE_ID,
             "reason": window,
@@ -848,6 +853,7 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
         decision = interrupt(
             {
                 "action": "repo_clone",
+                "targets": [{"repo_url": url} for url in state.get("repo_urls", [])],
                 "requires_approval": True,
                 "node": NODE_ID,
             }
@@ -884,6 +890,7 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
         decision = interrupt(
             {
                 "action": "embedding_cache",
+                "targets": [{"repo_url": url} for url in repo_urls],
                 "requires_approval": True,
                 "node": NODE_ID,
                 "reason": "EMBEDDING_MODEL_CACHE_MISSING",
@@ -1347,10 +1354,21 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
                     )
                     recorded.add(key)
 
-    def _ask_review(reason: str):
+    def _ask_review(reviews):
+        targets = []
+        for item in reviews:
+            record = _record_for(task_id, plan_version, item.repo_url)
+            targets.append({
+                "repo_url": item.repo_url,
+                "attempt_id": record.attempt_id if record else None,
+                "input_fingerprint": (record.stages.get("card", {}).get("input_hash") if record else None),
+                "reason_code": item.safe_error_code or "needs_review",
+            })
+        reason = reviews[0].safe_error_code or "needs_review"
         return interrupt(
             {
-                "action": "repo_ingest_review",
+                "action": "repo_ingest_retry",
+                "targets": targets,
                 "requires_approval": True,
                 "node": NODE_ID,
                 "reason": reason,
@@ -1432,10 +1450,15 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
             return
         _budget_ledger(record, grant).commit()
 
-    def _ask_expansion(exc):
-        return interrupt(
+    def _ask_expansion(exc, *, consume_stale=False):
+        # The existing cross-repository handoff consumes an old decision only
+        # to leave this node, never to apply it to the newly raising repository.
+        ask = checkpoint_interrupt if consume_stale else interrupt
+        return ask(
             {
-                "action": "repo_ingest_review",
+                "action": "index_expansion",
+                "targets": [{"repo_url": exc.repo, "attempt_id": exc.attempt_id,
+                             "chunks_added": exc.shortfall_chunks, "seconds_added": exc.shortfall_seconds}],
                 "requires_approval": True,
                 "node": NODE_ID,
                 "reason": "INDEX_EXPANSION_APPROVAL_REQUIRED",
@@ -1477,7 +1500,7 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
                 if consumed_expansion:
                     return Command(update=_state_so_far(), goto=NODE_ID)
                 if _resume_owned_by_other(task_id, plan_version, exc.repo):
-                    decision = _ask_expansion(exc)
+                    decision = _ask_expansion(exc, consume_stale=True)
                     consumed_expansion = True
                     approved = isinstance(decision, dict) and bool(decision.get("approved"))
                     if not approved:
@@ -1503,7 +1526,7 @@ async def _repo_ingest_impl(state: MOState) -> MOState:
                 if consumed_expansion:
                     _absorb(batch)
                     return Command(update=_state_so_far(), goto=NODE_ID)
-                decision = _ask_review(reviews[0].safe_error_code or "needs_review")
+                decision = _ask_review(reviews)
                 if not decision.get("approved"):
                     _absorb(batch)
                     errors.append({"node": NODE_ID, "msg": "ingest review rejected"})

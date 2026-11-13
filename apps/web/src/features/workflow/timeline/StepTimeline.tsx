@@ -1,10 +1,11 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { AlertCircle, CheckCircle2, ChevronRight, Circle, Loader2, XCircle } from 'lucide-react'
 
 import { NODE_STATUS_COPY } from '@/lib/uiCopy'
 import type { NodeStatus } from '@/types/enums'
 
 import { elapsedPhase, formatElapsed, useElapsed } from '../useElapsed'
+import { readableNextAction } from '../approvalCopy'
 import type { TimelineItem } from './timelineModel'
 
 interface StepTimelineProps {
@@ -17,7 +18,7 @@ interface StepTimelineProps {
 function statusIcon(status: NodeStatus) {
   const label = NODE_STATUS_COPY[status].label
   if (status === 'completed') return <CheckCircle2 className="h-3.5 w-3.5 text-m3-ok" aria-label={label} />
-  if (status === 'running') return <Loader2 className="h-3.5 w-3.5 animate-spin text-m3-primary" aria-label={label} />
+  if (status === 'running') return <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin text-m3-primary" aria-label={label} />
   if (status === 'waiting_user') return <AlertCircle className="h-3.5 w-3.5 text-m3-warn" aria-label={label} />
   if (status === 'failed') return <XCircle className="h-3.5 w-3.5 text-m3-error" aria-label={label} />
   return <Circle className="h-3.5 w-3.5 text-m3-muted" aria-label={label} />
@@ -35,17 +36,11 @@ function TimelineRow({
   onOpenDetail: (nodeId: string) => void
 }) {
   const elapsed = useElapsed(elapsedPhase(item.status), item.nodeId)
-  const ref = useRef<HTMLLIElement>(null)
-
-  useEffect(() => {
-    if (!current) return
-    ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
-  }, [current])
+  const nextAction = readableNextAction(item.nextAction)
 
   return (
     <li
       id={`timeline-${item.nodeId}`}
-      ref={ref}
       data-status={item.status}
       data-current={current ? 'true' : undefined}
       className="mo-tl-row"
@@ -59,7 +54,7 @@ function TimelineRow({
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-2">
           <span className="m3-tl-title">第 {item.index} 步 · {item.title}</span>
-          <span className="m3-badge m3-tl-tool">{item.toolLabel}</span>
+          <span className="m3-badge m3-tl-tool">{NODE_STATUS_COPY[item.status].label}</span>
           {item.status === 'running' ? <span data-testid="timeline-elapsed">{formatElapsed(elapsed ?? 0)}</span> : null}
           <button type="button" className="mo-tl-detail" onClick={() => onOpenDetail(item.nodeId)}>
             详情
@@ -67,17 +62,9 @@ function TimelineRow({
           </button>
         </div>
         {item.summary ? <p className="m3-tl-summary">{item.summary}</p> : null}
-        {current ? (
-          <>
-            {item.logs.length > 0 ? (
-              <ul className="mo-log-surface text-xs">
-                {item.logs.map((line) => <li key={line}>{line}</li>)}
-              </ul>
-            ) : null}
-            {item.errorMessage ? <p className="text-m3-error">{item.errorMessage}</p> : null}
-            {item.nextAction ? <p className="text-m3-on-warn">{item.nextAction}</p> : null}
-          </>
-        ) : item.logs.length > 0 ? (
+        {current && item.errorMessage ? <p className="text-m3-error">{item.errorMessage}</p> : null}
+        {current && nextAction ? <p className="text-m3-on-warn">{nextAction}</p> : null}
+        {item.logs.length > 0 ? (
           <details>
             <summary>查看日志（{item.logs.length} 行）</summary>
             <ul className="mo-log-surface text-xs">

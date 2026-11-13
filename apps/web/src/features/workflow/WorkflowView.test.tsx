@@ -65,6 +65,8 @@ const task: TaskResponse = {
   updated_at: '2026-07-14T01:00:00Z',
   blocking: {
     kind: 'step_approval',
+    interrupt_id: 'interrupt-1',
+    approval_scope: { version: 1, action: 'repo_clone', fingerprint: 'sha256:clone', targets: [{ repo_url: 'https://github.com/owner/repo' }], consequences: '下载仓库并继续研究' },
     node: 'repo_ingest',
     reason: 'Repository metadata',
     required_action: 'Approve repository access',
@@ -197,6 +199,7 @@ describe('WorkflowView', () => {
     renderView({
       ...task,
       blocking: {
+        ...task.blocking!,
         kind: 'step_approval',
         node: 'repo_ingest',
         reason: 'INDEX_EXPANSION_APPROVAL_REQUIRED',
@@ -214,8 +217,106 @@ describe('WorkflowView', () => {
         taskId: task.task_id,
         stepId: 'repo_ingest',
         approved: true,
+        interruptId: 'interrupt-1', approvalFingerprint: 'sha256:clone',
       }),
     )
+  })
+
+  it('puts the authorization object before the decision and disables replay after acceptance', async () => {
+    renderView()
+    act(() => eventHandler?.({ ...waitingEvent, input_summary: 'Full object being authorized' }))
+    const card = screen.getByRole('group', { name: '这一步需要你确认' })
+    expect(within(card).getByText('Full object being authorized')).toBeVisible()
+    expect(within(card).getByText('Approve repository access')).toBeVisible()
+    const allow = within(card).getByRole('button', { name: '批准并继续' })
+    await userEvent.click(allow)
+    expect(allow).toBeDisabled()
+    expect(screen.getByRole('list', { name: '执行步骤' })).toHaveTextContent('等待')
+    expect(approve).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows one step title and a concrete action without repeating generic permission messages', () => {
+    renderView({ ...task, blocking: { ...task.blocking!, reason: '执行测试命令需要单独许可', required_action: 'approve_step' } })
+    act(() => eventHandler?.({ ...waitingEvent, input_summary: '需要批准本次验证步骤', next_action: 'approve_step' }))
+    const card = screen.getByRole('group', { name: '这一步需要你确认' })
+    expect(within(card).getByRole('heading', { name: '下载仓库' })).toBeVisible()
+    expect(within(card).queryByText('读取仓库资料')).not.toBeInTheDocument()
+    expect(within(card).queryByText('这一步需要你确认')).not.toBeInTheDocument()
+    expect(within(card).queryByText('需要批准本次验证步骤')).not.toBeInTheDocument()
+    expect(within(card).queryByText('执行测试命令需要单独许可')).not.toBeInTheDocument()
+    expect(within(card).getByText('https://github.com/owner/repo')).toBeVisible()
+    expect(within(card).getByText('下载仓库并继续研究')).toBeVisible()
+    expect(screen.queryByText('approve_step')).not.toBeInTheDocument()
+  })
+
+  it('retains specific approval exceptions once beside the full objects', () => {
+    const reason = '仓库超过时间预算，本次需要额外 120 秒。'
+    renderView({ ...task, blocking: { ...task.blocking!, reason, required_action: 'approve_step' } })
+    act(() => eventHandler?.({ ...waitingEvent, input_summary: reason, next_action: 'approve_step' }))
+    const card = screen.getByRole('group', { name: '这一步需要你确认' })
+    expect(within(card).getAllByText(reason)).toHaveLength(1)
+    expect(within(card).getByRole('list', { name: '此次授权的完整对象' })).toHaveTextContent('https://github.com/owner/repo')
+  })
+
+  it('waits for an explicit recovery start with the context read from the task', async () => {
+    const start = vi.fn().mockResolvedValue({ status: 'EXECUTING' })
+    vi.mocked(useStartExecution).mockReturnValue({ mutateAsync: start, isPending: false } as never)
+    const context = {
+      interrupt_id: 'report-interrupt',
+      expected_plan_version: 4,
+      expected_input_fingerprint: 'sha256:frozen',
+    }
+    renderView({
+      ...task,
+      status: 'PLAN_APPROVED',
+      blocking: { kind: 'report_recovery' },
+      execution_context: context,
+    })
+    expect(start).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: '开始执行' }))
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(start).toHaveBeenCalledWith({ taskId: task.task_id, context })
+  })
+
+  it('allows refusal when the service has not projected the sandbox commands', () => {
+    const sandboxStep = {
+      ...plan.proposed_steps[0],
+      node_id: 'sandbox_runner',
+      tool: 'sandbox_runner' as const,
+      title: '运行冒烟测试',
+    }
+    vi.mocked(usePlan).mockReturnValue({ data: { ...plan, proposed_steps: [sandboxStep] }, refetch: vi.fn() } as never)
+    renderView({ ...task, blocking: { kind: 'step_approval', node: 'sandbox_runner' } })
+    const card = screen.getByRole('group', { name: '这一步需要你确认' })
+    expect(within(card).getByText(/尚未提供此次待运行的完整命令/)).toBeVisible()
+    expect(within(card).queryByRole('button', { name: '批准并继续' })).not.toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '拒绝' })).toBeEnabled()
+  })
+
+  it('shows complete persisted sandbox commands and binds approval to that interrupt', async () => {
+    const command = `python -m pytest ${'test_long_case '.repeat(100)}`
+    const sandboxStep = { ...plan.proposed_steps[0], node_id: 'sandbox_runner', tool: 'sandbox_runner' as const }
+    vi.mocked(usePlan).mockReturnValue({ data: { ...plan, proposed_steps: [sandboxStep] }, refetch: vi.fn() } as never)
+    renderView({ ...task, blocking: {
+      kind: 'step_approval', node: 'sandbox_runner', interrupt_id: 'interrupt-exact',
+      approval_scope: { version: 1, action: 'smoke_test', fingerprint: 'sha256:exact',
+        targets: [{ repo_url: 'https://github.com/owner/repo', command }],
+        consequences: '批准后运行以下命令并恢复工作流。' },
+    } } as TaskResponse)
+    const card = screen.getByRole('group', { name: '这一步需要你确认' })
+    expect(within(card).getByText(command.trim())).toBeVisible()
+    expect(within(card).getByText('批准后运行以下命令并恢复工作流。')).toBeVisible()
+    await userEvent.click(within(card).getByRole('button', { name: '批准并继续' }))
+    expect(approve).toHaveBeenCalledWith({ taskId: task.task_id, stepId: 'sandbox_runner', approved: true,
+      interruptId: 'interrupt-exact', approvalFingerprint: 'sha256:exact' })
+  })
+
+  it('does not infer the approved node from a waiting event when the binding omits it', () => {
+    renderView({ ...task, blocking: { ...task.blocking!, node: null } })
+    act(() => eventHandler?.(waitingEvent))
+    const card = screen.getByRole('group', { name: '这一步需要你确认' })
+    expect(within(card).queryByRole('button', { name: '批准并继续' })).not.toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '拒绝' })).toBeEnabled()
   })
 
   it('keeps the dependency graph closed until requested and drops the side step list', async () => {
@@ -325,12 +426,14 @@ describe('WorkflowView', () => {
   })
 
   it('keeps canonical replan and report links driven by task state', () => {
-    renderView({ ...task, status: 'REPORT_DRAFT' })
+    const { unmount } = renderView({ ...task, status: 'FAILED', blocking: null })
 
     expect(screen.getByRole('link', { name: '返回计划' })).toHaveAttribute(
       'href',
       '/tasks/task-1/plan',
     )
+    unmount()
+    renderView({ ...task, status: 'REPORT_DRAFT', blocking: null })
     expect(screen.getAllByRole('link', { name: '查看报告' })).not.toHaveLength(0)
     for (const link of screen.getAllByRole('link', { name: '查看报告' })) {
       expect(link).toHaveAttribute('href', '/tasks/task-1/report')

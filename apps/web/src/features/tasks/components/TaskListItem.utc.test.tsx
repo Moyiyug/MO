@@ -40,7 +40,6 @@ describe('TaskListItem UTC timestamps', () => {
       </MemoryRouter>,
     )
     expect(new Date(stamp).getTime()).toBe(Date.UTC(2026, 5, 1, 12, 0, 0))
-    expect(screen.getByText(`创建于 ${expected}`)).toBeInTheDocument()
-    expect(screen.getByText(`最近活动 ${expected}`)).toBeInTheDocument()
+    expect(screen.getByTitle(expected)).toHaveAttribute('datetime', stamp)
   })
 })

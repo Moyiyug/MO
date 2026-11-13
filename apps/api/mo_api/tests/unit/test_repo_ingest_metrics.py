@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.tests.step_approval_helpers import approved_resume
+
 import importlib.util
 import threading
 from pathlib import Path
@@ -637,7 +639,7 @@ async def test_wall_clock_persists_when_the_node_exits_before_card(
         assert paused["wall_clock_ms"] == 3000
         ingest_ms = paused["stages"]["ingest"]["elapsed_ms"]
         snapshot_ms = paused["stages"]["snapshot"]["elapsed_ms"]
-        await graph.ainvoke(Command(resume={"approved": True}), config)
+        await graph.ainvoke(await approved_resume(graph, config), config)
         resumed = _summary_for(engine, task_id)
         assert resumed["wall_clock_ms"] == 8000
         assert resumed["stages"]["ingest"]["elapsed_ms"] == ingest_ms
@@ -711,7 +713,7 @@ async def test_approved_card_retry_persists_finished_card_timing(
         assert paused["cancelled"] is True
         assert paused["finished"] is False
         paused_ms = paused["elapsed_ms"]
-        await graph.ainvoke(Command(resume={"approved": True}), config)
+        await graph.ainvoke(await approved_resume(graph, config), config)
         stored = _summary_for(engine, task_id)["stages"]["card"]
         assert stored["finished"] is True
         assert stored["elapsed_ms"] > paused_ms

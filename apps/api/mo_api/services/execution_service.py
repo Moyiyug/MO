@@ -29,6 +29,7 @@ from ..models.report_recovery import ExecuteStartRequest
 from ..storage.tables import ExecutionBoundaryTable
 from .execution_start_intent import StartIntentConflict, claimed_start_intent, record_start_intent
 from .report_recovery_service import RecoveryWindowHalt
+from ..models.step_approval import STEP_REJECTED_REPLAN_REASON, capture_step_scope, public_step_scope
 from ..models.events import NodeEvent
 from ..models.task import TaskPermissions
 from ..services.evidence_service import EvidenceService
@@ -54,6 +55,7 @@ from ..workflows.execute_context import (
 from ..workflows.execute_graph import ensure_execute_graph
 from ..workflows.graph_controller import GraphController
 from ..workflows.state import MOState
+from ..workflows.step_approval import SCOPE_CHANGED_REASON, StepApprovalChanged
 from .event_bus import EventBus, get_event_bus
 
 
@@ -390,7 +392,8 @@ class ExecutionService:
             await self._fail_task(task_id, "report_writer", str(exc)[:500])
 
     async def approve_step(
-        self, task_id: str, step_id: str, approved: bool
+        self, task_id: str, step_id: str, approved: bool, *,
+        interrupt_id: str | None = None, approval_fingerprint: str | None = None,
     ) -> None:
         with Session(get_engine()) as session:
             pending_repo = PendingInterruptRepository(session)
@@ -407,11 +410,18 @@ class ExecutionService:
                 f"step {step_id} is not awaiting approval for task {task_id}"
             )
 
+        if interrupt_id is not None and interrupt_id != pending.id:
+            raise ExecutionConflictError("审批对象已改变，请刷新工作流后重新审阅")
+        scope = public_step_scope(pending.approval_scope)
+        if approved and (not interrupt_id or scope is None or approval_fingerprint != scope.fingerprint):
+            raise ExecutionConflictError("请在工作流中审阅当前完整审批对象后批准")
+
         with Session(get_engine()) as session:
             try:
                 PendingInterruptRepository(session).decide_step(
                     pending.id,
                     approved=approved,
+                    replan_reason=STEP_REJECTED_REPLAN_REASON if not approved else None,
                 )
             except PendingInterruptConflict as exc:
                 raise ExecutionConflictError(str(exc)) from exc
@@ -868,6 +878,7 @@ class ExecutionService:
             return "stop"
         if status == "known" and identity != pending.idempotency_key:
             fields = _whitelist_interrupt(snapshot, pending.node)
+            scope = capture_step_scope(_interrupt_payload(snapshot))
             kind = interrupt_kind_from_payload(_interrupt_payload(snapshot))
             with Session(get_engine()) as session:
                 PendingInterruptRepository(session).handoff_resumed(
@@ -879,6 +890,7 @@ class ExecutionService:
                     required_action=fields["required_action"],
                     risk=fields["risk"],
                     idempotency_key=identity or "",
+                    approval_scope=scope.model_dump(mode="json") if scope else None,
                 )
             await self._publish_node(
                 task_id,
@@ -1021,7 +1033,7 @@ class ExecutionService:
             refreshed["paper_urls"],
             refreshed["template"],
         )
-        if previous_scope != next_scope:
+        if previous_scope != next_scope or pending.reason in {SCOPE_CHANGED_REASON, STEP_REJECTED_REPLAN_REASON}:
             await GraphController(graph, config).restart_from_start(refreshed)
         else:
             update = {"disabled_node_ids": state.get("disabled_node_ids", [])}
@@ -1209,6 +1221,7 @@ class ExecutionService:
         payload_id = payload.get("interrupt_id")
         fields = _whitelist_interrupt(snapshot, node)
         kind = interrupt_kind_from_payload(payload)
+        scope = capture_step_scope(payload) if kind is InterruptKind.STEP_APPROVAL else None
         with Session(get_engine()) as session:
             repo = PendingInterruptRepository(session)
             active = repo.get_active(task_id)
@@ -1227,6 +1240,7 @@ class ExecutionService:
                     required_action=fields["required_action"],
                     risk=fields["risk"],
                     idempotency_key=identity,
+                    approval_scope=scope.model_dump(mode="json") if scope else None,
                     status=InterruptStatus.WAITING_USER,
                 )
             elif active.idempotency_key == identity:
@@ -1241,6 +1255,7 @@ class ExecutionService:
                     required_action=fields["required_action"],
                     risk=fields["risk"],
                     idempotency_key=identity,
+                    approval_scope=scope.model_dump(mode="json") if scope else None,
                 )
             else:
                 raise PendingInterruptConflict(
@@ -1651,6 +1666,19 @@ class ExecutionService:
                     if outcome.status == "waiting_user":
                         await self._publish_durable_report_writer(task_id)
                     return
+            if isinstance(exc, StepApprovalChanged):
+                # The old decision must not block the legitimate replan/approve/
+                # explicit-execute flow or be replayed by startup recovery.
+                with Session(get_engine()) as session:
+                    repo = PendingInterruptRepository(session)
+                    pending = repo.get_active(task_id)
+                    if pending is not None and pending.kind is InterruptKind.STEP_APPROVAL and pending.status is InterruptStatus.RESUME_PENDING:
+                        repo.handoff_resumed(
+                            old_id=pending.id, task_id=task_id, node=failed_node,
+                            kind=InterruptKind.REPLAN, reason=SCOPE_CHANGED_REASON,
+                            required_action="重新规划并批准新计划，再明确开始执行；新对象仍需单独审批",
+                            risk="high", idempotency_key=f"{pending.id}:scope-changed:replan",
+                        )
             await self._fail_task(task_id, failed_node, str(exc)[:500])
 
     async def _run(self, task_id: str) -> None:
@@ -1681,11 +1709,14 @@ class ExecutionService:
         try:
             graph = await ensure_execute_graph()
             config = self._graph_config(task_id)
+            with Session(get_engine()) as session:
+                pending = PendingInterruptRepository(session).get_active(task_id)
+                scope = public_step_scope(pending.approval_scope) if pending else None
             async with self._registered_context(task_id):
                 await self._stream_graph(
                     task_id,
                     graph,
-                    Command(resume={"approved": True}),
+                    Command(resume={"approved": True, "approval_fingerprint": scope.fingerprint if scope else None}),
                     config,
                 )
         except RecoveryWindowHalt:

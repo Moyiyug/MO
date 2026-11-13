@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.tests.step_approval_helpers import approval_binding
+
 import asyncio
 
 import pytest
@@ -63,7 +65,7 @@ async def _approve_all_waiting_steps(client, task_id: str, engine) -> None:
         for node in waiting:
             resp = await client.post(
                 f"/api/tasks/{task_id}/steps/{node}/approve",
-                json={"approved": True},
+                json={"approved": True, **approval_binding(engine, task_id)},
             )
             assert resp.status_code == 200
         await asyncio.sleep(0.2)

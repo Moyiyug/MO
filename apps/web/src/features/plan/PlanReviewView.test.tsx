@@ -213,7 +213,7 @@ describe('PlanReviewView', () => {
     const user = userEvent.setup()
     renderWithoutPlan(makeTask('PLANNING'), { state: 'failed', error: 'model gateway unavailable' })
     expect(screen.getByText('计划生成失败')).toBeInTheDocument()
-    expect(screen.getByText(/model gateway unavailable/)).toBeInTheDocument()
+    expect(screen.getByText(/后台未能生成计划/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '重新生成计划' }))
     expect(ensureMutateAsync).toHaveBeenCalledWith('task-1')
   })
@@ -245,13 +245,20 @@ describe('PlanReviewView', () => {
     expect(screen.getByRole('button', { name: '生成计划' })).toBeInTheDocument()
   })
 
-  it('opens the clarification todo from the primary action', async () => {
-    const user = userEvent.setup()
+  it('shows clarification first and disables submission until required answers are present', () => {
     renderPlan(makeTask('WAITING_USER_CLARIFICATION'), makePlan('plan-clarify', [requiredQuestion]))
-    const primary = screen.getByRole('button', { name: /^回答澄清问题$/ })
-    await user.click(primary)
-    expect(screen.getByRole('combobox', { name: /比较范围/ })).toBeInTheDocument()
+    const primary = screen.getByRole('button', { name: '提交澄清' })
+    expect(primary).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: /比较范围/ })).toBeVisible()
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  })
+
+  it('prioritizes submitting clarification when no repository has been selected', async () => {
+    renderPlan(makeTask('WAITING_USER_CLARIFICATION', []), makePlan('plan-a', [requiredQuestion]))
+    const answer = screen.getByRole('combobox', { name: /比较范围/ })
+    await userEvent.selectOptions(answer, '只看核心')
+    expect(screen.getByRole('button', { name: '提交澄清' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: '选择调研仓库' })).not.toBeInTheDocument()
   })
 
   it('lets the reader answer clarifications while the plan is still generating', () => {

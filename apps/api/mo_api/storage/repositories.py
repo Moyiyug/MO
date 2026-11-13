@@ -487,6 +487,7 @@ def _row_to_pending_interrupt(row: PendingInterruptTable) -> PendingInterrupt:
         idempotency_key=row.idempotency_key,
         created_at=_as_utc(row.created_at),
         resolved_at=_as_utc(row.resolved_at) if row.resolved_at else None,
+        approval_scope=row.approval_scope if isinstance(row.approval_scope, dict) else None,
     )
 
 
@@ -524,6 +525,7 @@ class PendingInterruptRepository:
         risk: str,
         idempotency_key: str,
         status: InterruptStatus = InterruptStatus.REQUESTED,
+        approval_scope: dict | None = None,
     ) -> PendingInterrupt:
         existing = self.session.exec(
             select(PendingInterruptTable).where(
@@ -545,6 +547,7 @@ class PendingInterruptRepository:
             node=node,
             kind=kind.value,
             status=status.value,
+            approval_scope=approval_scope,
             reason=reason,
             required_action=required_action,
             risk=risk,
@@ -583,6 +586,7 @@ class PendingInterruptRepository:
         interrupt_id: str,
         *,
         approved: bool,
+        replan_reason: str | None = None,
     ) -> PendingInterrupt:
         """Atomically choose approve or reject exactly once for a waiting step.
 
@@ -629,6 +633,16 @@ class PendingInterruptRepository:
         if not approved:
             task.status = TaskStatus.FAILED.value
             self.session.add(task)
+            if replan_reason:
+                self.session.add(PendingInterruptTable(
+                    id=uuid.uuid4().hex, task_id=row.task_id, node=row.node,
+                    kind=InterruptKind.REPLAN.value,
+                    status=InterruptStatus.WAITING_USER.value,
+                    reason=replan_reason,
+                    required_action="重新规划并批准新计划，再明确开始执行；新对象仍需单独审批",
+                    risk="high", idempotency_key=f"{row.id}:rejected:replan",
+                    created_at=now,
+                ))
 
         self.session.commit()
         self.session.expire_all()
@@ -647,6 +661,7 @@ class PendingInterruptRepository:
         required_action: str,
         risk: str,
         idempotency_key: str,
+        approval_scope: dict | None = None,
     ) -> PendingInterrupt:
         """Replace a resumed approval with a different checkpoint interrupt."""
         old = self.session.get(PendingInterruptTable, old_id)
@@ -706,6 +721,7 @@ class PendingInterruptRepository:
                 node=node,
                 kind=kind.value,
                 status=InterruptStatus.WAITING_USER.value,
+                approval_scope=approval_scope,
                 reason=reason,
                 required_action=required_action,
                 risk=risk,

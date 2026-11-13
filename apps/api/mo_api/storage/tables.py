@@ -148,6 +148,7 @@ class PendingInterruptTable(SQLModel, table=True):
     idempotency_key: str = Field(index=True, unique=True)
     created_at: datetime = Field(default_factory=_utcnow)
     resolved_at: datetime | None = None
+    approval_scope: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
 
 
 class ReportGenerationOperationTable(SQLModel, table=True):

@@ -31,6 +31,25 @@ export interface TaskBlocking {
   node?: string | null
   since?: string | null
   required_action?: string | null
+  interrupt_id?: string | null
+  approval_scope?: StepApprovalScope | null
+  approval_unavailable_reason?: string | null
+}
+
+export interface StepApprovalScope {
+  version: 1
+  action: 'smoke_test' | 'repo_clone' | 'embedding_cache' | 'repo_ingest_retry' | 'index_expansion' | 'repo_ingest_window'
+  fingerprint: string
+  consequences: string
+  targets: Array<{
+    repo_url: string
+    command?: string | null
+    attempt_id?: string | null
+    input_fingerprint?: string | null
+    reason_code?: string | null
+    chunks_added?: number | null
+    seconds_added?: number | null
+  }>
 }
 
 export interface TaskResponse {
@@ -48,6 +67,13 @@ export interface TaskResponse {
   created_at: string
   updated_at: string
   blocking?: TaskBlocking | null
+  execution_context?: TaskExecutionContext | null
+}
+
+export interface TaskExecutionContext {
+  interrupt_id: string
+  expected_plan_version: number
+  expected_input_fingerprint: string
 }
 
 export interface TaskCreateResponse {

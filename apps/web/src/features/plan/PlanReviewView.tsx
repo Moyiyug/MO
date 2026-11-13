@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, Clock, RefreshCcw } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { routePaths } from '@/app/routePaths'
+import { MOError } from '@/api/client'
 import { useRepoCandidates, useSelectRepoCandidates } from '@/api/repoDiscovery'
 import {
   useApprovePlan,
@@ -18,7 +18,7 @@ import {
   taskKeys,
 } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
-import { TaskStatusBadge } from '@/components/common/StatusBadge'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { BlueprintEmptyState } from '@/components/common/visual'
 import { WaitingGuide } from '@/components/common/visual/WaitingGuide'
 import { Button } from '@/components/ui/button'
@@ -41,7 +41,7 @@ import { PlanTodoRow } from './components/PlanTodoRow'
 import { RepoCandidatePanel } from './components/RepoCandidatePanel'
 import { RubricEditor } from './components/RubricEditor'
 import { derivePlanReadiness } from './planReadiness'
-import { buildPlanTodos, type PlanTodoId } from './planTodos'
+import { buildPlanTodos, type PlanTodo, type PlanTodoId } from './planTodos'
 import {
   canAutoStart,
   derivePlanLoadState,
@@ -53,7 +53,6 @@ interface PlanReviewViewProps {
 }
 
 export function PlanReviewView({ taskId }: PlanReviewViewProps) {
-  const navigate = useNavigate()
   const taskQuery = useTask(taskId)
   // GET /plan 404 alone does not mean "generating": it is checked against plan-generation
   // below. Poll only while a plan can still appear on its own.
@@ -91,12 +90,16 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const generatePlan = useGeneratePlan()
   const replan = useReplan()
   const [openTodo, setOpenTodo] = useState<PlanTodoId | null>(null)
-  const openedPlanId = useRef<string | null>(null)
   const [repoSelection, setRepoSelection] = useState<{
     planId: string
     urls: string[]
   } | null>(null)
-  const [approveOpen, setApproveOpen] = useState(false)
+  const [reviewingPlanId, setReviewingPlanId] = useState<string | null>(null)
+  const [decisionIssue, setDecisionIssue] = useState<{
+    state: 'unknown' | 'submit-error' | 'conflict' | 'waiting'
+    message: string
+    planId: string
+  } | null>(null)
   const [replanOpen, setReplanOpen] = useState(false)
   const [replanReason, setReplanReason] = useState('')
   const {
@@ -111,6 +114,10 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
 
   const task = taskQuery.data
   const plan = planQuery.data
+  const issue = decisionIssue?.planId === plan?.id &&
+    (decisionIssue?.state !== 'waiting' || task?.status === 'WAITING_USER_APPROVAL') ? decisionIssue : null
+  const decisionLocked = Boolean(issue && issue.state !== 'submit-error') || taskQuery.isError || planQuery.isError
+  const decisionPending = approvePlan.isPending || submitClarifications.isPending || selectCandidates.isPending || generatePlan.isPending || replan.isPending
   const planNotFound =
     !plan && planQuery.isError && (planQuery.error as { status?: number } | null)?.status === 404
   const generation = generationQuery.data
@@ -152,10 +159,10 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const selectedRepoUrls = useMemo(() => {
     if (!plan) return []
     if (repoSelection?.planId === plan.id) return repoSelection.urls
-    return plan.repo_candidates
+    return (candidatesQuery.data?.candidates ?? plan.repo_candidates)
       .filter((candidate) => candidate.selected)
       .map((candidate) => candidate.repo_url)
-  }, [plan, repoSelection])
+  }, [candidatesQuery.data, plan, repoSelection])
 
   // Questions where the user chose 不知道 → 采用默认值 (sent with source=default).
   const [defaultedIds, setDefaultedIds] = useState<string[]>([])
@@ -175,6 +182,8 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
         status: task.status,
         persistedRepoCount: task.repo_urls.length,
         locallySelectedRepoCount: selectedRepoUrls.length,
+        repositorySelectionChanged: repoSelection?.planId === plan?.id &&
+          (selectedRepoUrls.length !== task.repo_urls.length || selectedRepoUrls.some((url) => !task.repo_urls.includes(url))),
         missingRequiredClarifications: missingClarifications.length,
         rubricValid: isRubricValid(rubricWeights),
         blockingKind: task.blocking?.kind,
@@ -208,24 +217,31 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     ],
   )
 
-  useEffect(() => {
-    if (!plan || !task) return
-    if (usePlanDraftStore.getState().initializedForPlanId !== plan.id) return
-    if (openedPlanId.current === plan.id) return
-    openedPlanId.current = plan.id
-    const answers = usePlanDraftStore.getState().clarificationAnswers
-    const weights = usePlanDraftStore.getState().rubricWeights
-    const firstOpen = buildPlanTodos({
-      questionCount: plan.clarifying_questions.length,
-      missingRequiredClarifications: unansweredRequired(plan.clarifying_questions, answers).length,
-      persistedRepoCount: task.repo_urls.length,
-      locallySelectedRepoCount: selectedRepoUrls.length,
-      candidateCount: candidates.length,
-      rubricValid: isRubricValid(weights),
-      researchMode: task.research_mode ?? 'repo',
-    }).find((item) => item.state === 'todo')
-    setOpenTodo(firstOpen?.id ?? null)
-  }, [candidates.length, plan, selectedRepoUrls.length, task])
+  const currentTodo = readiness?.primaryAction === 'answer_clarifications' ? 'clarifications'
+    : readiness?.primaryAction === 'confirm_repositories' ? 'repositories'
+      : readiness?.primaryAction === 'fix_rubric' ? 'weights' : null
+  const currentDecision = todos.find((todo) => todo.id === currentTodo)
+
+  const recordDecisionError = (error: unknown, message: string) => {
+    if (!plan) return
+    const state = error instanceof MOError && error.status > 0 && error.status < 500
+      ? (error.status === 409 ? 'conflict' : 'submit-error')
+      : 'unknown'
+    setDecisionIssue({ state, message, planId: plan.id })
+  }
+
+  const checkDecision = async () => {
+    const [latestTask, latestPlan, latestCandidates] = await Promise.all([
+      taskQuery.refetch(), planQuery.refetch(), candidatesQuery.refetch(),
+    ])
+    if (!latestTask.isSuccess || !latestPlan.isSuccess) return
+    const taskChanged = latestTask.data.status !== task?.status ||
+      latestTask.data.repo_urls.join('\n') !== task?.repo_urls.join('\n')
+    if (taskChanged || latestPlan.data.id !== plan?.id ||
+      (issue?.state === 'conflict' && latestCandidates.isSuccess)) {
+      setDecisionIssue(null)
+    }
+  }
 
   const toggleRepository = (repoUrl: string) => {
     if (!plan) return
@@ -240,11 +256,12 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
   const confirmRepositories = async () => {
     // Backend only accepts a selection while the plan waits for the user; a stale
     // click during PLANNING would only produce a false error toast.
-    if (!waitingForUser) return
+    if (!waitingForUser || decisionLocked || decisionPending) return
     if (selectedRepoUrls.length < 1 || selectedRepoUrls.length > 5) {
       setOpenTodo('repositories')
       return
     }
+    setDecisionIssue(null)
     try {
       await selectCandidates.mutateAsync({
         taskId,
@@ -252,12 +269,12 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       })
       toast.success('已确认调研仓库')
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '确认仓库失败')
+      recordDecisionError(error, '确认仓库时')
     }
   }
 
   const sendClarifications = async () => {
-    if (!plan) return
+    if (!plan || decisionLocked || decisionPending) return
     if (missingClarifications.length > 0) {
       setOpenTodo('clarifications')
       return
@@ -266,6 +283,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       toast.info('计划还在生成，生成完成后再提交澄清。')
       return
     }
+    setDecisionIssue(null)
     try {
       await submitClarifications.mutateAsync({
         taskId,
@@ -281,17 +299,14 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       })
       toast.success('澄清已提交')
     } catch (error) {
-      // 答案保存在草稿里不会丢；409 多半是计划还在后台生成。
-      const message = error instanceof Error ? error.message : '提交澄清失败'
-      toast.error(/planning|409/i.test(message) ? '计划仍在生成，答案已保留，请稍候再提交' : message)
-      void planQuery.refetch()
-      void taskQuery.refetch()
+      recordDecisionError(error, '提交澄清时')
     }
   }
 
   const approve = async () => {
     // 仅论文任务没有仓库也可以批准（后端同样只对 repo 模式要求 repo_urls）。
-    if (!plan || !isRubricValid(rubricWeights) || (task?.repo_urls.length === 0 && task?.research_mode !== 'paper_only')) return
+    if (!plan || reviewingPlanId !== plan.id || readiness?.primaryAction !== 'approve_plan' || decisionLocked || decisionPending) return
+    setDecisionIssue(null)
     try {
       await approvePlan.mutateAsync({
         taskId,
@@ -300,23 +315,25 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
           disabled_step_ids: Array.from(disabledStepIds),
         },
       })
-      setApproveOpen(false)
-      toast.success('计划已批准；请在工作流中显式开始执行')
-      navigate(workflowPath)
+      setReviewingPlanId(null)
+      setDecisionIssue({ state: 'waiting', message: '', planId: plan.id })
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '批准计划失败')
+      setReviewingPlanId(null)
+      recordDecisionError(error, '批准计划时')
     }
   }
 
   // Questions can be answered while the plan is still generating; only submitting waits.
-  const clarificationEditable = ['WAITING_USER_CLARIFICATION', 'PLANNING', 'REPLANNING'].includes(task?.status ?? '')
+  const clarificationEditable = !decisionPending && !decisionLocked && ['WAITING_USER_CLARIFICATION', 'PLANNING', 'REPLANNING'].includes(task?.status ?? '')
 
   const regenerate = async () => {
+    if (decisionLocked || decisionPending) return
+    setDecisionIssue(null)
     try {
       await generatePlan.mutateAsync(taskId)
       toast.success('计划已重新生成')
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '重新生成失败')
+      recordDecisionError(error, '重新生成计划时')
     }
   }
 
@@ -334,24 +351,27 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
         await ensureGeneration.mutateAsync(taskId)
       } else {
         // other statuses go through POST /plan (joins a run already in flight)
-        void generatePlan.mutateAsync(taskId).catch((error: unknown) => {
-          toast.error(error instanceof Error ? error.message : '计划生成失败')
+        void generatePlan.mutateAsync(taskId).catch(() => {
+          toast.error('暂时无法生成计划，请核对生成状态。')
         })
         window.setTimeout(() => void generationQuery.refetch(), 500)
       }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '启动计划生成失败')
+    } catch {
+      toast.error('暂时无法启动规划，请核对生成状态。')
     }
   }
 
   const requestReplan = async () => {
+    if (decisionLocked || decisionPending) return
+    setDecisionIssue(null)
     try {
       await replan.mutateAsync({ taskId, payload: { reason: replanReason.trim() || null } })
       setReplanOpen(false)
       setReplanReason('')
       toast.success('已提交重规划请求')
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '重规划失败')
+      setReplanOpen(false)
+      recordDecisionError(error, '提交重规划时')
     }
   }
 
@@ -359,28 +379,22 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     switch (readiness?.primaryAction) {
       case 'confirm_repositories':
         return {
-          label: selectedRepoUrls.length > 0 ? '确认调研仓库' : '选择调研仓库',
-          onClick:
-            selectedRepoUrls.length > 0
-              ? () => void confirmRepositories()
-              : () => setOpenTodo('repositories'),
-          disabled: selectCandidates.isPending || !waitingForUser,
+          label: '确认调研仓库',
+          onClick: () => void confirmRepositories(),
+          disabled: decisionPending || decisionLocked || !waitingForUser || selectedRepoUrls.length < 1 || selectedRepoUrls.length > 5,
         }
       case 'answer_clarifications':
         return {
-          label: missingClarifications.length > 0 ? '回答澄清问题' : '提交澄清',
-          onClick:
-            missingClarifications.length > 0
-              ? () => setOpenTodo('clarifications')
-              : () => void sendClarifications(),
-          disabled: submitClarifications.isPending,
+          label: '提交澄清',
+          onClick: () => void sendClarifications(),
+          disabled: missingClarifications.length > 0 || decisionPending || decisionLocked || task?.status !== 'WAITING_USER_CLARIFICATION',
         }
       case 'fix_rubric':
-        return { label: '调整评分权重', onClick: () => setOpenTodo('weights') }
+        return undefined
       case 'approve_plan':
-        return { label: CTA_COPY.approve, onClick: () => setApproveOpen(true) }
+        return { label: CTA_COPY.approve, onClick: () => plan && setReviewingPlanId(plan.id), disabled: decisionPending || decisionLocked }
       case 'open_workflow':
-        return { label: CTA_COPY.viewWorkflow, href: workflowPath }
+        return { label: '前往工作流', href: workflowPath }
       default:
         return undefined
     }
@@ -394,7 +408,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       return (
         <BlueprintEmptyState
           title="计划生成失败"
-          description={generation?.error ? `原因：${generation.error}` : '后台生成计划时出错。'}
+          description="后台未能生成计划。可重试生成。"
           icon={<AlertCircle className="h-5 w-5 text-m3-error" aria-hidden />}
           action={
             <Button size="sm" disabled={ensureGeneration.isPending || generatePlan.isPending} onClick={() => void startGeneration()}>
@@ -453,11 +467,89 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     }
   }
 
+  const renderTodo = (todo: PlanTodo) => (
+    <>
+      {todo.id === 'clarifications' && (
+        <section className="space-y-4">
+          {clarificationEditable && task?.status !== 'WAITING_USER_CLARIFICATION' && (
+            <p className="m3-control-text text-m3-muted" data-testid="clarification-wait-note">计划还在生成，可以先选好答案，生成完成后再提交。</p>
+          )}
+          {plan?.clarifying_questions.map((question) => (
+            <div key={question.id} className="m3-plan-q">
+              <Label htmlFor={`question-${question.id}`}>
+                {question.question}{question.required && !question.recommended_answer ? ' *' : ''}
+              </Label>
+              {question.why && <p className="m3-control-text text-m3-muted">{question.why}</p>}
+              {question.options.length > 0 ? (
+                <select
+                  id={`question-${question.id}`}
+                  className="m3-plan-select"
+                  value={clarificationAnswers[question.id] ?? ''}
+                  disabled={!clarificationEditable}
+                  onChange={(event) => answerClarification(question.id, event.target.value)}
+                >
+                  <option value="">请选择</option>
+                  {question.options.map((option) => <option key={option}>{option}</option>)}
+                </select>
+              ) : (
+                <Input
+                  id={`question-${question.id}`}
+                  className="mt-2"
+                  value={clarificationAnswers[question.id] ?? ''}
+                  disabled={!clarificationEditable}
+                  onChange={(event) => answerClarification(question.id, event.target.value)}
+                />
+              )}
+              {question.recommended_answer && (
+                <div className="m3-control-text mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="m3-chip"
+                    data-testid={`clarification-default-${question.id}`}
+                    disabled={!clarificationEditable}
+                    aria-pressed={defaultedIds.includes(question.id)}
+                    onClick={() => answerClarification(question.id, question.recommended_answer ?? '', true)}
+                  >
+                    不知道，用默认值
+                  </button>
+                  <span className="text-m3-muted">
+                    默认：{question.recommended_answer}
+                    {defaultedIds.includes(question.id) || question.answer_source === 'default'
+                      ? '（会作为假设写进简报和报告）'
+                      : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+          ))}
+          {plan?.clarifying_questions.length === 0 && <p className="m3-control-text">当前没有待回答的澄清问题。</p>}
+        </section>
+      )}
+      {todo.id === 'repositories' && (
+        <RepoCandidatePanel
+          candidates={candidates}
+          selectedRepoUrls={selectedRepoUrls}
+          discoveryNote={candidatesQuery.data?.discovery_note ?? null}
+          disabled={!waitingForUser || decisionPending || decisionLocked}
+          onToggle={toggleRepository}
+        />
+      )}
+      {todo.id === 'weights' && (
+        <RubricEditor
+          weights={rubricWeights}
+          editable={task?.status === 'WAITING_USER_APPROVAL' && !decisionPending && !decisionLocked}
+          onChange={setRubricWeight}
+        />
+      )}
+    </>
+  )
+
   return (
     <QueryState
       isLoading={taskQuery.isLoading || planQuery.isLoading || (!plan && loadState === 'loading')}
-      isError={taskQuery.isError || loadState === 'error'}
+      isError={planQuery.isError || taskQuery.isError || loadState === 'error'}
       error={taskQuery.error ?? planQuery.error}
+      hasData={Boolean(plan && task)}
       onRetry={() => {
         void taskQuery.refetch()
         void planQuery.refetch()
@@ -469,23 +561,43 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       {task && plan && (
         <div className="min-w-0">
           <PlanCard
-            summary={plan.task_summary}
+            summary={plan.task_summary.trim().replace(/\s+/g, ' ') === task.goal.trim().replace(/\s+/g, ' ')
+              ? null
+              : plan.task_summary}
             steps={plan.proposed_steps}
             disabledStepIds={disabledStepIds}
-            editable={task.status === 'WAITING_USER_APPROVAL'}
+            editable={task.status === 'WAITING_USER_APPROVAL' && !decisionPending && !decisionLocked}
             onToggleStep={toggleStep}
             blocker={readiness?.blocker ?? null}
             primary={primaryAction}
-            statusBadge={<TaskStatusBadge status={task.status} />}
-            checklist={todos.map((todo) => ({ id: todo.id, label: `${todo.title}：${todo.summary}`, done: todo.state !== 'todo' }))}
+            current={(issue || currentDecision || readiness?.primaryAction === 'approve_plan' || task.status === 'PLAN_APPROVED') ? (
+              <>
+                {issue && (issue.state !== 'waiting' || task.status === 'WAITING_USER_APPROVAL') && <ActionFeedback
+                  state={issue.state}
+                  title={issue.state === 'waiting' ? '批准已提交，等待服务端确认' : undefined}
+                  description={issue.state === 'unknown'
+                    ? `${issue.message}暂时无法确认结果。请核对当前计划，输入已保留。`
+                    : issue.state === 'conflict'
+                      ? `${issue.message}发现计划状态变化。请读取最新计划后继续。`
+                      : issue.state === 'submit-error' ? `${issue.message}请求未完成，输入已保留。` : undefined}
+                  action={decisionLocked && <Button variant="outline" onClick={() => void checkDecision()}>核对状态</Button>}
+                />}
+                {currentDecision && <div className="m3-task-decision-body">
+                  {currentDecision.id === 'clarifications' && <h3>澄清研究范围</h3>}
+                  {renderTodo(currentDecision)}
+                </div>}
+                {readiness?.primaryAction === 'approve_plan' && <p>计划已可审阅。批准后可前往工作流开始执行。</p>}
+                {task.status === 'PLAN_APPROVED' && task.blocking?.kind !== 'report_recovery' && <p>计划已批准，可以进入工作流开始执行。</p>}
+              </>
+            ) : null}
             sideFooter={
               <>
                 <div className="m3-plan-side-actions">
-                  <button type="button" className="m3-btn m3-btn--outlined m3-btn--block" disabled={generatePlan.isPending} onClick={() => void regenerate()}>
+                  <button type="button" className="m3-btn m3-btn--outlined m3-btn--block" disabled={decisionPending || decisionLocked} onClick={() => void regenerate()}>
                     <RefreshCcw aria-hidden />
                     重新生成计划
                   </button>
-                  <button type="button" className="m3-btn m3-btn--text m3-btn--block" onClick={() => setReplanOpen(true)}>
+                  <button type="button" className="m3-btn m3-btn--text m3-btn--block" disabled={decisionPending || decisionLocked} onClick={() => setReplanOpen(true)}>
                     请求重规划
                   </button>
                 </div>
@@ -515,106 +627,27 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
               </>
             }
           >
-            {todos.map((todo, todoIndex) => (
+            {todos.filter((todo) => todo.id !== currentTodo).map((todo) => (
               <PlanTodoRow
                 key={todo.id}
-                index={todoIndex + 1}
                 todo={todo}
                 open={openTodo === todo.id}
                 onToggle={() => setOpenTodo((current) => (current === todo.id ? null : todo.id))}
               >
-                {todo.id === 'clarifications' && (
-                  <section className="space-y-4">
-                    {clarificationEditable && task.status !== 'WAITING_USER_CLARIFICATION' && (
-                      <p className="text-xs text-[var(--mo-ink-muted)]" data-testid="clarification-wait-note">计划还在生成，可以先选好答案，生成完成后再提交。</p>
-                    )}
-                    {plan.clarifying_questions.length === 0 ? (
-                      <p className="text-sm text-[var(--mo-ink-muted)]">当前没有待回答的澄清问题。</p>
-                    ) : (
-                      plan.clarifying_questions.map((question) => (
-                        <div key={question.id} className="m3-plan-q">
-                          <Label htmlFor={`question-${question.id}`}>
-                            {question.question}{question.required && !question.recommended_answer ? ' *' : ''}
-                          </Label>
-                          {question.why && (
-                            <p className="mt-1 text-xs text-[var(--mo-ink-muted)]">{question.why}</p>
-                          )}
-                          {question.options.length > 0 ? (
-                            <select
-                              id={`question-${question.id}`}
-                              className="m3-plan-select"
-                              value={clarificationAnswers[question.id] ?? ''}
-                              disabled={!clarificationEditable}
-                              onChange={(event) => answerClarification(question.id, event.target.value)}
-                            >
-                              <option value="">请选择</option>
-                              {question.options.map((option) => <option key={option}>{option}</option>)}
-                            </select>
-                          ) : (
-                            <Input
-                              id={`question-${question.id}`}
-                              className="mt-2"
-                              value={clarificationAnswers[question.id] ?? ''}
-                              disabled={!clarificationEditable}
-                              onChange={(event) => answerClarification(question.id, event.target.value)}
-                            />
-                          )}
-                          {question.recommended_answer && (
-                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                              <button
-                                type="button"
-                                className="m3-chip"
-                                data-testid={`clarification-default-${question.id}`}
-                                disabled={!clarificationEditable}
-                                aria-pressed={defaultedIds.includes(question.id)}
-                                onClick={() => answerClarification(question.id, question.recommended_answer ?? '', true)}
-                              >
-                                不知道，用默认值
-                              </button>
-                              <span className="text-[var(--mo-ink-muted)]">
-                                默认：{question.recommended_answer}
-                                {defaultedIds.includes(question.id) || question.answer_source === 'default'
-                                  ? '（会作为假设写进简报和报告）'
-                                  : ''}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </section>
-                )}
-                {todo.id === 'repositories' && (
-                  <RepoCandidatePanel
-                    candidates={candidates}
-                    selectedRepoUrls={selectedRepoUrls}
-                    discoveryNote={candidatesQuery.data?.discovery_note ?? null}
-                    disabled={!waitingForUser}
-                    pending={selectCandidates.isPending}
-                    onToggle={toggleRepository}
-                    onConfirm={() => void confirmRepositories()}
-                  />
-                )}
-                {todo.id === 'weights' && (
-                  <RubricEditor
-                    weights={rubricWeights}
-                    editable={task.status === 'WAITING_USER_APPROVAL'}
-                    onChange={setRubricWeight}
-                  />
-                )}
+                {renderTodo(todo)}
               </PlanTodoRow>
             ))}
           </PlanCard>
 
-          <Dialog open={approveOpen} onOpenChange={setApproveOpen}>
+          <Dialog open={reviewingPlanId === plan.id} onOpenChange={(open) => !open && setReviewingPlanId(null)}>
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>确认批准计划？</DialogTitle>
                 <DialogDescription>批准后仅解锁工作流；执行仍需在工作流中显式开始，高风险节点仍会拦截审批。</DialogDescription>
               </DialogHeader>
               <DialogFooter>
-                <Button variant="outline" onClick={() => setApproveOpen(false)}>取消</Button>
-                <Button disabled={approvePlan.isPending} onClick={() => void approve()}>
+                <Button variant="outline" onClick={() => setReviewingPlanId(null)}>取消</Button>
+                <Button disabled={decisionPending || decisionLocked || readiness?.primaryAction !== 'approve_plan'} onClick={() => void approve()}>
                   批准计划<ArrowRight className="h-4 w-4" aria-hidden />
                 </Button>
               </DialogFooter>

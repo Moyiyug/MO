@@ -8,6 +8,7 @@ from ..models.enums import NodeStatus, TaskStatus
 from ..models.execution_control import InterruptStatus
 from ..models.research_generation import sanitize_generation_error_summary
 from ..models.task import TaskBlocking
+from ..models.step_approval import public_step_scope
 from ..storage.repositories import EventRepository, PendingInterruptRepository
 from ..storage.tables import ExecutionBoundaryTable
 
@@ -55,6 +56,7 @@ def public_task_blocking(
                 actions=actions,
                 requires_ack=ack,
             )
+        scope = public_step_scope(pending.approval_scope) if pending.kind.value == "step_approval" else None
         return TaskBlocking(
             kind=pending.kind.value,
             reason_code=boundary.failure_code if boundary is not None else None,
@@ -63,6 +65,9 @@ def public_task_blocking(
             since=pending.created_at,
             required_action=_safe(pending.required_action, 200),
             available_actions=available_actions,
+            interrupt_id=pending.id,
+            approval_scope=scope,
+            approval_unavailable_reason=("此次审批缺少可安全展示的完整对象，无法批准。请拒绝或重新规划。" if pending.kind.value == "step_approval" and scope is None else None),
         )
     if status is TaskStatus.FAILED:
         events = EventRepository(session).list_since(task_id, 0)

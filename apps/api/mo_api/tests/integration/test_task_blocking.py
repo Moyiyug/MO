@@ -23,6 +23,34 @@ async def test_new_task_blocking_is_null(client, created_task_id) -> None:
     assert response.json()["blocking"] is None
 
 
+async def test_scope_get_is_read_only_and_api_rejects_unbound_or_stale_approval(client, created_task_id, engine, monkeypatch):
+    from mo_api.models.step_approval import capture_step_scope
+    from mo_api.services.execution_service import ExecutionService
+    scope = capture_step_scope({"action": "smoke_test", "targets": [{"repo_url": "https://github.com/o/r", "command": "python --version"}]})
+    with Session(engine) as session:
+        TaskRepository(session).update_status(created_task_id, TaskStatus.EXECUTING)
+        pending = PendingInterruptRepository(session).request(
+            task_id=created_task_id, node="sandbox_runner", kind=InterruptKind.STEP_APPROVAL,
+            reason="review commands", required_action="approve", risk="high",
+            idempotency_key="api-object", status=InterruptStatus.WAITING_USER,
+            approval_scope=scope.model_dump(mode="json"),
+        )
+    url = f"/api/tasks/{created_task_id}"
+    first = (await client.get(url)).json()["blocking"]
+    assert first["approval_scope"] == scope.model_dump(mode="json")
+    assert first["interrupt_id"] == pending.id
+    assert (await client.get(url)).json()["blocking"] == first
+    approve_url = f"{url}/steps/sandbox_runner/approve"
+    for body in [{"approved": True}, {"approved": True, "interrupt_id": "old", "approval_fingerprint": scope.fingerprint}, {"approved": True, "interrupt_id": pending.id, "approval_fingerprint": "old"}]:
+        assert (await client.post(approve_url, json=body)).status_code == 409
+    with Session(engine) as session:
+        assert PendingInterruptRepository(session).get_active(created_task_id).status is InterruptStatus.WAITING_USER
+    monkeypatch.setattr(ExecutionService, "_schedule_run", lambda *a, **kw: True)
+    response = await client.post(approve_url, json={"approved": True, "interrupt_id": pending.id, "approval_fingerprint": scope.fingerprint})
+    assert response.status_code == 200
+    assert response.json()["status"] == "resume_pending"
+
+
 async def test_waiting_step_approval_projects_kind_and_node(
     client, created_task_id, engine
 ) -> None:

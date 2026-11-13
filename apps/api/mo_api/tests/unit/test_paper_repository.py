@@ -113,7 +113,7 @@ def test_migration_upgrade_idempotent(tmp_path, monkeypatch):
     )
     command.upgrade(alembic_config(empty_engine), "head")
     command.upgrade(alembic_config(empty_engine), "head")
-    assert current_revision(empty_engine) == "0021_repro_requests"
+    assert current_revision(empty_engine) == "0022_step_approval_scope"
     names = set(inspect(empty_engine).get_table_names())
     assert {"paper_records", "paper_cards", "paper_scout_results"} <= names
     _assert_matches_metadata(empty_engine)
@@ -126,7 +126,7 @@ def test_migration_upgrade_idempotent(tmp_path, monkeypatch):
     SQLModel.metadata.create_all(created)
     monkeypatch.setattr("mo_api.storage.db.get_engine", lambda: created)
     init_db()
-    assert current_revision(created) == "0021_repro_requests"
+    assert current_revision(created) == "0022_step_approval_scope"
     _assert_matches_metadata(created)
     empty_engine.dispose()
     created.dispose()

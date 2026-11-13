@@ -41,3 +41,4 @@ class PendingInterrupt(BaseModel):
     idempotency_key: str
     created_at: datetime
     resolved_at: datetime | None = None
+    approval_scope: dict | None = None

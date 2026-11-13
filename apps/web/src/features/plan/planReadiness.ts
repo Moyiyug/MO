@@ -16,6 +16,7 @@ export interface PlanReadinessInput {
   locallySelectedRepoCount: number
   missingRequiredClarifications: number
   rubricValid: boolean
+  repositorySelectionChanged?: boolean
   blockingKind?: TaskBlocking['kind'] | null
   /** paper_only tasks have papers, not repositories, as the research object */
   researchMode?: 'repo' | 'paper_only'
@@ -32,6 +33,7 @@ export function derivePlanReadiness({
   locallySelectedRepoCount,
   missingRequiredClarifications,
   rubricValid,
+  repositorySelectionChanged = false,
   blockingKind,
   researchMode = 'repo',
 }: PlanReadinessInput): PlanReadinessResult {
@@ -41,19 +43,22 @@ export function derivePlanReadiness({
       primaryAction: 'open_workflow',
     }
   }
-  if (researchMode !== 'paper_only' && persistedRepoCount === 0) {
+  if (['PLAN_APPROVED', 'EXECUTING', 'REPORT_DRAFT', 'REVIEW_REQUIRED', 'DONE'].includes(status)) {
+    return { blocker: null, primaryAction: 'open_workflow' }
+  }
+  if (status === 'WAITING_USER_CLARIFICATION' || missingRequiredClarifications > 0) {
+    return {
+      blocker: missingRequiredClarifications > 0 ? '请回答所有必填澄清问题。' : null,
+      primaryAction: 'answer_clarifications',
+    }
+  }
+  if (researchMode !== 'paper_only' && (persistedRepoCount === 0 || repositorySelectionChanged)) {
     return {
       blocker:
         locallySelectedRepoCount > 0
           ? '请先确认至少一个调研仓库并写回任务。'
           : PAGE_GUIDE_COPY.planReview.blockReasons.noRepoSelected,
       primaryAction: 'confirm_repositories',
-    }
-  }
-  if (missingRequiredClarifications > 0) {
-    return {
-      blocker: '请回答所有必填澄清问题。',
-      primaryAction: 'answer_clarifications',
     }
   }
   if (!rubricValid) {
@@ -64,18 +69,6 @@ export function derivePlanReadiness({
   }
   if (status === 'WAITING_USER_APPROVAL') {
     return { blocker: null, primaryAction: 'approve_plan' }
-  }
-  if (status === 'WAITING_USER_CLARIFICATION') {
-    return { blocker: null, primaryAction: 'answer_clarifications' }
-  }
-  if (
-    status === 'PLAN_APPROVED' ||
-    status === 'EXECUTING' ||
-    status === 'REPORT_DRAFT' ||
-    status === 'REVIEW_REQUIRED' ||
-    status === 'DONE'
-  ) {
-    return { blocker: null, primaryAction: 'open_workflow' }
   }
   return { blocker: null, primaryAction: null }
 }

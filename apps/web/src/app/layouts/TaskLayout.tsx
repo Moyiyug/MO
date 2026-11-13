@@ -8,6 +8,9 @@ import { useProposals } from '@/api/proposals'
 import { useTask } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
 import { TaskStatusBadge } from '@/components/common/StatusBadge'
+import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
+import { TaskGoalDetails } from '@/features/tasks/components/TaskGoal'
+import { shortTaskGoal } from '@/features/tasks/taskGoal'
 import { TaskStageRail } from '@/features/tasks/components/TaskStageRail'
 import { relativeTimeZh } from '@/lib/relativeTime'
 import {
@@ -50,6 +53,7 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
       isLoading={taskQuery.isLoading}
       isError={taskQuery.isError}
       error={taskQuery.error}
+      hasData={Boolean(task)}
       isEmpty={!taskQuery.isLoading && !taskQuery.isError && !task}
       emptyTitle="未找到任务"
       emptyDescription="这个任务暂时不可用，请返回研究任务列表后重试。"
@@ -59,27 +63,24 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
     >
       {task && (
         <div className="mo-task-workspace m3-task min-w-0">
-          <header className="mo-task-context m3-task-head min-w-0">
-            <Link to={routePaths.tasks.list()} className="m3-btn m3-btn--icon m3-task-back" aria-label="返回研究任务列表">
-              <ArrowLeft aria-hidden="true" />
-            </Link>
-            <div className="mo-task-context-copy min-w-0 flex-1">
-              <p className="mo-task-context-kicker">
-                <span>研究任务</span>
+          <WorkspaceHeader
+            className="mo-task-context m3-task-head m3-fixed-task-header"
+            title={shortTaskGoal(task.goal)}
+            leading={
+              <Link to={routePaths.tasks.list()} className="m3-btn m3-btn--icon" aria-label="返回研究任务列表">
+                <ArrowLeft aria-hidden="true" />
+              </Link>
+            }
+            description={
+              <div className="m3-fixed-task-meta">
                 <TaskStatusBadge status={task.status} />
+                {taskMeta(task) && <span>{taskMeta(task)}</span>}
                 {task.proposal_id && <SourceProposalLink proposalId={task.proposal_id} />}
-                <span className="m3-task-meta">{taskMeta(task)}</span>
-              </p>
-              <h1 className="mo-task-context-title m3-brand-font" title={task.goal}>
-                {task.goal}
-              </h1>
-            </div>
-            {primaryAction && (
-              <div className="mo-task-context-actions" role="region" aria-label="任务主操作">
-                {primaryAction}
+                <TaskGoalDetails key={task.task_id} goal={task.goal} />
               </div>
-            )}
-          </header>
+            }
+            actions={primaryAction && <div className="mo-task-context-actions" role="region" aria-label="任务主操作">{primaryAction}</div>}
+          />
           <TaskStageRail
             stages={getTaskStageState(
               task,
@@ -117,5 +118,5 @@ function taskMeta(task: TaskResponse): string {
   if (papers) parts.push(`${papers} 篇论文`)
   const when = relativeTimeZh(task.updated_at)
   if (when) parts.push(`更新于 ${when}`)
-  return parts.length ? `· ${parts.join(' · ')}` : ''
+  return parts.join(' · ')
 }

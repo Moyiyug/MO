@@ -6,7 +6,7 @@ export type TaskStatusFilter = 'all' | 'active' | 'attention' | 'draft' | 'done'
 export const TASK_FILTERS: Array<{ id: TaskStatusFilter; label: string }> = [
   { id: 'all', label: '全部' },
   { id: 'active', label: '进行中' },
-  { id: 'attention', label: '等你确认' },
+  { id: 'attention', label: '需要处理' },
   { id: 'draft', label: '报告草稿' },
   { id: 'done', label: '已完成' },
   { id: 'failed', label: '失败' },
@@ -30,8 +30,13 @@ export function taskGroup(status: TaskStatus): Exclude<TaskStatusFilter, 'all'> 
   return GROUP[status] ?? 'active'
 }
 
+export function taskActivityGroup(task: TaskResponse): Exclude<TaskStatusFilter, 'all'> {
+  if (task.blocking?.kind === 'step_approval' || task.blocking?.kind === 'report_recovery') return 'attention'
+  return taskGroup(task.status)
+}
+
 export function matchesFilter(task: TaskResponse, filter: TaskStatusFilter): boolean {
-  return filter === 'all' || taskGroup(task.status) === filter
+  return filter === 'all' || taskActivityGroup(task) === filter
 }
 
 /** 今天 / 本周 / 更早 — list section by last activity. */

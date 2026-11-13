@@ -31,7 +31,6 @@ function renderCard(primary: { label: string; onClick?: () => void; href?: strin
         onToggleStep={vi.fn()}
         blocker="请先确认仓库"
         primary={primary}
-        statusBadge={<span>待批准</span>}
       >
         <p>待办</p>
       </PlanCard>
@@ -42,7 +41,7 @@ function renderCard(primary: { label: string; onClick?: () => void; href?: strin
 describe('PlanCard', () => {
   it('keeps the step list collapsed until the reader opens it', () => {
     renderCard({ label: '继续' })
-    const details = screen.getByText('计划步骤（共 1 步，默认折叠）').closest('details')
+    const details = screen.getByText('计划步骤（共 1 步）').closest('details')
     expect(details).not.toHaveAttribute('open')
     expect(screen.getByText('请先确认仓库')).toBeInTheDocument()
   })

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.tests.step_approval_helpers import approval_binding
+
 import json
 import re
 import uuid
@@ -162,7 +164,7 @@ async def test_execute_graph_interrupt_and_resume(
             e.node == "repo_ingest" and e.status.value == "waiting_user" for e in events
         )
 
-    await executor.approve_step(task_id, "repo_ingest", True)
+    await executor.approve_step(task_id, "repo_ingest", True, **approval_binding(engine, task_id))
 
     task = None
     for _ in range(100):

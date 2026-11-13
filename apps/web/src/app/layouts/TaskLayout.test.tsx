@@ -192,10 +192,7 @@ describe('TaskLayout', () => {
     expect(
       within(stageRail).getByRole('link', { name: '进度，当前阶段' }),
     ).toHaveAttribute('aria-current', 'step')
-    expect(scrollIntoView).toHaveBeenCalledWith({
-      block: 'nearest',
-      inline: 'center',
-    })
+    expect(scrollIntoView).not.toHaveBeenCalled()
     expect(
       within(stageRail).getByRole('link', { name: '依据，后续阶段' }),
     ).toHaveAttribute('data-stage-progress', 'upcoming')

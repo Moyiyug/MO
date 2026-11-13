@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.tests.step_approval_helpers import approved_resume
+
 import os
 from types import SimpleNamespace
 
@@ -240,7 +242,7 @@ async def test_index_expansion_interrupts_until_approved(engine, tmp_path, monke
         await _until_interrupt(graph, _state(task_id, url), config)
         snapshot = await graph.aget_state(config)
         assert _interrupt_reason(snapshot) == "INDEX_EXPANSION_APPROVAL_REQUIRED"
-        await graph.ainvoke(Command(resume={"approved": True}), config)
+        await graph.ainvoke(await approved_resume(graph, config), config)
         snapshot = await graph.aget_state(config)
         assert snapshot.next == ()
         assert snapshot.values.get("repo_cards")
@@ -287,7 +289,7 @@ async def test_approved_card_review_retries_once_and_publishes(engine, tmp_path,
         snapshot = await graph.aget_state(config)
         assert _interrupt_reason(snapshot) == "MODEL_CALL_FAILED"
         assert gateway.calls == 1
-        await graph.ainvoke(Command(resume={"approved": True}), config)
+        await graph.ainvoke(await approved_resume(graph, config), config)
         snapshot = await graph.aget_state(config)
         assert snapshot.next == ()
         assert snapshot.values.get("repo_cards")
@@ -425,7 +427,7 @@ async def test_second_card_failure_interrupts_again_and_keeps_sibling(
     try:
         await _until_interrupt(graph, _state(task_id, [good, bad]), config)
         calls_at_first_pause = gateway.calls
-        await _until_interrupt(graph, Command(resume={"approved": True}), config)
+        await _until_interrupt(graph, await approved_resume(graph, config), config)
         snapshot = await graph.aget_state(config)
         assert snapshot.next == ("repo_ingest",)
         assert _interrupt_reason(snapshot) == "MODEL_CALL_FAILED"

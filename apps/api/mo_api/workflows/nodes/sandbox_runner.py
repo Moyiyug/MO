@@ -5,10 +5,9 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from langgraph.types import interrupt
+from ..step_approval import request_step_approval
 from sqlmodel import Session
 
-from ...adapters.sandbox import SandboxRunner
 from ...config import get_settings
 from ...models.enums import EvidenceStrength, NodeStatus, SourceType
 from ...models.evidence import EvidenceItem
@@ -68,19 +67,14 @@ async def sandbox_runner(state: MOState) -> MOState:
         )
         return {}
 
-    commands_preview: list[str] = []
-    for card in repo_cards:
-        cmds = card.test_commands or ["python --version"]
-        commands_preview.extend(f"{SandboxRunner.repo_slug(card.repo_url)}: {c}" for c in cmds)
-
-    decision = interrupt(
-        {
-            "action": "smoke_test",
-            "requires_approval": True,
-            "node": NODE_ID,
-            "commands": commands_preview,
-        }
-    )
+    targets = [
+        {"repo_url": card.repo_url, "command": cmd}
+        for card in repo_cards for cmd in card.test_commands or ["python --version"]
+    ]
+    decision = request_step_approval({
+        "action": "smoke_test", "requires_approval": True, "node": NODE_ID,
+        "targets": targets,
+    })
     if not decision.get("approved"):
         await publish_node_event(
             ctx,

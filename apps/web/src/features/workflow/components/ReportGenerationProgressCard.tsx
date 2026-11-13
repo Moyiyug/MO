@@ -1,4 +1,10 @@
+import { useRef, useState } from 'react'
+
+import { MOError } from '@/api/client'
 import { decideReportRecovery, sourceStatusLines, submitDecision } from '@/api/reportV3'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { Button } from '@/components/ui/button'
+import type { RecoveryAction } from '@/features/report/components/ReportRecoveryPanel'
 import { ReportRecoveryPanel } from '@/features/report/components/ReportRecoveryPanel'
 import { recoveryContextFromProgress } from '@/features/report/readerContract'
 import type { ReportGenerationProgress } from '@/types'
@@ -6,6 +12,8 @@ import type { ReportGenerationProgress } from '@/types'
 
 interface ReportGenerationProgressCardProps {
   progress: ReportGenerationProgress
+  onRefresh?: () => Promise<boolean | void>
+  stale?: boolean
 }
 
 function formatDuration(totalSeconds: number): string {
@@ -25,8 +33,44 @@ function remainingCopy(progress: ReportGenerationProgress): string | null {
 
 export function ReportGenerationProgressCard({
   progress,
+  onRefresh,
+  stale = false,
 }: ReportGenerationProgressCardProps) {
   const recovery = recoveryContextFromProgress(progress)
+  const [decision, setDecision] = useState<{
+    interruptId: string
+    state: 'pending' | 'accepted' | 'conflict' | 'unknown' | 'submit-error'
+  } | null>(null)
+  const sending = useRef<string | null>(null)
+  const decisionState = recovery && decision?.interruptId === recovery.interrupt_id ? decision.state : null
+  const locked = stale || Boolean(decisionState && decisionState !== 'submit-error')
+
+  const decide = async (action: RecoveryAction, ack: boolean) => {
+    if (!recovery || locked || sending.current === recovery.interrupt_id) return
+    const interruptId = recovery.interrupt_id
+    sending.current = interruptId
+    setDecision({ interruptId, state: 'pending' })
+    try {
+      const descriptor = recovery.available_actions?.find((item) => item.action === action)
+      if (descriptor) {
+        await submitDecision(progress.task_id, descriptor, {
+          budget: descriptor.suggested_budget,
+          chargeAck: ack,
+        })
+      } else {
+        await decideReportRecovery(progress.task_id, recovery, action, ack)
+      }
+      setDecision({ interruptId, state: 'accepted' })
+      void onRefresh?.()
+    } catch (error) {
+      const state = error instanceof MOError && error.status > 0 && error.status < 500
+        ? (error.status === 409 ? 'conflict' : 'submit-error')
+        : 'unknown'
+      setDecision({ interruptId, state })
+    } finally {
+      if (sending.current === interruptId) sending.current = null
+    }
+  }
   const shownPercent = progress.blocker_reason
     ? Math.min(99, progress.progress_percent)
     : progress.progress_percent
@@ -49,7 +93,7 @@ export function ReportGenerationProgressCard({
             {awaitingApproval ? null : <span className="mo-ring" aria-hidden="true" />}
             {awaitingApproval ? '报告生成已暂停' : '正在生成最终科研报告'}
           </h2>
-          <p className="mt-1 text-sm text-[var(--mo-ink-muted)]">{progress.message}</p>
+          {!awaitingApproval && <p className="m3-control-text text-m3-muted">{progress.message}</p>}
         </div>
         <p className="mo-report-progress-phase">
           <span>当前阶段</span>
@@ -76,13 +120,16 @@ export function ReportGenerationProgressCard({
           <span>已用时 {formatDuration(progress.elapsed_seconds)}</span>
           {remaining && <span>{remaining}</span>}
         </div>
-        <p className="mt-1 text-xs text-[var(--mo-ink-muted)]">
+        <p className="m3-control-text text-m3-muted">
           百分比来自已持久化阶段；若质量复审触发定向修订，完成时间可能延长。
         </p>
       </div>
 
       {recovery ? (
         <ReportRecoveryPanel
+          key={recovery.interrupt_id}
+          locked={locked}
+          approvalOnly
           savedPhase={progress.phase_label}
           gapSummary={progress.message}
           allowedActions={recovery.allowed_actions}
@@ -103,20 +150,20 @@ export function ReportGenerationProgressCard({
           requiredInput={progress.required_input}
           affectedSections={progress.current_section_label ? [progress.current_section_label] : []}
           idempotencyKey={`recovery-${recovery.interrupt_id}`}
-          onDecide={(action, _key, ack, startExecution) => {
-            const descriptor = recovery.available_actions?.find((item) => item.action === action)
-            if (descriptor) {
-              void submitDecision(progress.task_id, descriptor, {
-                budget: descriptor.suggested_budget,
-                chargeAck: ack,
-                startExecution,
-              })
-              return
-            }
-            void decideReportRecovery(progress.task_id, recovery, action, ack)
-          }}
+          onDecide={(action, _key, ack) => decide(action, ack)}
         />
       ) : null}
+      {decisionState && <ActionFeedback
+        state={decisionState === 'accepted' ? 'waiting' : decisionState}
+        title={decisionState === 'accepted' ? '恢复决定已提交，等待服务端确认' : undefined}
+        description={decisionState === 'unknown' ? '暂时无法确认恢复决定是否已接收。请核对服务端状态。' : undefined}
+        action={onRefresh && ['unknown', 'accepted', 'conflict'].includes(decisionState) && (
+          <Button variant="outline" onClick={async () => {
+            const refreshed = await onRefresh()
+            if (refreshed && decisionState === 'conflict') setDecision(null)
+          }}>核对报告恢复状态</Button>
+        )}
+      />}
 
       {sourceLines.length > 0 && (
         <ul className="mt-3 space-y-1 text-sm text-m3-on-warn" aria-label="摄取与资料状态">
@@ -127,7 +174,7 @@ export function ReportGenerationProgressCard({
       )}
 
       {progress.phase_completed_items != null && progress.phase_total_items != null && (
-        <p className="mt-3 text-sm font-medium text-[var(--mo-ink)]">
+        <p className="mt-3 m3-control-text font-medium">
           已完成 {progress.phase_completed_items} / {progress.phase_total_items} 个章节
         </p>
       )}
@@ -138,7 +185,7 @@ export function ReportGenerationProgressCard({
         </p>
       )}
       {progress.can_leave_page && !awaitingApproval && (
-        <p className="mt-3 text-sm text-[var(--mo-ink-muted)]">
+        <p className="mt-3 m3-control-text text-m3-muted">
           可以安全离开此页面，任务会在后台继续；返回后将按服务端记录恢复进度。
         </p>
       )}

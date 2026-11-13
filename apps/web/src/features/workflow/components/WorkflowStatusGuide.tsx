@@ -1,138 +1,86 @@
 import type { ReactNode } from 'react'
+import { Activity, ArrowRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
-import { CTA_COPY, PAGE_GUIDE_COPY } from '@/lib/uiCopy'
+import { CTA_COPY } from '@/lib/uiCopy'
 import type { TaskStatus } from '@/types'
-
-export interface WorkflowCounts {
-  total: number
-  completed: number
-  running: number
-  waiting_user: number
-  failed: number
-}
 
 interface WorkflowStatusGuideProps {
   taskStatus: TaskStatus
   planPath: string
   reportPath: string
-  waitingStepTitle?: string
+  currentStepTitle?: string
   failedStepTitle?: string
-  /** Plain-language failure cause (e.g. ingest code mapped by ingestFailureText). */
   failedReason?: string | null
-  /** Report recovery is a decision on this page, not a return to plan review. */
-  reportRecovery?: boolean
-  onOpenWaiting: () => void
+  reportRecovery: boolean
   onStart: () => void
   startPending: boolean
-  counts: WorkflowCounts
-  /** Hide the running count while report recovery is the decision on this page. */
-  hideRunning?: boolean
-  /** Other one-line notices (report paused, progress unavailable) merged into the single callout. */
+  counts: { total: number; completed: number; running: number; waiting_user: number; failed: number }
+  hideRunning: boolean
   notices?: string[]
-  /** Secondary tools rendered on the right of the summary line. */
-  tools?: ReactNode
+  children?: ReactNode
 }
 
 export function WorkflowStatusGuide({
   taskStatus,
   planPath,
   reportPath,
-  waitingStepTitle,
+  currentStepTitle,
   failedStepTitle,
   failedReason,
-  reportRecovery = false,
-  onOpenWaiting,
+  reportRecovery,
   onStart,
   startPending,
   counts,
-  hideRunning = false,
+  hideRunning,
   notices = [],
-  tools,
+  children,
 }: WorkflowStatusGuideProps) {
-  const planWaiting =
-    !reportRecovery &&
-    (taskStatus === 'WAITING_USER_CLARIFICATION' ||
-    taskStatus === 'WAITING_USER_APPROVAL' ||
-    taskStatus === 'REPLANNING')
-  const reportReady =
-    taskStatus === 'REPORT_DRAFT' ||
-    taskStatus === 'REVIEW_REQUIRED' ||
-    taskStatus === 'DONE'
-  const blockReason = reportRecovery
-    ? '报告生成已暂停。请在下方恢复面板里决定是否重试；步骤批准不能继续这一步。'
-    : planWaiting
-    ? '计划阶段尚未完成，请返回计划审阅页。'
-    : waitingStepTitle
-      ? `节点「${waitingStepTitle}」需要你的审批才能继续。`
-      : taskStatus === 'FAILED'
-        ? failedReason
-          ? `${failedStepTitle ? `节点「${failedStepTitle}」执行失败：` : ''}${failedReason}`
-          : failedStepTitle
-          ? `节点「${failedStepTitle}」执行失败，请查看详情或重规划。`
-          : '任务执行失败，请查看节点详情或返回计划页重规划。'
-        : undefined
-
-  const primaryAction: { label: string; href?: string; onClick?: () => void; disabled?: boolean } | undefined = reportRecovery
-    ? undefined
-    : planWaiting
-    ? { label: '返回计划审阅', href: planPath }
-    : waitingStepTitle
-      ? { label: PAGE_GUIDE_COPY.workflow.primaryAction, onClick: onOpenWaiting }
-      : taskStatus === 'PLAN_APPROVED'
-        ? { label: CTA_COPY.execute, onClick: onStart, disabled: startPending }
-        : reportReady
-          ? { label: CTA_COPY.viewReport, href: reportPath }
-          : taskStatus === 'FAILED'
-            ? { label: '返回计划', href: planPath }
-            : undefined
-
-  const lines = [blockReason, ...notices].filter((line): line is string => Boolean(line))
-  const tone = taskStatus === 'FAILED' ? 'danger' : 'warning'
-  const extras: { key: string; label: string; value: number; tone: string }[] = [
-    ...(hideRunning ? [] : [{ key: 'running', label: '执行中', value: counts.running, tone: 'is-running' }]),
-    { key: 'waiting', label: '等待确认', value: counts.waiting_user, tone: 'is-waiting' },
-    { key: 'failed', label: '失败', value: counts.failed, tone: 'is-failed' },
-  ].filter((item) => item.value > 0)
+  const planWaiting = ['WAITING_USER_CLARIFICATION', 'WAITING_USER_APPROVAL', 'REPLANNING'].includes(taskStatus)
+  const reportReady = ['REPORT_DRAFT', 'REVIEW_REQUIRED', 'DONE'].includes(taskStatus)
+  const title = reportRecovery ? '报告等待恢复决定'
+    : taskStatus === 'PLAN_APPROVED' ? '可以开始执行'
+      : taskStatus === 'FAILED' ? (failedStepTitle ? `${failedStepTitle}执行失败` : '任务执行失败')
+        : reportReady ? '报告可查看'
+          : planWaiting ? '请先完成计划审阅'
+            : currentStepTitle ?? '工作流进度'
+  const action = reportRecovery ? null
+    : taskStatus === 'PLAN_APPROVED' ? { label: CTA_COPY.execute }
+      : reportReady ? { label: CTA_COPY.viewReport, href: reportPath }
+        : planWaiting || taskStatus === 'FAILED' ? { label: '返回计划', href: planPath }
+          : null
 
   return (
-    <section className="mo-flow-summary" aria-label={PAGE_GUIDE_COPY.workflow.title}>
-      <div className="mo-flow-summary-line">
-        <h2 className="sr-only">{PAGE_GUIDE_COPY.workflow.title}</h2>
-        <p className="mo-flow-summary-count">
-          <span>{counts.total} 步</span>
-          <span aria-hidden="true">·</span>
-          <span>已完成 {counts.completed}</span>
-          {extras.map((item) => (
-            <span key={item.key} className={`mo-flow-summary-flag ${item.tone}`}>
-              <span className="ui-dot" aria-hidden="true" />
-              {item.label} {item.value}
-            </span>
-          ))}
+    <section className="m3-task-current" aria-labelledby="workflow-current-title">
+      <div className="m3-task-current-heading">
+        <Activity aria-hidden="true" />
+        <h2 id="workflow-current-title">{title}</h2>
+      </div>
+      {reportRecovery ? <p>请在下方恢复面板里决定是否重试。</p> : null}
+      {taskStatus === 'PLAN_APPROVED' && !reportRecovery ? <p>计划已经批准。开始后，工作流会按计划处理来源和研究步骤。</p> : null}
+      {taskStatus === 'FAILED' && failedReason ? <p>{failedReason}</p> : null}
+      <div className="m3-task-progress" aria-label="步骤状态">
+        <p>
+          已完成 {counts.completed} / {counts.total} 步
+          {!hideRunning && counts.running > 0 && <span>执行中 {counts.running}</span>}
+          {counts.waiting_user > 0 && <span>等待确认 {counts.waiting_user}</span>}
+          {counts.failed > 0 && <span>失败 {counts.failed}</span>}
         </p>
-        <div className="mo-flow-summary-tools">
-          {tools}
-          {primaryAction ? (
-            primaryAction.href ? (
-              <Link className="ui-btn ui-btn--primary ui-btn--sm" to={primaryAction.href}>{primaryAction.label}</Link>
-            ) : (
-              <button
-                type="button"
-                className="ui-btn ui-btn--primary ui-btn--sm"
-                disabled={primaryAction.disabled}
-                onClick={primaryAction.onClick}
-              >
-                {primaryAction.label}
-              </button>
-            )
-          ) : null}
+        <div className="m3-task-progress-track" aria-hidden="true">
+          <span style={{ inlineSize: `${counts.total ? counts.completed / counts.total * 100 : 0}%` }} />
         </div>
       </div>
-      {lines.length > 0 ? (
-        <div role="status" className={`ui-callout ui-callout--${tone} mo-flow-summary-note`}>
-          {lines.map((line) => <p key={line}>{line}</p>)}
+      {notices.length > 0 && <div className="m3-control-text" role="status">{notices.map((line) => <p key={line}>{line}</p>)}</div>}
+      {children}
+      {action && (
+        <div className="m3-task-current-actions">
+          {action.href ? (
+            <Link className="m3-btn m3-btn--filled" to={action.href}>{action.label}<ArrowRight aria-hidden="true" /></Link>
+          ) : (
+            <button type="button" className="m3-btn m3-btn--filled" disabled={startPending} onClick={onStart}>{action.label}</button>
+          )}
         </div>
-      ) : null}
+      )}
     </section>
   )
 }

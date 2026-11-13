@@ -122,7 +122,6 @@ describe('TaskListView', () => {
     await userEvent.type(screen.getByRole('searchbox', { name: '搜索任务' }), '报告')
     const list = screen.getByRole('list', { name: '研究任务' })
     expect(within(list).getByText('复核报告证据')).toBeInTheDocument()
-    // the side “需要你处理” card is global and intentionally not filtered by search
     expect(within(list).queryByText('比较 RAG 框架')).not.toBeInTheDocument()
 
     await userEvent.clear(screen.getByRole('searchbox', { name: '搜索任务' }))

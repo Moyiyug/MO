@@ -45,8 +45,8 @@ export function PlanStepList({ steps, disabledStepIds, editable, onToggle }: Pla
                 </div>
               </div>
               {editable && step.user_editable && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={enabled} onChange={() => onToggle(step.id)} />
+                <label className="m3-plan-step-toggle flex items-center gap-2 text-sm">
+                  <input type="checkbox" aria-label={`启用步骤：${step.title}`} checked={enabled} onChange={() => onToggle(step.id)} />
                   启用
                 </label>
               )}

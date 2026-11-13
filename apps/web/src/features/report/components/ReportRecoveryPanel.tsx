@@ -28,6 +28,8 @@ interface ReportRecoveryPanelProps {
   failureCode?: string | null
   nextAction?: string | null
   requiredInput?: string | null
+  locked?: boolean
+  approvalOnly?: boolean
 }
 
 const ACTIONS: Array<{ action: RecoveryAction; label: string }> = [
@@ -57,6 +59,8 @@ export function ReportRecoveryPanel({
   failureCode = null,
   nextAction = null,
   requiredInput = null,
+  locked = false,
+  approvalOnly = false,
 }: ReportRecoveryPanelProps) {
   const [chargeAck, setChargeAck] = useState(false)
   const [confirmStart, setConfirmStart] = useState(false)
@@ -72,6 +76,7 @@ export function ReportRecoveryPanel({
     descriptorMessage ||
     '上次调用是否已经产生费用无法确定。批准重试前需要确认可能的重复费用，并且不会自动开始执行。'
   const decide = (action: RecoveryAction, startExecution = false) => {
+    if (locked || !actions.some((entry) => entry.action === action) || (needsAckFor(action) && !chargeAck)) return
     if (onDecide) {
       if (startExecution) {
         void onDecide(action, idempotencyKey, chargeAck, true)
@@ -97,7 +102,7 @@ export function ReportRecoveryPanel({
   const reject = actions.find((item) => item.action === 'reject')
   const rest = actions.filter((item) => item.action !== 'reject')
   const promoted = approveVisible ? null : rest[0] ?? null
-  const more = rest.filter((item) => item !== promoted)
+  const more = rest.filter((item) => item !== promoted && (!approvalOnly || item.action !== 'approve_retry'))
   const notes = [gapSummary, nextAction, requiredInput].filter((text): text is string => Boolean(text))
   const account = failureCode ? ACCOUNT_RETRY_LABEL[failureCode] : undefined
   return (
@@ -110,7 +115,7 @@ export function ReportRecoveryPanel({
         <div className="mo-recovery-charge">
           <p>{chargeCopy}</p>
           <label>
-            <Check checked={chargeAck} onChange={(event) => setChargeAck(event.target.checked)} aria-label="我已知晓可能产生重复费用" />
+            <Check checked={chargeAck} disabled={locked} onChange={(event) => setChargeAck(event.target.checked)} aria-label="我已知晓可能产生重复费用" />
             我已知晓可能产生重复费用
           </label>
         </div>
@@ -119,23 +124,23 @@ export function ReportRecoveryPanel({
         <div className="mo-recovery-confirm" role="group" aria-label="确认开始执行">
           <p>批准后会立即开始执行。请再确认一次。</p>
           <div className="mo-recovery-actions">
-            <button type="button" className="ui-btn ui-btn--primary" onClick={() => decide('approve_retry', true)}>确认开始执行</button>
+            <button type="button" className="ui-btn ui-btn--primary" disabled={locked || (approveNeedsAck && !chargeAck)} onClick={() => decide('approve_retry', true)}>确认开始执行</button>
             <button type="button" className="ui-btn ui-btn--ghost" onClick={() => setConfirmStart(false)}>取消</button>
           </div>
         </div>
       ) : actions.length ? (
         <div className="mo-recovery-actions">
           {approveVisible ? (
-            <button type="button" className="ui-btn ui-btn--primary" disabled={approveNeedsAck && !chargeAck} onClick={() => setConfirmStart(true)}>
-              {account ? account.retry : '批准并开始'}
+            <button type="button" className="ui-btn ui-btn--primary" disabled={locked || (approveNeedsAck && !chargeAck)} onClick={() => approvalOnly ? decide('approve_retry') : setConfirmStart(true)}>
+              {approvalOnly ? '批准本次重试' : account ? account.retry : '批准并开始'}
             </button>
           ) : promoted ? (
-            <button type="button" className="ui-btn ui-btn--primary" disabled={needsAckFor(promoted.action) && !chargeAck} onClick={() => decide(promoted.action)}>
+            <button type="button" className="ui-btn ui-btn--primary" disabled={locked || (needsAckFor(promoted.action) && !chargeAck)} onClick={() => decide(promoted.action)}>
               {promoted.label}
             </button>
           ) : null}
           {reject ? (
-            <button type="button" className="ui-btn ui-btn--secondary" onClick={() => decide('reject')}>拒绝</button>
+            <button type="button" className="ui-btn ui-btn--secondary" disabled={locked} onClick={() => decide('reject')}>拒绝</button>
           ) : null}
           {more.length ? (
             <Menu
@@ -144,12 +149,12 @@ export function ReportRecoveryPanel({
               items={more.map((item) => ({
                 key: item.action,
                 label: item.action === 'approve_retry' ? '批准本次重试（稍后手动开始）' : item.label,
-                disabled: needsAckFor(item.action) && !chargeAck,
+                disabled: locked || (needsAckFor(item.action) && !chargeAck),
                 title: needsAckFor(item.action) && !chargeAck ? '先勾选“我已知晓可能产生重复费用”' : undefined,
                 onSelect: () => decide(item.action),
               }))}
               trigger={(props) => (
-                <button type="button" className="ui-btn ui-btn--ghost" {...props}>
+                <button type="button" className="ui-btn ui-btn--ghost" {...props} disabled={locked}>
                   更多选项<ChevronDown aria-hidden="true" />
                 </button>
               )}

@@ -30,11 +30,15 @@ interface WorkflowFlowchartProps {
 }
 
 function FlowCanvas({ steps, nodeStatuses, onSelectStep }: WorkflowFlowchartProps) {
-  const graph = useMemo(() => buildStepGraph(steps, nodeStatuses), [nodeStatuses, steps])
+  const { prefersReducedMotion } = useMotionSafe()
+  const graph = useMemo(() => {
+    const model = buildStepGraph(steps, nodeStatuses)
+    if (prefersReducedMotion) model.edges.forEach((edge) => { edge.animated = false })
+    return model
+  }, [nodeStatuses, prefersReducedMotion, steps])
   const [nodes, setNodes, onNodesChange] = useNodesState(graph.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(graph.edges)
   const { fitView } = useReactFlow()
-  const { prefersReducedMotion } = useMotionSafe()
   const nodesInitialized = useNodesInitialized({ includeHiddenNodes: true })
   const autoFittedNodeCount = useRef<number | null>(null)
 
@@ -63,9 +67,6 @@ function FlowCanvas({ steps, nodeStatuses, onSelectStep }: WorkflowFlowchartProp
   if (steps.length === 0) return <FlowEmptyState />
 
   return (
-    <>
-      <span className="mo-flowchart-tag" aria-hidden="true">A1 · 依赖图</span>
-      {prefersReducedMotion ? null : <span className="mo-op-scanline" aria-hidden="true" />}
     <ReactFlow
       nodes={nodes}
       edges={edges}
@@ -82,7 +83,6 @@ function FlowCanvas({ steps, nodeStatuses, onSelectStep }: WorkflowFlowchartProp
       <Background variant={'dots' as BackgroundVariant} gap={24} size={1.2} color="rgba(70,72,83,0.22)" />
       <Controls />
     </ReactFlow>
-    </>
   )
 }
 

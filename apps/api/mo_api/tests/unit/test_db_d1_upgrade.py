@@ -28,7 +28,7 @@ def test_upgrade_downgrade_upgrade_round_trip(tmp_path):
     command.downgrade(cfg, "0015_proposal_projects")
     assert not (NEW & set(inspect(engine).get_table_names()))
     command.upgrade(cfg, "head")
-    assert current_revision(engine) == head_revision(engine) == "0021_repro_requests"
+    assert current_revision(engine) == head_revision(engine) == "0022_step_approval_scope"
     assert NEW <= set(inspect(engine).get_table_names())
 
 

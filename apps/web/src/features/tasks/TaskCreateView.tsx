@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import * as Collapsible from '@radix-ui/react-collapsible'
-import { ArrowLeft, ChevronDown, Info, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowLeft, BookOpen, Check, ChevronDown, FolderGit2, ShieldCheck, Sparkles } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { routePaths } from '@/app/routePaths'
+import { MOError } from '@/api/client'
 import { useMetaDefaults } from '@/api/meta'
 import { useCreateTask, useGeneratePlan } from '@/api/tasks'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
 import { PAGE_GUIDE_COPY } from '@/lib/uiCopy'
 import { parseRepoUrls, validateRepoUrlList } from '@/lib/repoValidation'
 import type { ResearchMode } from '@/types/task'
@@ -40,6 +43,7 @@ export function TaskCreateView() {
     setPermissionsOverride((current) => update(current ?? basePermissions))
   }
   const [formError, setFormError] = useState<string | null>(null)
+  const [unknown, setUnknown] = useState(false)
   const isSubmitting = createTask.isPending
   const guide = PAGE_GUIDE_COPY.taskCreate
 
@@ -49,6 +53,7 @@ export function TaskCreateView() {
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (isSubmitting || unknown) return
     setFormError(null)
     const repoUrls = researchMode === 'paper_only' ? [] : parseRepoUrls(repoText)
     const repoError = validateRepoUrlList(repoUrls)
@@ -78,9 +83,8 @@ export function TaskCreateView() {
         .catch(() => toast.message('计划生成未成功，可在计划页重试'))
       navigate(routePaths.tasks.section(created.task_id, 'plan'))
     } catch (error) {
-      const message = error instanceof Error ? error.message : '创建任务失败'
-      setFormError(message)
-      toast.error(message)
+      if (!(error instanceof MOError) || error.status === 0 || error.status >= 500) setUnknown(true)
+      else setFormError('任务未创建。请检查目标、来源和高级设置后重试。')
     }
   }
 
@@ -94,62 +98,70 @@ export function TaskCreateView() {
   ].join(' · ')
 
   return (
-    <div className="m3-page min-w-0">
-      <header className="m3-topbar">
-        <Link to={routePaths.tasks.list()} className="m3-btn m3-btn--icon" aria-label="返回任务列表">
-          <ArrowLeft aria-hidden />
-        </Link>
-        <h1>新建研究任务</h1>
-      </header>
+    <div className="m3-page m3-fixed-task-create min-w-0">
+      <WorkspaceHeader
+        className="m3-fixed-task-page-heading"
+        title="新建研究任务"
+        leading={
+          <Link to={routePaths.tasks.list()} className="m3-btn m3-btn--icon" aria-label="返回任务列表">
+            <ArrowLeft aria-hidden />
+          </Link>
+        }
+      />
 
-      <div className="m3-page-body m3-grid-2 m3-grid-2--340">
+      <div className="m3-fixed-task-create-grid">
         <form
           id="task-create-form"
           onSubmit={submit}
           className="m3-panel m3-create-form"
           aria-label={guide.title}
         >
-          <h2 className="m3-create-title">你想研究什么？</h2>
-          <p className="m3-create-lead">写下研究目标，MO 会先找候选仓库和论文、生成计划，等你确认后才开始执行。</p>
-
           <div className="m3-field">
             <label htmlFor="research-goal">研究目标</label>
             <textarea
               id="research-goal"
               value={goal}
               onChange={(event) => setGoal(event.target.value)}
-              rows={4}
-              placeholder="描述要比较、验证或设计的研究问题"
+              rows={3}
+              maxLength={4000}
+              placeholder="写下研究问题，以及你会用什么标准判断结果"
               required
             />
           </div>
-          <p className="m3-field-help">写清要比较、验证或设计的问题。越具体，候选仓库越准。</p>
-          <div className="m3-chips m3-create-examples">
-            {GOAL_EXAMPLES.map((example) => (
-              <button key={example} type="button" className="m3-chip" onClick={() => setGoal(example)}>
-                <Sparkles aria-hidden />
-                {example}
-              </button>
-            ))}
-          </div>
+          {!goal && (
+            <details className="m3-task-goal m3-create-examples">
+              <summary>查看目标示例</summary>
+              <div className="m3-chips">
+                {GOAL_EXAMPLES.map((example) => (
+                  <button key={example} type="button" className="m3-chip" onClick={() => setGoal(example)}>
+                    {example}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
 
-          <div className="m3-chips" role="radiogroup" aria-label="研究对象" data-testid="research-mode">
+          <fieldset className="m3-task-modes" aria-label="研究对象" data-testid="research-mode">
+            <legend>研究对象</legend>
             {([
-              ['repo', '仓库 + 论文'],
-              ['paper_only', '仅论文'],
-            ] as const).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                role="radio"
-                aria-checked={researchMode === mode}
-                className={`m3-chip${researchMode === mode ? ' is-selected' : ''}`}
-                onClick={() => setResearchMode(mode)}
-              >
-                {label}
-              </button>
+              ['repo', '仓库 + 论文', '阅读实现，对照论文或文档', FolderGit2],
+              ['paper_only', '仅论文', '整理文献、比较方法与证据', BookOpen],
+            ] as const).map(([mode, label, description, Icon]) => (
+              <label key={mode} className="m3-task-mode" data-selected={researchMode === mode || undefined}>
+                <input
+                  className="sr-only"
+                  type="radio"
+                  name="task-research-mode"
+                  aria-label={label}
+                  checked={researchMode === mode}
+                  onChange={() => setResearchMode(mode)}
+                />
+                <Icon aria-hidden="true" />
+                <span><strong>{label}</strong><small>{description}</small></span>
+                <span className="m3-task-mode-mark" aria-hidden="true">{researchMode === mode && <Check />}</span>
+              </label>
             ))}
-          </div>
+          </fieldset>
           {researchMode === 'paper_only' && (
             <p className="m3-field-help">仅论文：不找仓库、不克隆，用论文链接或按研究目标检索公开学术索引，报告按文献综述的证据门槛（缺口上限 40%）。</p>
           )}
@@ -257,24 +269,30 @@ export function TaskCreateView() {
             </Collapsible.Content>
           </Collapsible.Root>
 
-          {formError && <p className="m3-create-error" role="alert">{formError}</p>}
+          {formError && <ActionFeedback state="submit-error" description={formError} />}
+          {unknown && <ActionFeedback
+            state="unknown"
+            description="暂时无法确认任务是否已创建。草稿仍保留在这里，请先在任务列表核对。"
+            action={<Link target="_blank" to={routePaths.tasks.list()} className="m3-btn m3-btn--outlined">查看任务列表</Link>}
+          />}
           <div className="m3-create-actions">
-            <Link to={routePaths.tasks.list()} className="m3-btn m3-btn--text">取消</Link>
-            <button type="submit" className="m3-btn m3-btn--filled" disabled={isSubmitting}>
+            <span>先生成计划，审阅并批准后可另行开始执行。</span>
+            <button type="submit" className="m3-btn m3-btn--filled" disabled={isSubmitting || unknown}>
               <Sparkles aria-hidden />
               {isSubmitting ? '提交中…' : guide.primaryAction}
             </button>
           </div>
         </form>
 
-        <aside className="m3-panel m3-create-side" aria-label="先计划，再执行">
-          <h2 className="m3-side-title">先计划，再执行</h2>
-          <ol className="m3-steps">
-            <li><span>1</span><div><b>理解目标</b><small>拆出要回答的问题，有歧义时先问你</small></div></li>
-            <li><span>2</span><div><b>找候选来源</b><small>搜索 GitHub 和论文库，给出推荐理由</small></div></li>
-            <li><span>3</span><div><b>你确认计划</b><small>确认仓库、评分权重和步骤后才执行</small></div></li>
-          </ol>
-          <div className="m3-note"><Info aria-hidden />创建只会生成调研计划，不会执行仓库脚本、安装依赖或调用高风险能力。</div>
+        <aside className="m3-task-create-scope" aria-label="当前设置">
+          <ShieldCheck aria-hidden="true" />
+          <h2>当前设置</h2>
+          <dl>
+            <dt>报告语言</dt><dd>{outputLanguage === 'zh' ? '中文' : 'English'}</dd>
+            <dt>最长运行时间</dt><dd>{permissions.max_runtime_minutes} 分钟</dd>
+            <dt>联网搜索</dt><dd>{permissions.allow_web_search ? '允许' : '关闭'}</dd>
+            <dt>依赖安装</dt><dd>{permissions.allow_dependency_install ? '需审批' : '关闭'}</dd>
+          </dl>
         </aside>
       </div>
     </div>

@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useMetaDefaults } from '@/api/meta'
+import { MOError } from '@/api/client'
 import { useCreateTask, useGeneratePlan } from '@/api/tasks'
 import { DEFAULT_PERMISSIONS } from '@/types/task'
 
@@ -57,6 +58,20 @@ describe('TaskCreateView', () => {
     renderView()
     expect(screen.getByRole('button', { name: '高级设置' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByLabelText('允许联网调研')).not.toBeInTheDocument()
+  })
+
+  it('preserves the goal and locks creation when the server receipt is unknown', async () => {
+    create.mockRejectedValue(new MOError(0, 'transport_timeout', 'unsafe detail'))
+    renderView()
+    const goal = screen.getByLabelText('研究目标')
+    await userEvent.type(goal, '核对检索边界')
+    await userEvent.click(screen.getByRole('button', { name: '创建并开始规划' }))
+    expect(await screen.findByText('结果待核对')).toBeInTheDocument()
+    expect(goal).toHaveValue('核对检索边界')
+    expect(screen.getByRole('button', { name: '创建并开始规划' })).toBeDisabled()
+    expect(screen.getByRole('link', { name: '查看任务列表' })).toHaveAttribute('href', '/tasks')
+    expect(screen.queryByText('unsafe detail')).not.toBeInTheDocument()
+    expect(generatePlan).not.toHaveBeenCalled()
   })
 
   it('accepts no repository URLs, generates a plan, and navigates to Plan', async () => {

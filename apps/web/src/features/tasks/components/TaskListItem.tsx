@@ -1,4 +1,4 @@
-import { AlertCircle, FileText, FlaskConical, FolderGit2, MoreVertical, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, FileText, FlaskConical, FolderGit2, MoreVertical, RotateCcw, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { getTaskPrimaryRoute } from '@/app/taskPrimaryRoute'
@@ -7,7 +7,9 @@ import { Menu } from '@/components/ui/menu'
 import { TASK_STATUS_COPY } from '@/lib/uiCopy'
 import type { TaskResponse } from '@/types'
 
-import { LEAD_HUE, taskGroup } from '../taskGroups'
+import { LEAD_HUE, taskActivityGroup } from '../taskGroups'
+import { shortTaskGoal } from '../taskGoal'
+import { TaskGoalDetails } from './TaskGoal'
 
 interface TaskListItemProps {
   task: TaskResponse
@@ -38,7 +40,6 @@ function repoName(url: string): string {
   return url.replace(/\/+$/, '').split('/').pop() ?? url
 }
 
-/** B-tasks-list row: the whole row opens the task's next step; the only trailing control is ⋮ (重开 / 删除). */
 export function TaskListItem({
   task,
   isRerunning,
@@ -48,19 +49,25 @@ export function TaskListItem({
 }: TaskListItemProps) {
   const isExecuting = task.status === 'EXECUTING'
   const statusCopy = TASK_STATUS_COPY[task.status]
-  const group = taskGroup(task.status)
+  const group = taskActivityGroup(task)
+  const title = shortTaskGoal(task.goal)
+  const nextStep = task.blocking?.kind === 'step_approval'
+    ? '处理步骤审批'
+    : task.blocking?.kind === 'report_recovery'
+      ? '处理报告恢复'
+      : statusCopy?.shortHelp ?? '任务状态待确认'
   const repos = task.repo_urls.map(repoName)
   const papers = task.paper_urls?.length ?? 0
 
   return (
-    <li className="m3-task-row">
+    <li className="m3-task-row m3-fixed-task-record" data-attention={group === 'attention' || undefined}>
       <span className={`m3-lead ${LEAD_HUE[group]}`} aria-hidden="true">
         {group === 'attention' ? <AlertCircle /> : <FlaskConical />}
       </span>
       <div className="m3-li-text">
-        <h2 className="m3-li-title" title={task.goal}>
-          <Link to={getTaskPrimaryRoute(task)} className="m3-task-row-link" aria-label={`打开任务 ${task.goal}`}>
-            {task.goal}
+        <h2 className="m3-fixed-task-record-title">
+          <Link to={getTaskPrimaryRoute(task)} className="m3-task-row-link" aria-label={`打开任务 ${title}`}>
+            {title}
           </Link>
         </h2>
         <p className="m3-li-sub">
@@ -78,13 +85,15 @@ export function TaskListItem({
               <span aria-hidden>·</span>
             </>
           ) : null}
-          <span className="m3-task-row-help">{statusCopy?.shortHelp ?? '任务状态待确认'}</span>
+          <span className="m3-task-row-help">{nextStep}</span>
         </p>
-        <span className="sr-only">最近活动 {formatDate(task.updated_at)}</span>
-        <span className="sr-only">创建于 {formatDate(task.created_at)}</span>
+        <div className="m3-fixed-task-record-meta">
+          <TaskStatusBadge status={task.status} />
+          <time dateTime={task.updated_at} title={formatDate(task.updated_at)}><span className="sr-only">最近更新 </span>{shortTime(task.updated_at)}</time>
+        </div>
+        <TaskGoalDetails goal={task.goal} />
       </div>
-      <span className="m3-task-row-status"><TaskStatusBadge status={task.status} /></span>
-      <time className="m3-task-row-time" dateTime={task.updated_at} aria-hidden="true">{shortTime(task.updated_at)}</time>
+      <ArrowUpRight className="m3-fixed-task-open-glyph" aria-hidden="true" />
       <div className="m3-task-row-menu">
         <Menu
           label="任务操作"
@@ -101,7 +110,7 @@ export function TaskListItem({
             },
           ]}
           trigger={(props) => (
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label={`任务操作 ${task.goal}`} {...props}>
+            <button type="button" className="m3-btn m3-btn--icon" aria-label={`任务操作 ${title}`} {...props}>
               <MoreVertical aria-hidden />
             </button>
           )}

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from mo_api.tests.step_approval_helpers import approved_resume
+from mo_api.models.step_approval import capture_step_scope
+
 import pytest
 from langgraph.types import Command
 from sqlmodel import Session
@@ -268,11 +271,11 @@ async def test_second_repo_interrupts_after_first_approval(engine, tmp_path, mon
         await _until_interrupt(graph, _state(task_id, [url_a, url_b]), config)
         first = await graph.aget_state(config)
         assert _interrupt_reason(first) == "INDEX_EXPANSION_APPROVAL_REQUIRED"
-        await graph.ainvoke(Command(resume={"approved": True}), config)
+        await graph.ainvoke(await approved_resume(graph, config), config)
         second = await graph.aget_state(config)
         assert second.next == ("repo_ingest",)
         payload = _interrupt_value(second)
-        assert payload["action"] == "repo_ingest_review"
+        assert payload["action"] == "index_expansion"
         assert payload["requires_approval"] is True
         assert payload["reason"] == "INDEX_EXPANSION_APPROVAL_REQUIRED"
         assert payload["repo"] == url_b
@@ -282,7 +285,7 @@ async def test_second_repo_interrupts_after_first_approval(engine, tmp_path, mon
         assert _extra_seconds(records[url_b]) == 0
         assert _extra_seconds(records[url_a]) > 0
         first_extra = _extra_seconds(records[url_a])
-        await graph.ainvoke(Command(resume={"approved": True}), config)
+        await graph.ainvoke(await approved_resume(graph, config), config)
         done = await graph.aget_state(config)
         assert done.next == ()
         assert done.values.get("repo_cards")
@@ -499,7 +502,7 @@ async def test_reject_adds_no_approval_and_does_not_publish(engine, tmp_path, mo
         await _until_interrupt(graph, _state(task_id, url), config)
         paused = await graph.aget_state(config)
         payload = _interrupt_value(paused)
-        assert payload["action"] == "repo_ingest_review"
+        assert payload["action"] == "index_expansion"
         assert payload["requires_approval"] is True
         assert payload["reason"] == "INDEX_EXPANSION_APPROVAL_REQUIRED"
         assert payload["repo"] == url
@@ -730,6 +733,7 @@ async def test_startup_recovery_does_not_apply_repo_a_approval_to_repo_b(
             reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
             required_action="批准后才继续该仓库的未完成阶段",
             risk="medium",
+            approval_scope=capture_step_scope(_interrupt_value(paused)).model_dump(mode="json"),
             idempotency_key=checkpoint_identity,
             status=InterruptStatus.WAITING_USER,
         )
@@ -924,6 +928,7 @@ async def test_recovery_does_not_give_prefix_repo_the_longer_uri_approval(
             reason="INDEX_EXPANSION_APPROVAL_REQUIRED",
             required_action="批准后才继续该仓库的未完成阶段",
             risk="medium",
+            approval_scope=capture_step_scope(_interrupt_value(paused)).model_dump(mode="json"),
             idempotency_key=checkpoint_identity,
             status=InterruptStatus.WAITING_USER,
         )

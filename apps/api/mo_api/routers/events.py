@@ -187,7 +187,9 @@ async def approve_step(
     if TaskRepository(session).get(task_id) is None:
         raise HTTPException(status_code=404, detail="task not found")
     try:
-        await executor.approve_step(task_id, step_id, payload.approved)
+        await executor.approve_step(task_id, step_id, payload.approved,
+                                    interrupt_id=payload.interrupt_id,
+                                    approval_fingerprint=payload.approval_fingerprint)
     except ExecutionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     node_status = "resume_pending" if payload.approved else "failed"

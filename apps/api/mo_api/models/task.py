@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .enums import OutputLanguage, TaskStatus
 from .report_progress import ActionDescriptor
+from .step_approval import StepApprovalScope
 from .validators import RepoUrlError, validate_repo_urls
 
 
@@ -82,6 +83,9 @@ class TaskBlocking(BaseModel):
     since: datetime | None = None
     required_action: str | None = None
     available_actions: list[ActionDescriptor] = Field(default_factory=list)
+    interrupt_id: str | None = None
+    approval_scope: StepApprovalScope | None = None
+    approval_unavailable_reason: str | None = None
 
 
 class TaskResponse(BaseModel):

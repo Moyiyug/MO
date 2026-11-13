@@ -1,4 +1,3 @@
-import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { RepoCandidate } from '@/types'
 
@@ -7,9 +6,7 @@ interface RepoCandidatePanelProps {
   selectedRepoUrls: string[]
   discoveryNote: string | null
   disabled: boolean
-  pending: boolean
   onToggle: (repoUrl: string) => void
-  onConfirm: () => void
 }
 
 export function RepoCandidatePanel({
@@ -17,16 +14,13 @@ export function RepoCandidatePanel({
   selectedRepoUrls,
   discoveryNote,
   disabled,
-  pending,
   onToggle,
-  onConfirm,
 }: RepoCandidatePanelProps) {
-  const selectionValid = selectedRepoUrls.length >= 1 && selectedRepoUrls.length <= 5
   return (
     <section className="space-y-3" aria-labelledby="candidate-title">
       <div>
         <h2 id="candidate-title" className="m3-cand-title">候选仓库</h2>
-        <p className="m3-cand-help">选择 1–5 个仓库并明确写回任务。</p>
+        <p className="m3-cand-help">选择 1–5 个仓库 · 已选 {selectedRepoUrls.length} 个</p>
       </div>
       {discoveryNote && <p className="m3-cand-note">{discoveryNote}</p>}
       <div className="m3-cand-list">
@@ -40,7 +34,7 @@ export function RepoCandidatePanel({
               <input
                 type="checkbox"
                 checked={checked}
-                disabled={disabled || pending}
+                disabled={disabled}
                 onChange={() => onToggle(candidate.repo_url)}
               />
               <span className="min-w-0">
@@ -64,11 +58,6 @@ export function RepoCandidatePanel({
           )
         })}
       </div>
-      {!disabled && (
-        <Button type="button" variant="tint" disabled={!selectionValid || pending} onClick={onConfirm}>
-          确认调研仓库（{selectedRepoUrls.length}）
-        </Button>
-      )}
     </section>
   )
 }

@@ -7,7 +7,8 @@ import type { ReportGenerationProgress } from '@/types'
 
 import { ReportGenerationProgressCard } from './ReportGenerationProgressCard'
 
-vi.mock('@/api/client', () => ({
+vi.mock('@/api/client', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/client')>(),
   api: vi.fn(),
 }))
 
@@ -95,7 +96,7 @@ describe('ReportGenerationProgressCard', () => {
 
     expect(screen.queryByRole('heading', { name: '正在生成最终科研报告' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '报告生成已暂停' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '批准并开始' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '批准本次重试' })).toBeInTheDocument()
     expect(screen.queryByText(/可以安全离开此页面/)).not.toBeInTheDocument()
     expect(screen.queryByText(/任务会在后台继续/)).not.toBeInTheDocument()
     expect(screen.queryByText(/任务仍在运行/)).not.toBeInTheDocument()
@@ -216,6 +217,28 @@ describe('ReportGenerationProgressCard', () => {
           max_wall_seconds: 1200,
         },
       })
+    })
+
+    it('keeps an unknown recovery decision locked and only re-reads when asked', async () => {
+      vi.mocked(api).mockRejectedValueOnce(new TypeError('private transport detail'))
+      const refresh = vi.fn().mockResolvedValue(undefined)
+      render(<ReportGenerationProgressCard
+        onRefresh={refresh}
+        progress={{ ...runningProgress, recovery: {
+          interrupt_id: 'interrupt-unknown',
+          expected_plan_version: 1,
+          expected_manifest_fingerprint: 'sha256:frozen',
+          allowed_actions: ['choose_bounded_report', 'reject'],
+        } }}
+      />)
+      const action = screen.getByRole('button', { name: '改为有限报告' })
+      await userEvent.click(action)
+      expect(await screen.findByText('结果待核对')).toBeInTheDocument()
+      expect(action).toBeDisabled()
+      await userEvent.click(screen.getByRole('button', { name: '核对报告恢复状态' }))
+      expect(refresh).toHaveBeenCalledTimes(1)
+      expect(api).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText('private transport detail')).not.toBeInTheDocument()
     })
 
     it('posts charge_ack false when a descriptor does not require it', async () => {

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.tests.step_approval_helpers import approval_binding
+
 import asyncio
 from datetime import datetime, timezone
 
@@ -54,7 +56,7 @@ async def _approve_all_waiting_steps(client, task_id: str, engine) -> None:
             break
         resp = await client.post(
             f"/api/tasks/{task_id}/steps/{step_id}/approve",
-            json={"approved": True},
+            json={"approved": True, **approval_binding(engine, task_id)},
         )
         assert resp.status_code == 200
         assert resp.json()["status"] == "resume_pending"
@@ -207,3 +209,46 @@ async def test_step_approve_accepts_plan_step_id(client, engine) -> None:
     )
     assert reject.status_code == 200, reject.text
     assert reject.json()["status"] == "failed"
+
+
+async def test_historical_missing_scope_reject_replan_requires_explicit_start_and_fresh_approval(client, engine):
+    from mo_api.storage.repositories import PendingInterruptRepository
+    from mo_api.storage.tables import PendingInterruptTable
+    created = await client.post("/api/tasks", json={"goal": "review exact repository access", "repo_urls": ["https://github.com/owner/repo-a"], "permissions": {"allow_repo_clone": False}})
+    task_id = created.json()["task_id"]
+    url = f"/api/tasks/{task_id}"
+    await _approve_plan_flow(client, task_id)
+    assert (await client.post(f"{url}/execute")).status_code == 200
+    node = await _wait_for_waiting_step(task_id, engine)
+    with Session(engine) as session:
+        old = PendingInterruptRepository(session).get_active(task_id)
+        row = session.get(PendingInterruptTable, old.id)
+        row.approval_scope = None
+        session.add(row)
+        session.commit()
+    assert (await client.get(url)).json()["blocking"]["approval_scope"] is None
+    assert (await client.post(f"{url}/steps/{node}/approve", json={"approved": True})).status_code == 409
+    assert (await client.post(f"{url}/steps/{node}/approve", json={"approved": False, "interrupt_id": old.id})).status_code == 200
+    assert (await client.get(url)).json()["status"] == "FAILED"
+    assert (await client.post(f"{url}/execute")).status_code == 409
+    assert (await client.post(f"{url}/replan", json={"reason": "review a fresh complete object"})).status_code == 200
+    await client.post(f"{url}/clarifications", json={"answers": [{"question_id": "comparison_focus", "answer": "可复现性"}]})
+    approved = await client.post(f"{url}/approve-plan", json={})
+    assert approved.status_code == 200, approved.text
+    detail = (await client.get(url)).json()
+    assert detail["status"] == "PLAN_APPROVED"
+    context = detail["execution_context"]
+    assert context and context["interrupt_id"] != old.id
+    # No execution follows plan approval. A separate context-bound start does it.
+    assert (await client.post(f"{url}/execute", json={**context, "idempotency_key": "scope-replan-execute"})).status_code == 200
+    fresh = None
+    for _ in range(100):
+        block = (await client.get(url)).json()["blocking"]
+        if block and block["kind"] == "step_approval":
+            fresh = block
+            break
+        await asyncio.sleep(0.05)
+    assert fresh and fresh["interrupt_id"] != old.id
+    assert fresh["approval_scope"]["action"] == "repo_clone"
+    assert (await client.post(f"{url}/steps/{node}/approve", json={"approved": True, "interrupt_id": old.id, "approval_fingerprint": fresh["approval_scope"]["fingerprint"]})).status_code == 409
+    assert (await client.post(f"{url}/steps/{node}/approve", json={"approved": True, "interrupt_id": fresh["interrupt_id"], "approval_fingerprint": fresh["approval_scope"]["fingerprint"]})).status_code == 200

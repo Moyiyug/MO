@@ -23,17 +23,31 @@ function item(overrides: Partial<TimelineItem> = {}): TimelineItem {
 }
 
 describe('StepTimeline', () => {
+  it('explains approval actions in ordinary text while retaining technical logs', () => {
+    render(<StepTimeline items={[item({ status: 'waiting_user', nextAction: 'approve_step', logs: ['next_action=approve_step'] })]} currentNodeId="n1" onOpenDetail={vi.fn()} />)
+    expect(screen.getByText('请审阅上方的授权对象，再决定是否继续。')).toBeVisible()
+    expect(screen.queryByText('approve_step')).not.toBeInTheDocument()
+    expect(screen.getByText('next_action=approve_step').closest('details')).not.toHaveAttribute('open')
+  })
+
+  it('keeps specific next steps and omits unrecognized internal action codes', () => {
+    const view = render(<StepTimeline items={[item({ nextAction: '请补充评估标准后重新规划。' })]} currentNodeId="n1" onOpenDetail={vi.fn()} />)
+    expect(screen.getByText('请补充评估标准后重新规划。')).toBeVisible()
+    view.rerender(<StepTimeline items={[item({ nextAction: 'retry_internal_step' })]} currentNodeId="n1" onOpenDetail={vi.fn()} />)
+    expect(screen.queryByText('retry_internal_step')).not.toBeInTheDocument()
+  })
+
   const items = [
     item({ nodeId: 'run', stepId: 'run', index: 1, title: '正在读取', status: 'running', logs: ['当前日志'] }),
     item({ nodeId: 'wait', stepId: 'wait', index: 2, title: '等待确认', status: 'waiting_user' }),
     item({ nodeId: 'old', stepId: 'old', index: 3, title: '已完成', status: 'completed', logs: ['折叠日志'] }),
   ]
 
-  it('expands the current row, keeps other logs in details, and shows the running timer', () => {
+  it('keeps logs in disclosures, including the current row, and shows the running timer', () => {
     render(<StepTimeline items={items} currentNodeId="run" onOpenDetail={vi.fn()} />)
-    expect(screen.getByText('当前日志')).toBeVisible()
+    expect(screen.getByText('当前日志').closest('details')).not.toHaveAttribute('open')
     expect(screen.getByTestId('timeline-elapsed')).toBeInTheDocument()
-    const details = screen.getByText('查看日志（1 行）').closest('details')
+    const details = screen.getByText('折叠日志').closest('details')
     expect(details).toHaveTextContent('折叠日志')
     expect(details).not.toHaveAttribute('open')
   })

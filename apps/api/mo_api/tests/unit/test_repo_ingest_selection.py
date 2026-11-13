@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.tests.step_approval_helpers import approved_resume
+
 import hashlib
 import json
 from types import SimpleNamespace
@@ -311,7 +313,7 @@ async def test_restart_reuses_manifest_without_selecting_or_writing(
         assert counts["build"] == 1
         assert counts["add"] >= 1
         _reset(counts)
-        await graph.ainvoke(Command(resume={"approved": True}), config)
+        await graph.ainvoke(await approved_resume(graph, config), config)
         snapshot = await graph.aget_state(config)
         assert snapshot.next == ()
         assert counts["select"] == 0
@@ -458,7 +460,7 @@ async def test_missing_collection_rebuilds_cached_vectors_for_manifest_ids(
         client.delete_collection(name)
         _reset(counts)
         marked = len(stores)
-        await graph.ainvoke(Command(resume={"approved": True}), config)
+        await graph.ainvoke(await approved_resume(graph, config), config)
         assert counts["select"] == 0
         assert counts["card"] == 0
         assert counts["build"] == 1

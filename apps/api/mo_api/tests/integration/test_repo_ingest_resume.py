@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.tests.step_approval_helpers import approval_binding
+
 import sqlite3
 
 import pytest
@@ -448,7 +450,7 @@ async def test_restart_window_resumes_on_a_new_execution_service(
         second = ExecutionService(EventBus())
         assert second._owner_id != first._owner_id
         _arm(second, window, gateway)
-        await second.approve_step(task.task_id, "repo_ingest", True)
+        await second.approve_step(task.task_id, "repo_ingest", True, **approval_binding(engine, task.task_id))
         await _wait_until_repo_ingest_returns(engine, graph, task.task_id)
         resumed = _record(engine, task.task_id)
         assert calls["ingest"] == 1

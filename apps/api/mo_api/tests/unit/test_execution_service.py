@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mo_api.tests.step_approval_helpers import approval_binding
+
 import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -10,6 +12,7 @@ import pytest
 from sqlmodel import Session
 
 from mo_api.models.enums import NodeStatus, TaskStatus
+from mo_api.models.step_approval import capture_step_scope
 from mo_api.models.execution_control import InterruptKind, InterruptStatus
 from mo_api.models.repo import RepoCard, RepoDigest
 from mo_api.services.event_bus import EventBus
@@ -224,7 +227,7 @@ async def test_approve_step_resumes_to_completed(
 
     await executor.start(task_id)
     await _wait_for_waiting_event(engine, task_id)
-    await executor.approve_step(task_id, "repo_ingest", True)
+    await executor.approve_step(task_id, "repo_ingest", True, **approval_binding(engine, task_id))
     await _wait_for_task_status(engine, task_id, TaskStatus.REPORT_DRAFT)
 
     with Session(engine) as session:
@@ -303,7 +306,7 @@ async def test_waiting_user_can_be_approved_when_event_is_published(
         async def publish(self, event):
             saved = await super().publish(event)
             if saved.status is NodeStatus.WAITING_USER:
-                await self.executor.approve_step(saved.task_id, saved.node, True)
+                await self.executor.approve_step(saved.task_id, saved.node, True, **approval_binding(engine, saved.task_id))
             return saved
 
     bus = AutoApprovingBus()
@@ -568,12 +571,13 @@ async def test_approved_step_stays_resume_pending_when_scheduling_conflicts(
             risk="medium",
             idempotency_key=f"{task_id}:repo_ingest:1",
             status=InterruptStatus.WAITING_USER,
+            approval_scope=capture_step_scope({"action": "repo_clone", "targets": [{"repo_url": "https://github.com/o/r"}]}).model_dump(mode="json"),
         )
 
     executor = ExecutionService(event_bus)
     monkeypatch.setattr(executor, "_schedule_run", lambda *args, **kwargs: False)
 
-    await executor.approve_step(task_id, "repo_ingest", True)
+    await executor.approve_step(task_id, "repo_ingest", True, **approval_binding(engine, task_id))
 
     with Session(engine) as session:
         pending = PendingInterruptRepository(session).get_active(task_id)
@@ -920,7 +924,7 @@ async def test_step_approval_survives_execution_service_recreation(
     assert pending.status is InterruptStatus.WAITING_USER
 
     recreated = ExecutionService(event_bus)
-    await recreated.approve_step(task_id, "repo_ingest", True)
+    await recreated.approve_step(task_id, "repo_ingest", True, **approval_binding(engine, task_id))
     await _wait_for_task_status(engine, task_id, TaskStatus.REPORT_DRAFT)
 
     with Session(engine) as session:

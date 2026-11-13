@@ -8,10 +8,12 @@ import type {
   StepApproveResponse,
 } from '@/types/events'
 import { getApiBaseUrl } from '@/api/client'
+import type { TaskExecutionContext } from '@/types/task'
 
-export function startExecution(taskId: string): Promise<ExecuteResponse> {
+export function startExecution(taskId: string, context?: TaskExecutionContext): Promise<ExecuteResponse> {
   return api<ExecuteResponse>(`/api/tasks/${taskId}/execute`, {
     method: 'POST',
+    ...(context && { body: JSON.stringify({ ...context, idempotency_key: `workflow-${context.interrupt_id}` }) }),
   })
 }
 
@@ -19,12 +21,14 @@ export function approveStep(
   taskId: string,
   stepId: string,
   approved: boolean,
+  interruptId?: string | null,
+  approvalFingerprint?: string | null,
 ): Promise<StepApproveResponse> {
   return api<StepApproveResponse>(
     `/api/tasks/${taskId}/steps/${stepId}/approve`,
     {
       method: 'POST',
-      body: JSON.stringify({ approved }),
+      body: JSON.stringify({ approved, interrupt_id: interruptId, approval_fingerprint: approvalFingerprint }),
     },
   )
 }
@@ -59,8 +63,10 @@ export function subscribeEvents(
 export function useStartExecution() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: startExecution,
-    onSuccess: (_data, taskId) => {
+    mutationFn: (input: string | { taskId: string; context: TaskExecutionContext }) =>
+      typeof input === 'string' ? startExecution(input) : startExecution(input.taskId, input.context),
+    onSuccess: (_data, input) => {
+      const taskId = typeof input === 'string' ? input : input.taskId
       void qc.invalidateQueries({ queryKey: taskKeys.detail(taskId) })
     },
   })
@@ -73,11 +79,15 @@ export function useApproveStep() {
       taskId,
       stepId,
       approved,
+      interruptId,
+      approvalFingerprint,
     }: {
       taskId: string
       stepId: string
       approved: boolean
-    }) => approveStep(taskId, stepId, approved),
+      interruptId?: string | null
+      approvalFingerprint?: string | null
+    }) => approveStep(taskId, stepId, approved, interruptId, approvalFingerprint),
     onSuccess: (_data, { taskId }) => {
       void qc.invalidateQueries({ queryKey: taskKeys.detail(taskId) })
     },
