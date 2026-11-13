@@ -1,30 +1,47 @@
 import { useState } from 'react'
 
+import { MOError } from '@/api/client'
 import { useRootRepair } from '@/api/repro'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 
-/** Offer the dsh-style permission repair for a configured root the sandbox could not label. Two explicit steps: show the plan, then confirm. */
 export function RootRepair({ path }: { path: string }) {
-  const m = useRootRepair()
+  const repair = useRootRepair()
   const [plan, setPlan] = useState<string[] | null>(null)
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
-  if (result) return <p className={result.ok ? 'repro-muted' : 'repro-err'} data-testid="repro-root-repair-result" role="status">{result.message}</p>
-  if (!plan) return (
-    <button type="button" className="m3-btn m3-btn--text" data-testid="repro-root-repair" disabled={m.isPending}
-      onClick={() => m.mutate({ path, dry_run: true }, { onSuccess: (r) => setPlan(r.plan ?? []) })}>修复原目录权限…</button>
+  const [result, setResult] = useState<'success' | 'failure' | 'unknown'>()
+
+  if (result) return (
+    <div data-testid="repro-root-repair-result">
+      <ActionFeedback state={result === 'success' ? 'success' : result === 'unknown' ? 'unknown' : 'submit-error'}
+        title={result === 'success' ? '已修复' : undefined}
+        description={result === 'unknown' ? '暂时无法确认是否修复。请重新读取工作区配置。'
+          : result === 'failure' ? '工作区权限修复失败。请重新检查工作区配置。' : undefined} />
+    </div>
   )
+
+  if (!plan) return (
+    <>
+      <button type="button" className="m3-btn m3-btn--text" data-testid="repro-root-repair" disabled={repair.isPending}
+        onClick={() => repair.mutate({ path, dry_run: true }, { onSuccess: (response) => setPlan(response.plan ?? null) })}>
+        {repair.isPending ? '正在读取修复方案…' : '修复原目录权限…'}
+      </button>
+      {repair.error ? <ActionFeedback state="read-error" description="暂时无法取得修复方案，请重新读取。" /> : null}
+    </>
+  )
+
   return (
     <div className="repro-root-repair" data-testid="repro-root-repair-confirm">
       <p>将以当前用户身份执行以下操作（先备份，失败自动回滚），只修改 <code>{path}</code> 本身：</p>
-      <ol>{plan.map((p) => <li key={p}><code>{p}</code></li>)}</ol>
-      <div className="m3-create-actions">
-        <button type="button" className="m3-btn m3-btn--text" onClick={() => setPlan(null)} disabled={m.isPending}>取消</button>
-        <button type="button" className="m3-btn m3-btn--filled" data-testid="repro-root-repair-go" disabled={m.isPending}
-          onClick={() => m.mutate({ path, confirm: true }, {
-            onSuccess: (r) => setResult({ ok: r.ok, message: r.message }),
-            onError: (e) => setResult({ ok: false, message: String(e) }),
-          })}>{m.isPending ? '正在修复…' : '确认修复'}</button>
+      <ol>{plan.map((step) => <li key={step}><code>{step}</code></li>)}</ol>
+      <div className="repro-repair-actions">
+        <button type="button" className="m3-btn m3-btn--text" onClick={() => setPlan(null)} disabled={repair.isPending}>取消</button>
+        <button type="button" className="m3-btn m3-btn--tonal" data-testid="repro-root-repair-go" disabled={repair.isPending || !plan.length}
+          onClick={() => repair.mutate({ path, confirm: true }, {
+            onSuccess: (response) => setResult(response.ok ? 'success' : 'failure'),
+            onError: (error) => setResult(
+              error instanceof MOError && error.status > 0 && error.status < 500 && error.status !== 408 ? 'failure' : 'unknown',
+            ),
+          })}>{repair.isPending ? '正在修复…' : '确认修复'}</button>
       </div>
-      {m.error ? <p className="repro-err">{String(m.error)}</p> : null}
     </div>
   )
 }

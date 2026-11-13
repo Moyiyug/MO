@@ -1,39 +1,253 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ create: vi.fn(), preview: vi.fn(), importSource: vi.fn(), reset: vi.fn() }))
-vi.mock('@/api/repro', () => ({
-  useReproRuns: () => ({ data: { items: [], workspace_root_configured: true } }),
-  useCreateRepro: () => ({ mutateAsync: mocks.create, isPending: false }),
-  usePreviewReproSource: () => ({ mutate: mocks.preview, reset: mocks.reset, isPending: false,
-    data: { preview_id: 'p1', display_name: '实验 仓库', manifest_hash: 'h1', total_bytes: 42, entries: [{ path: 'README.md', type: 'file' }] } }),
-  useImportReproSource: () => ({ mutateAsync: mocks.importSource, isPending: false }),
-}))
-vi.mock('./RootRepair', () => ({ RootRepair: () => null }))
+import type { ReproRun } from '@/api/repro'
+import { renderWithProviders } from '@/test/renderWithProviders'
+
 import { ReproHome } from './ReproHome'
+import { useReproPreparation } from './reproPreparation'
+import { useReproHistoryHref, useReproHistoryPosition } from './reproHistoryNavigation'
+
+const fetchMock = vi.fn<typeof fetch>()
+const listRequests: URL[] = []
+const writes: { path: string; input: Record<string, unknown> }[] = []
+const history = Array.from({ length: 60 }, (_, index) => ({
+  id: `r${index + 1}`, title: index === 59 ? '最早的实验' : '同一仓库', repo_url: 'https://github.com/example/repo',
+  attempt: index + 1, started: 1_700_000_000 - index, status: index < 3 ? 'running' : 'done',
+  plan: { target: { description: '目标摘要' } }, verdict: 'blocked',
+} as unknown as ReproRun))
+
+let failHistory = false
+let previewReply: (input: Record<string, unknown>) => Response | Promise<Response>
+let importReply: (input: Record<string, unknown>) => Response
+let createReply: () => Response | Promise<Response>
+
+function previewOf(input: Record<string, unknown>) {
+  const name = input.path ?? input.repo_url
+  return Response.json({
+    preview_id: name, display_name: name, manifest_hash: `hash-${name}`,
+    total_bytes: 42, entries: [{ path: 'README.md', type: 'file' }],
+  })
+}
 
 beforeEach(() => {
-  vi.clearAllMocks()
-  mocks.importSource.mockResolvedValue({ source_id: 's1' })
-  mocks.create.mockResolvedValue({ id: 'r1' })
+  useReproPreparation.setState(useReproPreparation.getInitialState(), true)
+  useReproHistoryPosition.setState(undefined, true)
+  listRequests.length = 0
+  writes.length = 0
+  failHistory = false
+  previewReply = previewOf
+  importReply = () => Response.json({ source_id: 's1' })
+  createReply = () => Response.json({ id: 'created' })
+  fetchMock.mockReset()
+  fetchMock.mockImplementation(async (url, request) => {
+    const address = new URL(String(url), 'http://127.0.0.1:8000')
+    if (request?.method === 'POST') {
+      const input = JSON.parse(String(request.body))
+      writes.push({ path: address.pathname, input })
+      if (address.pathname.endsWith('/preview')) return previewReply(input)
+      if (address.pathname.endsWith('/import')) return importReply(input)
+      return createReply()
+    }
+    listRequests.push(address)
+    if (failHistory) return Response.json({ detail: 'C:/private/token' }, { status: 503 })
+    const q = address.searchParams.get('q')
+    const status = address.searchParams.get('status')
+    const offset = Number(address.searchParams.get('cursor') ?? 0)
+    const limit = Number(address.searchParams.get('limit') ?? 25)
+    const items = history.filter((run) => (!q || run.title.includes(q)) && (!status || run.status === status))
+    return Response.json({
+      workspace_root_configured: true, items: items.slice(offset, offset + limit),
+      next_cursor: offset + limit < items.length ? String(offset + limit) : null,
+    })
+  })
+  vi.stubGlobal('fetch', fetchMock)
 })
 
-it('previews a host directory, then imports the reviewed snapshot and requests a plan', async () => {
-  render(<MemoryRouter><ReproHome /></MemoryRouter>)
+afterEach(() => vi.unstubAllGlobals())
+
+function renderHome(entry = '/repro') {
+  return renderWithProviders(
+    <MemoryRouter initialEntries={[entry]}>
+      <main id="main-content">
+        <Routes>
+          <Route path="/repro" element={<ReproHome />} />
+          <Route path="/repro/:runId" element={<HistoryReturn />} />
+        </Routes>
+      </main>
+    </MemoryRouter>,
+  )
+}
+
+function HistoryReturn() {
+  const href = useReproHistoryHref()
+  return <Link to={href}>返回</Link>
+}
+
+function click(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }))
+}
+
+async function confirmSource(input = 'https://github.com/example/repo') {
+  fireEvent.change(screen.getByLabelText('仓库地址'), { target: { value: input } })
+  click('预览来源')
+  fireEvent.click(await screen.findByRole('button', { name: '确认此来源' }))
+}
+
+it('requires explicit confirmation and imports only the matching host-directory preview', async () => {
+  renderHome()
   fireEvent.click(screen.getByRole('radio', { name: '本机目录' }))
   fireEvent.change(screen.getByLabelText('服务主机上的目录'), { target: { value: 'D:/实验 仓库' } })
-  fireEvent.click(screen.getByRole('button', { name: '预览来源' }))
-  expect(mocks.preview).toHaveBeenCalledWith({ path: 'D:/实验 仓库' })
-  fireEvent.click(screen.getByRole('button', { name: '导入并生成计划' }))
-  await waitFor(() => expect(mocks.create).toHaveBeenCalled())
-  expect(mocks.importSource).toHaveBeenCalledWith({ preview_id: 'p1', manifest_hash: 'h1' })
-  expect(mocks.create.mock.calls[0][0]).toMatchObject({ source_id: 's1', mode: 'reproduce' })
-  expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('repo_url')
+  expect(writes).toHaveLength(0)
+  click('预览来源')
+  const confirmation = await screen.findByRole('button', { name: '确认此来源' })
+  expect(screen.getByTestId('repro-start')).toBeDisabled()
+  expect(writes).toEqual([{ path: '/repro/sources/preview', input: { path: 'D:/实验 仓库' } }])
+  fireEvent.click(confirmation)
+  click('导入并生成计划')
+  await waitFor(() => expect(writes).toHaveLength(3))
+  expect(writes[1]).toEqual({ path: '/repro/sources/import', input: { preview_id: 'D:/实验 仓库', manifest_hash: 'hash-D:/实验 仓库' } })
+  expect(writes[2]).toMatchObject({ path: '/repro/runs', input: { source_id: 's1', mode: 'reproduce' } })
+  expect(writes[2].input).not.toHaveProperty('repo_url')
 })
 
-it('invalidates the reviewed preview when the source changes', () => {
-  render(<MemoryRouter><ReproHome /></MemoryRouter>)
-  fireEvent.change(screen.getByLabelText('仓库地址'), { target: { value: 'https://github.com/example/another' } })
-  expect(mocks.reset).toHaveBeenCalled()
+it('discards a late preview even when the source text changes back', async () => {
+  let release!: (response: Response) => void
+  previewReply = () => new Promise((resolve) => { release = resolve })
+  renderHome()
+  const field = screen.getByLabelText('仓库地址')
+  const first = 'https://github.com/example/first'
+  fireEvent.change(field, { target: { value: first } })
+  click('预览来源')
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  expect(field).toBeEnabled()
+  fireEvent.change(field, { target: { value: 'https://github.com/example/other' } })
+  fireEvent.change(field, { target: { value: first } })
+  await act(async () => { release(previewOf({ repo_url: first })) })
+  expect(screen.queryByRole('button', { name: '确认此来源' })).not.toBeInTheDocument()
+  expect(screen.getByTestId('repro-start')).toBeDisabled()
+  previewReply = previewOf
+  click('预览来源')
+  expect(await screen.findByRole('button', { name: '确认此来源' })).toBeEnabled()
+})
+
+it('requires a fresh preview and preserves goals when import rejects an expired manifest', async () => {
+  importReply = () => Response.json({ error: 'SOURCE_PREVIEW_INVALID', detail: 'C:/private/token' }, { status: 409 })
+  renderHome()
+  await confirmSource()
+  fireEvent.change(screen.getByLabelText('本次目标（可选）'), { target: { value: '保持这个目标' } })
+  click('导入并生成计划')
+  expect(await screen.findByText(/预览已过期/)).toBeInTheDocument()
+  expect(screen.queryByText(/private\/token/)).not.toBeInTheDocument()
+  expect(screen.getByTestId('repro-start')).toBeDisabled()
+  expect(screen.getByLabelText('本次目标（可选）')).toHaveValue('保持这个目标')
+  expect(writes.map(({ path }) => path)).toEqual(['/repro/sources/preview', '/repro/sources/import'])
+})
+
+it('retains inputs and uses the same imported snapshot for a corrected explicit retry after a known failure', async () => {
+  createReply = () => Response.json({ error: 'BAD_VERIFICATION_TARGET', detail: 'C:/private/token' }, { status: 400 })
+  renderHome()
+  await confirmSource()
+  const notes = screen.getByLabelText('本次目标（可选）')
+  fireEvent.change(notes, { target: { value: '初次目标' } })
+  click('导入并生成计划')
+  expect(await screen.findByRole('alert')).toHaveTextContent('提交失败')
+  expect(screen.queryByText(/private\/token/)).not.toBeInTheDocument()
+  expect(notes).toHaveValue('初次目标')
+  fireEvent.change(notes, { target: { value: '修正目标' } })
+  createReply = () => Response.json({ id: 'created' })
+  click('生成待审阅计划')
+  await waitFor(() => expect(writes).toHaveLength(4))
+  expect(writes[3].input).toMatchObject({ source_id: 's1', notes: '修正目标' })
+})
+
+it.each(['transport', '503'])('keeps unknown creation locked until a successful history read and a separate opt-in (%s)', async (failure) => {
+  createReply = () => failure === 'transport'
+    ? Promise.reject(new TypeError('transport broke'))
+    : Response.json({ detail: 'C:/private/token' }, { status: 503 })
+  renderHome()
+  await confirmSource()
+  fireEvent.change(screen.getByLabelText('本次目标（可选）'), { target: { value: '待核对的目标' } })
+  click('导入并生成计划')
+  const check = await screen.findByRole('button', { name: '核对历史记录' })
+  expect(screen.getByTestId('repro-start')).toBeDisabled()
+  failHistory = true
+  fireEvent.click(check)
+  expect(await screen.findByRole('alert')).toHaveTextContent('读取失败')
+  expect(screen.queryByRole('button', { name: '返回草稿并允许新建' })).not.toBeInTheDocument()
+  failHistory = false
+  click('重试')
+  fireEvent.click(await screen.findByRole('button', { name: '返回草稿并允许新建' }))
+  expect(screen.getByLabelText('本次目标（可选）')).toHaveValue('待核对的目标')
+  expect(writes.filter(({ path }) => path === '/repro/runs')).toHaveLength(1)
+})
+
+it('keeps edits made while a submitted draft was awaiting a response', async () => {
+  let release!: (response: Response) => void
+  createReply = () => new Promise((resolve) => { release = resolve })
+  renderHome()
+  await confirmSource()
+  const notes = screen.getByLabelText('本次目标（可选）')
+  fireEvent.change(notes, { target: { value: '已提交的目标' } })
+  click('导入并生成计划')
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  fireEvent.change(notes, { target: { value: '提交期间编辑的新目标' } })
+  await act(async () => { release(Response.json({ id: 'created' })) })
+  expect(await screen.findByRole('link', { name: '查看已生成的计划' })).toHaveAttribute('href', '/repro/created')
+  expect(notes).toHaveValue('提交期间编辑的新目标')
+  expect(writes.at(-1)?.input).toMatchObject({ notes: '已提交的目标' })
+})
+
+it('blocks candidate-confirmation Enter before it can submit the preparation form', async () => {
+  renderHome()
+  await confirmSource()
+  fireEvent.click(screen.getByText('明确验收标准（可选）'))
+  fireEvent.click(screen.getByLabelText('固定本次命令与预期输出'))
+  const description = screen.getByLabelText('目标说明')
+  fireEvent.compositionStart(description)
+  expect(fireEvent.keyDown(description, { key: 'Enter', keyCode: 229, isComposing: true })).toBe(false)
+  fireEvent.compositionEnd(description)
+  expect(fireEvent.keyDown(description, { key: 'Enter', keyCode: 229 })).toBe(false)
+  expect(writes).toHaveLength(1)
+})
+
+it('searches the full collection on the first page when the query or status changes', async () => {
+  renderHome('/repro?view=history')
+  const region = screen.getByRole('region', { name: '历史记录' })
+  expect(await within(region).findAllByTestId('repro-run-link')).toHaveLength(25)
+  click('下一页')
+  await screen.findByText('第 26 次尝试')
+  expect(listRequests.at(-1)?.searchParams.get('cursor')).toBe('25')
+  const search = screen.getByRole('textbox', { name: '搜索复现历史' })
+  fireEvent.change(search, { target: { value: '最早的实验' } })
+  click('搜索')
+  expect(await screen.findByText('最早的实验')).toBeInTheDocument()
+  expect(listRequests.at(-1)?.searchParams.get('q')).toBe('最早的实验')
+  expect(listRequests.at(-1)?.searchParams.has('cursor')).toBe(false)
+  fireEvent.change(screen.getByRole('combobox', { name: '运行状态' }), { target: { value: 'running' } })
+  expect(await screen.findByText('无匹配结果')).toBeInTheDocument()
+  expect(listRequests.at(-1)?.searchParams.get('status')).toBe('running')
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索复现历史' }), { target: { value: '' } })
+  click('搜索')
+  expect(await screen.findAllByTestId('repro-run-link')).toHaveLength(3)
+  expect(screen.getByText('第 3 次尝试')).toBeInTheDocument()
+  expect(screen.getAllByText('目标摘要')).toHaveLength(3)
+  expect(screen.getAllByText('验收受阻')).toHaveLength(3)
+})
+
+it('restores the selected row and scroll on return to a paged history', async () => {
+  renderHome('/repro?view=history')
+  await screen.findAllByTestId('repro-run-link')
+  click('下一页')
+  const row = await screen.findByText('第 45 次尝试')
+  const main = document.querySelector('main')!
+  main.scrollTop = 530
+  fireEvent.click(row.closest('a')!)
+  const back = await screen.findByRole('link', { name: '返回' })
+  main.scrollTop = 0
+  fireEvent.click(back)
+  const restored = await screen.findByText('第 45 次尝试')
+  expect(restored.closest('a')).toHaveFocus()
+  expect(main.scrollTop).toBe(530)
 })

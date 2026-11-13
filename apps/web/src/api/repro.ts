@@ -20,7 +20,7 @@ export interface ReproSourcePreview {
 }
 export interface ReproSourceSnapshot extends Omit<ReproSourcePreview, 'preview_id'> { source_id: string }
 export interface ReproPlan {
-  version: number; hash: string; source_id?: string; source_manifest_hash?: string
+  version: number; hash: string; source_id?: string; source_manifest_hash?: string; notes?: string
   target?: ReproVerificationTarget | null
   authorization: Record<string, unknown>
   environment?: {
@@ -196,12 +196,13 @@ export interface ReproHistoryPage {
   items: ReproRun[]
   next_cursor?: string | null
 }
-export function useReproRuns(input: ReproHistoryQuery = {}) {
+export function useReproRuns(input: ReproHistoryQuery = {}, { forceRefresh = false } = {}) {
   const params = new URLSearchParams()
   Object.entries(input).forEach(([key, value]) => { if (value !== undefined && value !== '') params.set(key, String(value)) })
   return useQuery({
     queryKey: params.size ? [...reproKeys.list(), input] : reproKeys.list(),
-    queryFn: () => api<ReproHistoryPage>(`/repro/runs${params.size ? `?${params}` : ''}`),
+    refetchOnMount: forceRefresh ? 'always' : true,
+    queryFn: ({ signal }) => api<ReproHistoryPage>(`/repro/runs${params.size ? `?${params}` : ''}`, { signal }),
     refetchInterval: (q) => (q.state.data?.items.some((r) => ACTIVE.includes(r.status)) ? 3_000 : false),
   })
 }
@@ -218,18 +219,19 @@ export function useReproRun(id: string | undefined) {
 export interface CreateReproInput { repo_url?: string; source_id?: string; paper_ref?: string; notes?: string; mode: 'reproduce' | 'diagnose'; verification_target?: ReproVerificationTarget; experiment_design?: ExperimentDesign }
 
 export function usePreviewReproSource() {
-  return useMutation({ mutationFn: (input: { path: string } | { repo_url: string }) =>
+  return useMutation({ retry: false, mutationFn: (input: { path: string } | { repo_url: string }) =>
     api<ReproSourcePreview>('/repro/sources/preview', { method: 'POST', body: JSON.stringify(input) }, undefined, 120_000) })
 }
 
 export function useImportReproSource() {
-  return useMutation({ mutationFn: (input: { preview_id: string; manifest_hash: string }) =>
+  return useMutation({ retry: false, mutationFn: (input: { preview_id: string; manifest_hash: string }) =>
     api<ReproSourceSnapshot>('/repro/sources/import', { method: 'POST', body: JSON.stringify(input) }, undefined, 120_000) })
 }
 
 export function useCreateRepro() {
   const client = useQueryClient()
   return useMutation({
+    retry: false,
     mutationFn: (input: CreateReproInput) => api<ReproRun>('/repro/runs', { method: 'POST', body: JSON.stringify(input) }, undefined, 120_000),
     onSuccess: (run) => {
       client.setQueryData(reproKeys.run(run.id), run)
@@ -298,6 +300,7 @@ export interface RootRepairResult { ok: boolean; root: string; message: string; 
 export function useRootRepair() {
   const client = useQueryClient()
   return useMutation({
+    retry: false,
     mutationFn: (input: { path: string; dry_run?: boolean; confirm?: boolean }) =>
       api<RootRepairResult & { plan?: string[] }>('/repro/workspace-root/repair', { method: 'POST', body: JSON.stringify(input) }),
     onSuccess: (_r, input) => { if (!input.dry_run) void client.invalidateQueries({ queryKey: reproKeys.list() }) },
