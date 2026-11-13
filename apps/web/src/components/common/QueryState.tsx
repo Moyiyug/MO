@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, Inbox, PauseCircle } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { MOError } from '@/api/client'
-import { BlueprintEmptyState } from '@/components/common/visual'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { WaitingGuide } from '@/components/common/visual/WaitingGuide'
 import type { WaitingGuideVariant } from '@/components/common/visual/WaitingGuide'
 
@@ -19,7 +18,10 @@ interface QueryStateProps {
   isLoading?: boolean
   isError?: boolean
   error?: Error | null
+  /** Callers with cacheable data can retain their mounted content on a refresh failure. */
+  hasData?: boolean
   isEmpty?: boolean
+  isNoMatch?: boolean
   emptyTitle?: string
   emptyDescription?: string
   /** 空状态下的操作按钮 */
@@ -43,29 +45,23 @@ function isInternalHref(href: string | undefined): href is string {
   return Boolean(href && href.startsWith('/'))
 }
 
-function formatError(error: Error): string {
-  if (error instanceof MOError) {
-    if (typeof error.detail === 'string') return error.detail
-    if (Array.isArray(error.detail)) {
-      return error.detail
-        .map((d: { msg?: string }) => d.msg ?? JSON.stringify(d))
-        .join('; ')
-    }
-    return error.message
-  }
-  return error.message
+function readErrorDescription(error?: Error | null): string {
+  if (error instanceof MOError && error.status === 0) return '暂时无法连接 MO 服务。'
+  return '暂时无法读取所需数据。'
 }
 
 export function QueryState({
   isLoading,
   isError,
   error,
+  hasData = false,
   isEmpty,
-  emptyTitle = '暂无数据',
+  isNoMatch,
+  emptyTitle,
   emptyDescription,
   emptyAction,
   isBlocked,
-  blockedTitle = '等待确认',
+  blockedTitle,
   blockedDescription,
   blockedAction,
   onRetry,
@@ -76,42 +72,30 @@ export function QueryState({
   loadingSkeleton,
   children,
 }: QueryStateProps) {
-  if (isLoading) {
-    if (loadingSkeleton) return <>{loadingSkeleton}</>
+  if (isLoading && !hasData) {
+    if (loadingSkeleton) return <div role="status" aria-label={loadingTitle ?? '加载中'}>{loadingSkeleton}</div>
     return (
       <WaitingGuide
         className="my-12"
         variant={loadingVariant}
-        title={loadingTitle ?? '正在准备页面'}
-        description={loadingDescription ?? 'MO 正在读取数据并整理展示内容。'}
+        title={loadingTitle ?? '加载中'}
+        description={loadingDescription ?? '正在读取数据。'}
         steps={loadingSteps}
       />
     )
   }
 
-  if (isError && error) {
-    return (
-      <BlueprintEmptyState
-        title="加载失败"
-        description={formatError(error)}
-        icon={<AlertCircle className="h-5 w-5 text-m3-error" aria-hidden />}
-        action={
-          onRetry ? (
-            <Button variant="outline" size="sm" onClick={onRetry}>
-              重试
-            </Button>
-          ) : undefined
-        }
-      />
-    )
+  const retry = onRetry ? <Button variant="outline" size="sm" onClick={onRetry}>重试</Button> : null
+  if (isError && !hasData) {
+    return <ActionFeedback state="read-error" description={readErrorDescription(error)} action={retry} />
   }
 
-  if (isEmpty) {
+  if (isEmpty || isNoMatch) {
     return (
-      <BlueprintEmptyState
+      <ActionFeedback
+        state={isNoMatch ? 'no-match' : 'empty'}
         title={emptyTitle}
         description={emptyDescription}
-        icon={<Inbox className="h-5 w-5" aria-hidden />}
         action={
           emptyAction ? (
             emptyAction.to || emptyAction.href ? (
@@ -137,10 +121,10 @@ export function QueryState({
 
   if (isBlocked) {
     return (
-      <BlueprintEmptyState
+      <ActionFeedback
+        state="waiting"
         title={blockedTitle}
         description={blockedDescription}
-        icon={<PauseCircle className="h-5 w-5 text-m3-warn" aria-hidden />}
         action={
           blockedAction ? (
             <Button size="sm" onClick={blockedAction.onClick}>
@@ -152,5 +136,10 @@ export function QueryState({
     )
   }
 
-  return <>{children}</>
+  return (
+    <>
+      {isError && hasData ? <ActionFeedback state="stale" description="仍显示上次读取的内容。" action={retry} /> : null}
+      {children}
+    </>
+  )
 }

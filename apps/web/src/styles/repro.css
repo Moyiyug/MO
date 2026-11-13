@@ -5,7 +5,6 @@
 .repro-pending-links, .repro-action-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .repro-action-feedback { margin: 8px 16px 16px; }
 .repro-wb-bar { display: flex; align-items: center; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--m3-outline-variant); background: var(--m3-surface); }
-.repro-title { font-size: 20px; font-weight: 500; color: var(--m3-on-surface); margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .repro-wb-meta { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 .repro-muted { color: var(--m3-on-surface-variant); font-size: 13px; }
 .repro-err { color: var(--m3-error); font-size: 13px; margin: 8px 0; }
@@ -126,7 +125,6 @@
 /* workbench: page background with floating 16px-radius surfaces instead of edge-to-edge ruled columns */
 .repro-wb { padding: 0 16px 16px; gap: 0; }
 .repro-wb-bar { background: transparent; border-bottom: 0; padding: 14px 8px 14px 8px; min-height: 72px; }
-.repro-title { font-family: var(--m3-font-brand); font-size: 22px; line-height: 1.3; }
 .repro-wb-bar .repro-muted { font-size: 12.5px; margin-top: 2px; }
 .repro-wb-meta { gap: 8px; }
 .repro-wb-meta > .repro-muted { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: var(--m3-r-full); background: var(--m3-surface); color: var(--m3-on-surface-variant); font-size: 12.5px; margin: 0; }

@@ -4,6 +4,7 @@ import { NavLink } from 'react-router-dom'
 import { useModelCapabilities } from '@/api/models'
 import { routePaths } from '@/app/routePaths'
 import { QueryState } from '@/components/common/QueryState'
+import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
 
 import { isSettingsSection, SETTINGS_SECTIONS } from './settingsSections'
 import { ApiKeySettings } from './components/ApiKeySettings'
@@ -22,7 +23,7 @@ export function SettingsView({ section }: { section: string }) {
   return (
     <div className="mo-settings-page m3-settings min-w-0">
       <nav className="m3-settings-nav" aria-label="设置分区">
-        <h1 className="m3-settings-title">设置</h1>
+        <WorkspaceHeader title="设置" titleClassName="m3-settings-title" />
         <ul>
           {SETTINGS_SECTIONS.map((item) => {
             const Icon = item.icon
@@ -48,6 +49,7 @@ export function SettingsView({ section }: { section: string }) {
             isLoading={capabilitiesQuery.isLoading}
             isError={capabilitiesQuery.isError}
             error={capabilitiesQuery.error}
+            hasData={Boolean(capabilitiesQuery.data)}
             onRetry={() => void capabilitiesQuery.refetch()}
             isEmpty={!capabilitiesQuery.data}
             emptyTitle="模型能力信息不可用"

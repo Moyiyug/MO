@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -11,7 +11,7 @@ export interface SegmentedOption<T extends string> {
   title?: string
 }
 
-/** Apple-style segmented control (AUDIT M5): a white thumb slides to the checked option (320ms spring). */
+/** Single-selection radio group with one tab stop. */
 export function Segmented<T extends string>({
   options,
   value,
@@ -30,6 +30,26 @@ export function Segmented<T extends string>({
   disabled?: boolean
 }) {
   const index = Math.max(0, options.findIndex((option) => option.value === value))
+  const buttons = useRef<(HTMLButtonElement | null)[]>([])
+
+  function navigate(event: KeyboardEvent<HTMLButtonElement>, current: number) {
+    let next: number
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        next = (current + 1) % options.length
+        break
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        next = (current - 1 + options.length) % options.length
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    buttons.current[next]?.focus()
+    if (options[next].value !== value) onChange(options[next].value)
+  }
   return (
     <div
       role="radiogroup"
@@ -38,23 +58,19 @@ export function Segmented<T extends string>({
       style={{ '--seg-n': options.length, '--seg-i': index } as React.CSSProperties}
     >
       <span className="ui-seg-thumb" aria-hidden="true" />
-      {options.map((option) => (
+      {options.map((option, optionIndex) => (
         <button
           key={option.value}
           type="button"
           role="radio"
+          ref={(button) => { buttons.current[optionIndex] = button }}
+          tabIndex={optionIndex === index ? 0 : -1}
           aria-checked={option.value === value}
           aria-label={option.ariaLabel}
           title={option.title}
           disabled={disabled}
           onClick={() => option.value !== value && onChange(option.value)}
-          onKeyDown={(event) => {
-            if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-            event.preventDefault()
-            const step = event.key === 'ArrowRight' ? 1 : -1
-            const next = options[(index + step + options.length) % options.length]
-            onChange(next.value)
-          }}
+          onKeyDown={(event) => navigate(event, optionIndex)}
         >
           {option.icon}
           {option.label}

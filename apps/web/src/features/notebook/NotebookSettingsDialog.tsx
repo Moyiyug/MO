@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
 
 import { useNotebookSettings, usePatchNotebookSettings, useReloadNotebookSettings, useSettingsWrite } from '@/api/notebooks'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
@@ -14,29 +15,34 @@ export function NotebookSettingsDialog({
   open,
   archived = false,
   onOpenChange,
+  returnFocusRef,
 }: {
   notebookId: string
   open: boolean
   archived?: boolean
   onOpenChange: (open: boolean) => void
+  returnFocusRef?: RefObject<HTMLElement | null>
 }) {
   const settings = useNotebookSettings(notebookId)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {open && settings.isPending ? (
-        <DialogContent className="mo-nb-dialog max-w-lg">
-          <p role="status">正在读取笔记本设置</p>
-        </DialogContent>
-      ) : null}
-      {open && settings.isError ? (
-        <DialogContent className="mo-nb-dialog max-w-lg">
-          <p role="alert">笔记本设置读取失败，请重试。</p>
-          <Button type="button" onClick={() => void settings.refetch()}>重试</Button>
-        </DialogContent>
-      ) : null}
-      {open && settings.data ? (
-        <SettingsForm notebookId={notebookId} server={settings.data} archived={archived} onOpenChange={onOpenChange} />
-      ) : null}
+      <DialogContent className="mo-nb-dialog max-w-lg" returnFocusRef={returnFocusRef}>
+        <DialogHeader>
+          <DialogTitle>学习目标与对话设置</DialogTitle>
+          <DialogDescription>保存在这个笔记本里。关注视角从下一轮对话、新的 Studio 产出或重新规划的路线开始生效。</DialogDescription>
+        </DialogHeader>
+        {settings.isPending ? <ActionFeedback state="loading" title="正在读取笔记本设置" /> : null}
+        {settings.isError ? (
+          <ActionFeedback
+            state={settings.data ? 'stale' : 'read-error'}
+            description={settings.data ? '仍显示上次读取的设置。' : '笔记本设置读取失败，请重试。'}
+            action={<Button variant="outline" size="sm" onClick={() => void settings.refetch()}>重试</Button>}
+          />
+        ) : null}
+        {settings.data ? (
+          <SettingsForm notebookId={notebookId} server={settings.data} archived={archived} onOpenChange={onOpenChange} />
+        ) : null}
+      </DialogContent>
     </Dialog>
   )
 }
@@ -77,11 +83,7 @@ function SettingsForm({
   }
 
   return (
-    <DialogContent className="mo-nb-dialog max-w-lg" onCloseAutoFocus={(event) => event.preventDefault()}>
-      <DialogHeader>
-        <DialogTitle>学习目标与对话设置</DialogTitle>
-        <DialogDescription>保存在这个笔记本里。关注视角从下一轮对话、新的 Studio 产出或重新规划的路线开始生效。</DialogDescription>
-      </DialogHeader>
+    <>
       <div className="grid gap-4 text-sm">
         <label className="grid gap-1.5" htmlFor={`${notebookId}-goal`}>
           <span className="font-medium">我想搞懂什么</span>
@@ -135,6 +137,6 @@ function SettingsForm({
         <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
         <Button type="button" disabled={archived || !dirty || write.phase === 'saving'} onClick={save}>保存</Button>
       </DialogFooter>
-    </DialogContent>
+    </>
   )
 }

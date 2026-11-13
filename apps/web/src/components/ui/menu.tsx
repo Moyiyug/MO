@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 import { cn } from '@/lib/utils'
@@ -51,13 +51,24 @@ export function Menu({
   const [inDialog, setInDialog] = useState(false)
   const wrap = useRef<HTMLSpanElement>(null)
   const menu = useRef<HTMLDivElement>(null)
+  const focusEdge = useRef<'first' | 'last' | null>(null)
   const id = useId()
 
-  const close = useCallback(() => {
+  const close = useCallback((restoreFocus = false) => {
     setOpen(false)
     setConfirming(null)
     setPos(null)
+    if (restoreFocus) wrap.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus({ preventScroll: true })
   }, [])
+
+  const openMenu = useCallback((edge: 'first' | 'last') => {
+    focusEdge.current = edge
+    setOpen(true)
+  }, [])
+
+  const menuItems = useCallback(() => (
+    Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ?? [])
+  ), [])
 
   const place = useCallback(() => {
     const anchor = wrap.current
@@ -89,6 +100,15 @@ export function Menu({
     if (open && !inDialog) place()
   }, [open, inDialog, confirming, place])
 
+  useLayoutEffect(() => {
+    if (!open || (!inDialog && !pos) || confirming) return
+    const buttons = menuItems()
+    if (!focusEdge.current && menu.current?.contains(document.activeElement)) return
+    const target = (focusEdge.current === 'last' ? buttons.at(-1) : buttons[0]) ?? menu.current
+    target?.focus({ preventScroll: true })
+    focusEdge.current = null
+  }, [open, inDialog, pos, confirming, menuItems])
+
   useEffect(() => {
     if (!open) return
     const onDown = (event: PointerEvent) => {
@@ -97,7 +117,7 @@ export function Menu({
       close()
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close()
+      if (event.key === 'Escape') close(true)
     }
     const onMove = () => place()
     document.addEventListener('pointerdown', onDown)
@@ -112,6 +132,33 @@ export function Menu({
     }
   }, [open, close, place])
 
+  function navigate(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close(true)
+      return
+    }
+    if (event.key === 'Tab' && !confirming) {
+      close(true)
+      return
+    }
+    if (confirming) return
+    const buttons = menuItems()
+    if (!buttons.length) return
+    const current = buttons.findIndex((button) => button === document.activeElement)
+    let next: number
+    switch (event.key) {
+      case 'ArrowDown': next = (current + 1) % buttons.length; break
+      case 'ArrowUp': next = (current - 1 + buttons.length) % buttons.length; break
+      case 'Home': next = 0; break
+      case 'End': next = buttons.length - 1; break
+      default: return
+    }
+    event.preventDefault()
+    buttons[next]?.focus()
+  }
+
   const pending = items.find((item) => item.key === confirming)
   const floating = open && !inDialog
   const style: CSSProperties | undefined = floating
@@ -123,24 +170,28 @@ export function Menu({
       ref={menu}
       id={id}
       role="menu"
+      tabIndex={-1}
       aria-label={label}
       className={cn('ui-menu ui-popover', floating && 'is-floating')}
       data-align={align}
       data-side={floating ? (pos?.side ?? side) : side}
       style={style}
+      onKeyDown={navigate}
     >
       {header}
       {pending?.confirm ? (
         <div className="ui-menu-confirm" role="group" aria-label={pending.confirm.text}>
           <p className="m-0">{pending.confirm.text}</p>
           <div>
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setConfirming(null)}>取消</button>
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" autoFocus onClick={() => {
+              focusEdge.current = 'first'
+              setConfirming(null)
+            }}>取消</button>
             <button
               type="button"
               className="ui-btn ui-btn--danger ui-btn--sm"
-              autoFocus
               onClick={() => {
-                close()
+                close(true)
                 pending.onSelect?.()
               }}
             >
@@ -156,6 +207,7 @@ export function Menu({
               type="button"
               role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
               aria-checked={item.checked === undefined ? undefined : item.checked}
+              tabIndex={-1}
               className={cn('ui-menu-item', item.danger && 'is-danger')}
               disabled={item.disabled}
               title={item.title}
@@ -164,7 +216,7 @@ export function Menu({
                   setConfirming(item.key)
                   return
                 }
-                close()
+                close(true)
                 item.onSelect?.()
               }}
             >
@@ -178,8 +230,21 @@ export function Menu({
   ) : null
 
   return (
-    <span ref={wrap} className={cn('ui-menu-wrap', className)}>
-      {trigger({ onClick: () => { setConfirming(null); if (open) close(); else setOpen(true) }, 'aria-expanded': open, 'aria-haspopup': 'menu', 'aria-controls': id })}
+    <span ref={wrap} className={cn('ui-menu-wrap', className)} onKeyDown={(event) => {
+      if (open || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+      event.preventDefault()
+      openMenu(event.key === 'ArrowUp' ? 'last' : 'first')
+    }}>
+      {trigger({
+        onClick: () => {
+          setOpen(!open)
+          setConfirming(null)
+          if (open) setPos(null)
+        },
+        'aria-expanded': open,
+        'aria-haspopup': 'menu',
+        'aria-controls': id,
+      })}
       {popover && floating && typeof document !== 'undefined' ? createPortal(popover, document.body) : popover}
     </span>
   )

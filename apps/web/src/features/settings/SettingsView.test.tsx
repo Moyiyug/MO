@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -90,6 +90,38 @@ describe('SettingsView', () => {
     expect(screen.queryByText(/OPENAI_API_KEY/)).not.toBeInTheDocument()
     expect(screen.queryByText(/secret\.example\.test/)).not.toBeInTheDocument()
     expect(screen.queryByText(/token-value/)).not.toBeInTheDocument()
+  })
+
+  it('keeps model information visible after a refresh fails and offers a read retry', () => {
+    const refetch = vi.fn()
+    vi.mocked(useModelCapabilities).mockReturnValue({
+      data: responseWithUnexpectedSecrets,
+      isLoading: false,
+      isError: true,
+      error: new Error('Private provider details'),
+      refetch,
+    } as never)
+    renderSection('models')
+
+    expect(screen.getByRole('heading', { name: 'Reasoning profile' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('状态暂未同步')
+    expect(screen.queryByText('Private provider details')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(refetch).toHaveBeenCalledOnce()
+  })
+
+  it('shows a safe read failure when there is no cached model information', () => {
+    vi.mocked(useModelCapabilities).mockReturnValue({
+      isLoading: false,
+      isError: true,
+      error: new Error('Private provider details'),
+      refetch: vi.fn(),
+    } as never)
+    renderSection('models')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('读取失败')
+    expect(screen.queryByText('Private provider details')).not.toBeInTheDocument()
+    expect(screen.queryByText('模型能力信息不可用')).not.toBeInTheDocument()
   })
 
   it('labels conservative permission defaults as guidance rather than persisted settings', () => {

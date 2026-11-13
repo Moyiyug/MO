@@ -99,3 +99,41 @@ describe('Menu', () => {
     expect(screen.getByTestId('dlg')).toContainElement(screen.getByRole('menu'))
   })
 })
+
+it('opens and navigates a portal menu from the keyboard and returns focus on Escape', () => {
+  render(
+    <Menu label="对话设置" items={[
+      { key: 'settings', label: '学习设置' },
+      { key: 'disabled', label: '不可用', disabled: true },
+      { key: 'archive', label: '归档' },
+    ]} trigger={(props) => <button type="button" {...props}>对话设置</button>} />,
+  )
+  const trigger = screen.getByRole('button', { name: '对话设置' })
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  const settings = screen.getByRole('menuitem', { name: '学习设置' })
+  const archive = screen.getByRole('menuitem', { name: '归档' })
+  expect(settings).toHaveFocus()
+  fireEvent.keyDown(settings, { key: 'ArrowDown' })
+  expect(archive).toHaveFocus()
+  fireEvent.keyDown(archive, { key: 'Escape' })
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  expect(trigger).toHaveFocus()
+})
+
+it('places confirmation focus on cancel and requires the explicit destructive action', () => {
+  const remove = vi.fn()
+  render(
+    <Menu label="对象操作" items={[
+      { key: 'delete', label: '删除', onSelect: remove, confirm: { text: '删除这个笔记？', confirmLabel: '确认删除' } },
+    ]} trigger={(props) => <button type="button" {...props}>对象操作</button>} />,
+  )
+  const trigger = screen.getByRole('button', { name: '对象操作' })
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('menuitem', { name: '删除' }))
+  expect(screen.getByRole('button', { name: '取消' })).toHaveFocus()
+  expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+  expect(remove).toHaveBeenCalledOnce()
+  expect(trigger).toHaveFocus()
+})

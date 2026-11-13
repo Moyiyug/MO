@@ -19,6 +19,9 @@ import {
 import { HeaderPortal } from '@/app/layouts/headerSlot'
 import { conversationDestination, type ConversationDestination } from '@/app/navigationContext'
 import { routePaths } from '@/app/routePaths'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { ResponsiveWorkspace, type WorkspacePanel } from '@/components/common/ResponsiveWorkspace'
+import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
 import { Menu } from '@/components/ui/menu'
 import { LoaderBlock } from '@/components/ui/loading'
 import { Segmented } from '@/components/ui/segmented'
@@ -45,7 +48,7 @@ import { maskTaskIds, notebookTitle } from './notebookText'
 import { SourcesPanel } from './SourcesPanel'
 import { StudioPanel, type ResearchAction } from './StudioPanel'
 import { useChunkIndex } from './useChunkIndex'
-import { activateWorkspacePanel, closeWorkspacePanel, initialWorkspaceSelection, resolveWorkspaceLayout, WORKSPACE_GAP, WORKSPACE_RAIL_WIDTH, type WorkspacePanel } from './workspaceLayout'
+import { activateWorkspacePanel, closeWorkspacePanel, initialWorkspaceSelection, resolveWorkspaceLayout, WORKSPACE_GAP, WORKSPACE_RAIL_WIDTH } from './workspaceLayout'
 import { useProposal } from '@/api/proposals'
 import { ProposalPanel } from '@/features/proposal/ProposalPanel'
 import { ProposalStageRail } from '@/features/proposal/ProposalStageRail'
@@ -185,6 +188,12 @@ export function NotebookLayout({
     panelButtons.current[panel]?.focus({ preventScroll: true })
   }
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const settingsTrigger = useRef<HTMLElement | null>(null)
+  function openSettings(trigger?: HTMLElement) {
+    const focused = document.activeElement
+    settingsTrigger.current = trigger ?? (focused instanceof HTMLElement ? focused : null)
+    setSettingsOpen(true)
+  }
   const [exportOpen, setExportOpen] = useState(false)
   const [createTaskOpen, setCreateTaskOpen] = useState(false)
   const [openNoteId, setOpenNoteId] = useState<string | null>(null)
@@ -361,7 +370,7 @@ export function NotebookLayout({
       loading={sources.isLoading || guide.isLoading}
       guide={guide.data}
       onAddRepo={() => openAddSource(conversationId, 'repo')}
-      onOpenSettings={() => setSettingsOpen(true)}
+      onOpenSettings={() => openSettings()}
       onAsk={(question) => void send(question)}
       onOpenRef={openRef}
       disabled={activeTurn || archived || runBlocked}
@@ -380,33 +389,43 @@ export function NotebookLayout({
           isProposal={isProposal}
         />
       </HeaderPortal>
-      <div className="mo-nb-panel-switch" role="group" aria-label="工作区面板">
-        {([
-          ['left', isProposal ? '进度' : '来源'],
-          ['main', isProposal ? '讨论' : guidedOn ? '引导学习' : '对话'],
-          ['right', isProposal ? '契约' : 'Studio'],
-        ] as const).map(([panel, label]) => {
-          const visible = layout.panels.includes(panel)
-          return (
-            <button
-              key={panel}
-              ref={(button) => { panelButtons.current[panel] = button }}
-              type="button"
-              aria-controls={`workspace-${panel}`}
-              aria-pressed={visible}
-              onClick={() => {
-                if (panel !== 'main' && visible && !layout.compact) closePanel(panel)
-                else showPanel(panel)
+      <ResponsiveWorkspace
+        labels={{ left: isProposal ? '进度' : '来源', main: isProposal ? '讨论' : guidedOn ? '引导学习' : '对话', right: isProposal ? '契约' : 'Studio' }}
+        visiblePanels={layout.panels}
+        gridRef={gridRef}
+        gridStyle={{ gridTemplateColumns: columns, gap: WORKSPACE_GAP }}
+        panelButtons={panelButtons}
+        onSelect={(panel) => {
+          if (panel !== 'main' && layout.panels.includes(panel) && !layout.compact) closePanel(panel)
+          else showPanel(panel)
+        }}
+        rails={{
+          left: leftRail ? (
+            <SourcesRail
+              sources={sourceList}
+              onExpand={() => showPanel('left')}
+              onAdd={() => openAddSource(conversationId, 'menu')}
+              onOpenSource={(source) => {
+                showPanel('left')
+                openSourcePreview({ notebookId: conversationId, sourceId: source.id })
               }}
-            >
-              {label}
-            </button>
-          )
-        })}
-      </div>
-      <div className="mo-nb-grid" ref={gridRef} style={{ gridTemplateColumns: columns, gap: WORKSPACE_GAP }}>
-        <div id="workspace-left" data-workspace-panel="left" className="mo-nb-panel" hidden={!leftVisible}>
-          {isProposal ? (
+            />
+          ) : null,
+          right: rightRail ? (
+            <StudioRail
+              notebookId={conversationId}
+              notes={notes.data ?? []}
+              enabledSources={enabled.length}
+              onExpand={() => showPanel('right')}
+              onOpenNote={(noteId) => {
+                setOpenNoteId(noteId)
+                showPanel('right')
+              }}
+            />
+          ) : null,
+        }}
+        panels={{
+          left: isProposal ? (
             proposal.data ? (
               <ProposalStageRail view={proposal.data} viewing={viewingStage ?? proposal.data.stage} onView={(stage) => {
                 setViewingStage(stage)
@@ -426,22 +445,8 @@ export function NotebookLayout({
               onAsk={(question) => void send(question)}
               onCollapse={() => closePanel('left')}
             />
-          )}
-        </div>
-        {leftRail && (
-          <SourcesRail
-            sources={sourceList}
-            onExpand={() => showPanel('left')}
-            onAdd={() => openAddSource(conversationId, 'menu')}
-            onOpenSource={(source) => {
-              showPanel('left')
-              openSourcePreview({ notebookId: conversationId, sourceId: source.id })
-            }}
-          />
-        )}
-
-        <div id="workspace-main" data-workspace-panel="main" className="mo-nb-panel" hidden={!mainVisible}>
-          {guidedOn ? (
+          ),
+          main: guidedOn ? (
             <GuidedLearningView
               notebookId={conversationId}
               chunks={chunks}
@@ -455,7 +460,7 @@ export function NotebookLayout({
               }
               modeSwitch={modeSwitch}
               lensSwitch={<LensQuickSwitch notebookId={conversationId} archived={archived} />}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={() => openSettings()}
               onReviewCards={() => {
                 if (runBlocked) return
                 const glossary = (notes.data ?? []).find((note) => note.kind === 'glossary' && note.status !== 'failed')
@@ -481,7 +486,7 @@ export function NotebookLayout({
               <h2>对话</h2>
               <div className="mo-nb-head-tools">
                 {modeSwitch}
-                <ChatMenu onOpenSettings={() => setSettingsOpen(true)} onCompact={onCompact} />
+                <ChatMenu onOpenSettings={openSettings} onCompact={onCompact} />
               </div>
             </header>
             <div ref={scroller} className="mo-nb-chat-scroll" onScroll={(event) => {
@@ -535,7 +540,7 @@ export function NotebookLayout({
                 ) : null}
               </div>
               {runBlocked ? <p role="status">{RUN_BLOCKED_TEXT}</p> : null}
-              {sendError ? <p role="alert" className="px-2 pb-1 text-xs text-[var(--mo-danger)]">{sendError}</p> : null}
+              {sendError ? <ActionFeedback state="submit-error" description={sendError} /> : null}
               {composer({
                 sendBlocked: runBlocked,
                 leading: (
@@ -568,10 +573,8 @@ export function NotebookLayout({
               })}
             </div>
           </section>
-          )}
-        </div>
-        <div id="workspace-right" data-workspace-panel="right" className="mo-nb-panel" hidden={!rightVisible}>
-          {isProposal ? (
+          ),
+          right: isProposal ? (
             proposal.data ? (
               <ProposalPanel view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived}
                 onAsk={(text, opts) => void send(text, opts?.explain ? { skill: 'notebook-qa' } : {})} />
@@ -587,7 +590,7 @@ export function NotebookLayout({
               onOpenRef={openRef}
               onEvidence={onEvidence}
               onResearch={(action) => startResearch(action)}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={() => openSettings()}
               onAddSource={() => openAddSource(conversationId, 'menu')}
               onCollapse={() => closePanel('right')}
               openNoteId={openNoteId}
@@ -596,21 +599,9 @@ export function NotebookLayout({
                 if (noteId) showPanel('right')
               }}
             />
-          )}
-        </div>
-        {rightRail && (
-          <StudioRail
-            notebookId={conversationId}
-            notes={notes.data ?? []}
-            enabledSources={enabled.length}
-            onExpand={() => showPanel('right')}
-            onOpenNote={(noteId) => {
-              setOpenNoteId(noteId)
-              showPanel('right')
-            }}
-          />
-        )}
-      </div>
+          ),
+        }}
+      />
       <AddSourceDialog
         notebookId={conversationId}
         onAdded={(source, intent) => {
@@ -618,7 +609,7 @@ export function NotebookLayout({
         }}
       />
       <DiscoverSourcesDialog notebookId={conversationId} />
-      <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} archived={archived} onOpenChange={setSettingsOpen} />
+      <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} archived={archived} onOpenChange={setSettingsOpen} returnFocusRef={settingsTrigger} />
       <ExportDialog notebookId={conversationId} open={exportOpen} onOpenChange={setExportOpen} sources={sourceList} titleById={titleById} />
       <CreateTaskDialog
         open={createTaskOpen}
@@ -658,8 +649,11 @@ function NotebookHeader({
   const backLabel = isProposal ? '返回开题' : '返回笔记本列表'
   const backTip = isProposal ? '全部开题' : '全部笔记本'
   return (
-    <div className="mo-nb-head">
-      <Link
+    <WorkspaceHeader
+      className="mo-nb-head"
+      titleClassName="mo-nb-title"
+      titleHint={title}
+      leading={<Link
         to={backTo}
         onClick={(event) => {
           if (!state?.returnToPreviousEntry || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -672,8 +666,11 @@ function NotebookHeader({
         data-tip-side="bottom"
       >
         <ArrowLeft aria-hidden="true" />
-      </Link>
-      {editing ? (
+      </Link>}
+      title={editing ? title : (
+        <button type="button" disabled={archived} onClick={() => { setValue(rawTitle || title); setEditing(true) }}>{title}</button>
+      )}
+      titleEditor={editing ? (
         <form
           className="min-w-0 flex-1"
           onSubmit={(event) => {
@@ -695,27 +692,28 @@ function NotebookHeader({
             }}
           />
         </form>
-      ) : (
-        <h1 className="mo-nb-title" title={title}>
-          <button type="button" disabled={archived} onClick={() => { setValue(rawTitle || title); setEditing(true) }}>{title}</button>
-        </h1>
+      ) : null}
+      actions={(
+        <>
+          {streamConnection === 'reconnecting' ? <span role="status" className="ui-tag"><RefreshCw className="size-3 animate-spin" aria-hidden="true" />正在重新连接…</span> : null}
+          {archived ? <span className="ui-tag">此笔记本已归档（只读）</span> : null}
+        </>
       )}
-      {streamConnection === 'reconnecting' ? <span role="status" className="ui-tag"><RefreshCw className="size-3 animate-spin" aria-hidden="true" />正在重新连接…</span> : null}
-      {archived ? <span className="ui-tag">此笔记本已归档（只读）</span> : null}
-    </div>
+    />
   )
 }
 
-function ChatMenu({ onOpenSettings, onCompact }: { onOpenSettings: () => void; onCompact?: () => void }) {
+function ChatMenu({ onOpenSettings, onCompact }: { onOpenSettings: (trigger?: HTMLElement) => void; onCompact?: () => void }) {
+  const trigger = useRef<HTMLButtonElement>(null)
   return (
     <Menu
       label="对话设置"
       items={[
-        { key: 'settings', label: '学习目标与对话设置', icon: <Settings2 aria-hidden="true" />, onSelect: onOpenSettings },
+        { key: 'settings', label: '学习目标与对话设置', icon: <Settings2 aria-hidden="true" />, onSelect: () => onOpenSettings(trigger.current ?? undefined) },
         ...(onCompact ? [{ key: 'compact', label: '压缩对话上下文（/compact）', icon: <Layers aria-hidden="true" />, onSelect: onCompact }] : []),
       ]}
       trigger={(props) => (
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="对话设置" {...props}>
+        <button ref={trigger} type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="对话设置" {...props}>
           <MoreVertical aria-hidden="true" />
         </button>
       )}

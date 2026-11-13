@@ -1,4 +1,5 @@
-export type WorkspacePanel = 'left' | 'main' | 'right'
+import type { WorkspacePanel } from '@/components/common/ResponsiveWorkspace'
+
 type SidePanel = Exclude<WorkspacePanel, 'main'>
 
 export interface WorkspaceSelection {

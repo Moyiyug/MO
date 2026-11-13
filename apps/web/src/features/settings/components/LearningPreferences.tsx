@@ -9,6 +9,8 @@ import {
   usePatchLearningPreferences,
 } from '@/api/learningPreferences'
 import { MOError } from '@/api/client'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { Button } from '@/components/ui/button'
 import { LensSelector } from '@/features/notebook/LensSelector'
 import { lensOption } from '@/features/notebook/lens'
 import type { ChatMode, Lens, Level, ResponseLength } from '@/types/learningPreferences'
@@ -26,6 +28,7 @@ const LENGTHS: { value: ResponseLength; label: string }[] = [
 ]
 
 type Phase = 'idle' | 'saving' | 'saved' | 'conflict' | 'unknown' | 'error'
+const feedbackState = { saving: 'pending', saved: 'success', conflict: 'conflict', unknown: 'unknown', error: 'submit-error' } as const
 
 function isTimeout(error: unknown): boolean {
   return error instanceof MOError && error.errorCode === 'transport_timeout'
@@ -157,7 +160,6 @@ export function LearningPreferences() {
   }
 
   const otherDisabled = !server || phase === 'saving' || phase === 'unknown' || phase === 'conflict'
-  const statusRole = phase === 'conflict' || phase === 'error' ? 'alert' : 'status'
 
   return (
     <section id="settings-learning" className="m3-settings-section" aria-labelledby="settings-learning-title">
@@ -170,12 +172,13 @@ export function LearningPreferences() {
           <div className="min-w-0 flex-1">
             <p className="m3-settings-row-title">关注视角</p>
             <p className="m3-settings-row-sub">回答偏重设计思路还是实现细节，已有笔记本可单独调整</p>
-          {query.isPending && !server ? <p role="status">正在读取学习偏好</p> : null}
+          {query.isPending && !server ? <ActionFeedback state="loading" title="正在读取学习偏好" /> : null}
           {query.isError && !server ? (
-            <div>
-              <p role="alert">学习偏好读取失败，请重试。</p>
-              <button type="button" className="m3-btn" onClick={() => void query.refetch()}>重试</button>
-            </div>
+            <ActionFeedback
+              state="read-error"
+              description="学习偏好读取失败，请重试。"
+              action={<Button variant="outline" size="sm" onClick={() => void query.refetch()}>重试</Button>}
+            />
           ) : null}
           {server && shown ? (
             <div className="m3-settings-row-control"><LensSelector
@@ -190,15 +193,20 @@ export function LearningPreferences() {
         {server && draft && draft !== server.lens ? (
           <p className="m3-settings-row-sub">已保存的默认偏好仍是{lensOption(server.lens).label}。待应用：{lensOption(draft).label}。</p>
         ) : null}
-        {message ? <p role={statusRole}>{message}</p> : null}
-        {phase === 'error' && draft ? (
-          <button type="button" className="m3-btn" onClick={() => void select(draft)}>重试保存</button>
-        ) : null}
-        {phase === 'conflict' ? (
-          <button type="button" className="m3-btn" onClick={() => void loadLatest()}>载入最新设置</button>
-        ) : null}
-        {phase === 'unknown' ? (
-          <button type="button" className="m3-btn" onClick={() => draft && server && void reconcile(draft, server.revision)}>重新确认</button>
+        {message && phase !== 'idle' ? (
+          <ActionFeedback
+            state={feedbackState[phase]}
+            description={message}
+            action={
+              phase === 'error' && draft ? (
+                <Button variant="outline" size="sm" onClick={() => void select(draft)}>重试保存</Button>
+              ) : phase === 'conflict' ? (
+                <Button variant="outline" size="sm" onClick={() => void loadLatest()}>载入最新设置</Button>
+              ) : phase === 'unknown' && draft && server ? (
+                <Button variant="outline" size="sm" onClick={() => void reconcile(draft, server.revision)}>重新确认</Button>
+              ) : null
+            }
+          />
         ) : null}
         <div className="m3-settings-row">
           <span className="m3-settings-row-icon" aria-hidden><GraduationCap /></span>

@@ -77,23 +77,7 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
   return (
     <div
       className={cn(
-        'prose max-w-none',
-        // MO 风格微调：标题
-        'prose-headings:tracking-tight prose-headings:font-semibold',
-        'prose-h1:text-2xl prose-h1:mt-8 prose-h1:mb-4',
-        'prose-h2:text-xl prose-h2:border-b prose-h2:border-border prose-h2:pb-1 prose-h2:mt-6 prose-h2:mb-3',
-        'prose-h3:text-lg prose-h3:mt-5 prose-h3:mb-2',
-        // 段落行高
-        'prose-p:leading-relaxed prose-p:my-2.5',
-        // 链接
-        'prose-a:text-primary prose-a:underline-offset-2',
-        // 表格
-        'prose-table:text-sm',
-        'prose-th:bg-muted/50 prose-th:font-semibold',
-        // 引用块
-        'prose-blockquote:border-l-blue-300 prose-blockquote:text-muted-foreground',
-        // 内联代码
-        'prose-code:bg-muted prose-code:rounded prose-code:px-1',
+        'm3-reading prose',
         readableOptions && 'mo-read',
         className,
       )}
@@ -132,7 +116,7 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
                 href={href}
                 target={isExternal ? '_blank' : undefined}
                 rel={isExternal ? 'noopener noreferrer' : undefined}
-                className="inline-flex items-center gap-0.5 text-primary underline underline-offset-2 hover:no-underline"
+                className="m3-reading-link"
                 {...props}
               >
                 {children}
@@ -152,10 +136,10 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
                     <GitBranch className="h-4 w-4" aria-hidden />
                     <span className="text-sm font-medium">Mermaid 图表</span>
                   </div>
-                  <pre className="overflow-x-auto text-xs text-m3-on-primary-container/70 font-mono whitespace-pre-wrap">
+                  <pre className="overflow-x-auto whitespace-pre-wrap">
                     {children}
                   </pre>
-                  <p className="mt-2 text-xs text-m3-primary/70">
+                  <p className="mt-2 m3-label-text">
                     图表渲染功能即将上线，当前显示为原始代码。
                   </p>
                 </div>
@@ -166,10 +150,10 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
               <code
                 className={
                   isBlock
-                    ? `block bg-muted rounded-md p-3 text-sm font-mono overflow-x-auto ${codeClass ?? ''}`
+                    ? codeClass
                     : codeClass?.includes('mo-code-repeat')
                       ? 'mo-code-repeat'
-                      : cn('mo-icode', !readableOptions && 'bg-muted rounded px-1.5 py-0.5 text-xs font-mono')
+                      : 'mo-icode'
                 }
                 {...props}
               >
@@ -183,7 +167,7 @@ export function SafeMarkdown({ markdown, className, citationTitles, onCitationCl
             </CodeBox>
           ),
           table: (props) => (
-            <div className="mo-md-table-wrap overflow-x-auto">
+            <div className="mo-md-table-wrap">
               <table {...withoutMarkdownNode(props)} />
             </div>
           ),

@@ -10,6 +10,9 @@ import {
   ACTIVE, reproBundleUrl, reproLogUrl, type ReproRun, type ReproStep, useAnswerRepro, useCancelRepro, useContinueRepro, useReproRun,
 } from '@/api/repro'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
+import { Button } from '@/components/ui/button'
 import { routePaths } from '@/app/routePaths'
 import { KernelApprovalCard } from '@/features/kernel/KernelApprovalDialog'
 import { useInlineApprovalSession } from '@/features/kernel/inlineApprovals'
@@ -322,14 +325,14 @@ export function ReproWorkbench({ runId }: { runId: string }) {
     }, 250)
     return () => window.clearInterval(interval)
   }, [q.dataUpdatedAt, run?.observed_at, run?.timer_running])
-  if (q.isLoading) return <div className="repro-empty p-8">加载中…</div>
+  if (q.isLoading && !run) return <div className="repro-empty p-8"><ActionFeedback state="loading" /></div>
   if (!run && q.error instanceof MOError && q.error.status === 404) return <div className="repro-empty p-8">
-    <p role="alert">找不到这次复现。</p>
-    <Link className="m3-btn m3-btn--outlined" to={routePaths.repro.list()}>返回复现列表</Link>
+    <ActionFeedback state="read-error" title="找不到这次复现"
+      action={<Button variant="outline" asChild><Link to={routePaths.repro.list()}>返回复现列表</Link></Button>} />
   </div>
   if (!run) return <div className="repro-empty p-8">
-    <p role="alert">复现读取失败，暂时无法取得运行详情。</p>
-    <button className="m3-btn m3-btn--outlined" onClick={() => void q.refetch()}>重新读取</button>
+    <ActionFeedback state="read-error" title="复现读取失败" description="暂时无法取得运行详情。"
+      action={<Button variant="outline" onClick={() => void q.refetch()}>重新读取</Button>} />
   </div>
   const running = ACTIVE.includes(run.status)
   const canContinue = !running && !run.readonly && !run.pending_questions.some((question) => question.blocking !== false) && !['awaiting_approval', 'approved', 'interrupted'].includes(run.status)
@@ -395,12 +398,9 @@ export function ReproWorkbench({ runId }: { runId: string }) {
   const scaleQuestion = run.pending_questions.some((question) => question.kind === 'scale')
   return (
     <div className="repro-wb" data-testid="repro-workbench" data-status={run.status}>
-      <header className="repro-wb-bar">
-        <div className="min-w-0">
-          <h1 className="repro-title" title={run.repo_url}>{run.title}</h1>
-          <p className="repro-muted truncate">{run.repo_url}{run.paper_ref ? ` · ${run.paper_ref}` : ''}</p>
-        </div>
-        <div className="repro-wb-meta">
+      <WorkspaceHeader className="repro-wb-bar" title={run.title} titleHint={run.title} titleClassName="repro-title"
+        description={<p className="repro-muted truncate">{run.repo_url}{run.paper_ref ? ` · ${run.paper_ref}` : ''}</p>}
+        actions={<div className="repro-wb-meta">
           {statusBadge(run.status)}
           <span className="m3-chip" title="当前阶段">{run.stage_zh ?? STAGE_ZH[run.stage]}</span>
           <span className="repro-muted" data-testid="repro-round-time"><Clock aria-hidden className="inline size-4" /> 累计轮次时间 {fmtDuration(elapsed.seconds)}{elapsed.stale ? ' · 状态待同步' : ''}</span>
@@ -412,8 +412,12 @@ export function ReproWorkbench({ runId }: { runId: string }) {
               <Square aria-hidden className="size-4" />停止
             </button>
           ) : null}
-        </div>
-      </header>
+        </div>}
+      />
+      {q.isError ? (
+        <ActionFeedback state="stale" description="仍显示上次读取的运行详情。"
+          action={<Button variant="outline" size="sm" onClick={() => void q.refetch()}>重新读取</Button>} />
+      ) : null}
       {mine.length || hasQuestions || decision.hasFeedback ? (
         <section className="repro-pending" aria-label="当前待处理">
           {mine.length || hasQuestions ? <div className="repro-pending-links">

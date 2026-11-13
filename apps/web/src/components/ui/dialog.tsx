@@ -3,6 +3,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 const Dialog = DialogPrimitive.Root
 const DialogTrigger = DialogPrimitive.Trigger
@@ -26,22 +27,32 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    returnFocusRef?: React.RefObject<HTMLElement | null>
+  }
+>(({ className, children, returnFocusRef, onCloseAutoFocus, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'ui-dialog fixed left-[50%] top-[50%] z-50 grid w-[calc(100%-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 p-6',
+        'ui-dialog m3-dialog fixed left-[50%] top-[50%] z-50 grid w-[calc(100%-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4',
         className,
       )}
+      onCloseAutoFocus={(event) => {
+        onCloseAutoFocus?.(event)
+        const target = returnFocusRef?.current
+        if (event.defaultPrevented || !target?.isConnected || target.closest('[hidden]')) return
+        event.preventDefault()
+        target.focus({ preventScroll: true })
+      }}
       {...props}
     >
       {children}
-      <DialogPrimitive.Close className="ui-btn ui-btn--ghost ui-btn--icon absolute right-3 top-3">
-        <X className="h-4 w-4" />
-        <span className="sr-only">关闭</span>
+      <DialogPrimitive.Close asChild>
+        <Button variant="ghost" size="icon" className="absolute right-3 top-3" aria-label="关闭">
+          <X aria-hidden="true" />
+        </Button>
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
   </DialogPortal>
@@ -54,7 +65,7 @@ const DialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      'flex flex-col space-y-1.5 text-center sm:text-left',
+      'flex flex-col gap-2 pr-8 text-left',
       className,
     )}
     {...props}
@@ -68,7 +79,7 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      'flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2',
+      'flex flex-wrap justify-end gap-2',
       className,
     )}
     {...props}
@@ -83,7 +94,7 @@ const DialogTitle = React.forwardRef<
   <DialogPrimitive.Title
     ref={ref}
     className={cn(
-      'text-lg font-semibold leading-none tracking-tight',
+      'm3-section-title',
       className,
     )}
     {...props}
@@ -97,7 +108,7 @@ const DialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className={cn('text-sm text-muted-foreground', className)}
+    className={cn('m3-control-text text-m3-on-surface-variant', className)}
     {...props}
   />
 ))
