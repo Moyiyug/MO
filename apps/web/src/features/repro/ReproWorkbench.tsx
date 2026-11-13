@@ -116,6 +116,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
   const historyHref = useReproHistoryHref()
   const workbench = useRef<HTMLDivElement>(null)
   const readingPositions = useRef<Partial<Record<ReproWorkbenchTab, number>>>({})
+  const revealIntent = useRef(0)
   const [selection, setSelection] = useState<{ id: string; tab: ReproWorkbenchTab } | null>(() => initialStep ? { id: runId, tab: 'records' } : null)
   const answer = useAnswerRepro()
   const q = useReproRun(runId)
@@ -156,6 +157,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
   if (selection?.id !== run.id) setSelection({ id: run.id, tab })
   const selectTab = (next: ReproWorkbenchTab) => {
     if (tab === next) return
+    revealIntent.current += 1
     const scroll = workbench.current?.closest('main')
     if (scroll) readingPositions.current[tab] = scroll.scrollTop
     setSelection({ id: run.id, tab: next })
@@ -266,9 +268,11 @@ export function ReproWorkbench({ runId }: { runId: string }) {
   const singlePending = pendingGroups === 1
   const pendingTitle = singlePending ? mine.length ? '需要你的许可' : scaleQuestion ? '确认运行规模' : '补充信息' : undefined
   function revealCurrentAction(targetId: string) {
+    const intent = ++revealIntent.current
     // Run after selectTab's reading-position restoration. Wait only for the panel's
     // finite entrance animation before measuring; passive updates never use this path.
     requestAnimationFrame(() => {
+      if (intent !== revealIntent.current) return
       const target = document.getElementById(targetId)
       const panel = target?.closest<HTMLElement>('[role="tabpanel"]')
       if (!target || panel?.hidden) return
@@ -280,7 +284,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
       target.focus({ preventScroll: true })
       const animations = panel?.getAnimations?.().filter((animation) => animation.effect?.getTiming().iterations !== Infinity) ?? []
       void Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))).then(() => {
-        if (!target.isConnected || panel?.hidden) return
+        if (intent !== revealIntent.current || !target.isConnected || panel?.hidden) return
         const scroll = workbench.current?.closest('main')
         if (!scroll) { target.scrollIntoView?.({ block: 'start', behavior: 'instant' }); return }
         const navigation = workbench.current?.querySelector('.repro-workbench-navigation')
@@ -328,7 +332,6 @@ export function ReproWorkbench({ runId }: { runId: string }) {
         const step = anchor.dataset.reproStep ?? anchor.hash.slice('#repro-step-'.length)
         const stream = anchor.dataset.reproStream === 'stderr' ? 'stderr' : anchor.dataset.reproStream === 'stdout' ? 'stdout' : undefined
         setEvidenceTarget({ step, stream, line: Number(anchor.dataset.reproLine) || undefined, key: Date.now() })
-        revealCurrentAction(`repro-step-${step}`)
       }}>
         <section id="repro-panel-overview" role="tabpanel" aria-labelledby="repro-tab-overview" hidden={tab !== 'overview'} className="repro-reading-panel">
           <ReproCurrentAction run={run} pending={Boolean(pendingGroups)} pendingTitle={pendingTitle}>

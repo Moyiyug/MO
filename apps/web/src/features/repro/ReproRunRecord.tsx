@@ -15,12 +15,16 @@ function StepLogs({ run, step, target, onReveal }: { run: ReproRun; step: ReproS
   const stream = requested ? target.stream! : selected
   const visible = opened || Boolean(requested)
   const log = useReproLog(run.id, step.id, stream, visible)
-  const revealed = useRef<number | undefined>(undefined)
+  const revealed = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (!requested || log.data === undefined || revealed.current === target?.key) return
-    revealed.current = target?.key
+    if (!requested) return
     const line = target?.line ?? 1
-    onReveal(logLineId(step.id, stream, line))
+    const available = log.data !== undefined && log.data.length > 0 && line <= log.data.split(/\r?\n/).length
+    const destination = available ? logLineId(step.id, stream, line) : `repro-log-${step.id}`
+    const intent = `${target?.key}:${destination}`
+    if (revealed.current === intent) return
+    revealed.current = intent
+    onReveal(destination)
   }, [requested, log.data, target?.key, target?.line, step.id, stream, onReveal])
   return <div className="repro-step-logs">
     <div className="repro-log-actions" aria-label={`步骤 ${step.seq} 完整日志`}>
@@ -29,7 +33,7 @@ function StepLogs({ run, step, target, onReveal }: { run: ReproRun; step: ReproS
           setHandled(target?.key); setSelected(name); setOpened(true)
         }}><TerminalSquare size={16} aria-hidden="true" />完整 {name}</button>)}
     </div>
-    {visible ? <section id={`repro-log-${step.id}`} className="repro-log-reader" aria-label={`${stream} 完整日志`}>
+    {visible ? <section id={`repro-log-${step.id}`} tabIndex={-1} className="repro-log-reader" aria-label={`${stream} 完整日志`}>
       <div className="repro-log-reader-heading"><strong>{stream}</strong><a href={reproLogUrl(run.id, step.id, stream)} target="_blank" rel="noreferrer">独立打开日志</a></div>
       {log.isPending ? <p role="status">正在读取 {stream} 日志…</p> : null}
       {log.isError ? <div role="alert"><p>{log.error instanceof MOError && log.error.status === 404
@@ -90,9 +94,31 @@ function ApprovalHistory({ run }: { run: ReproRun }) {
 }
 
 export function ReproRunRecord({ run, target, onReveal, children }: { run: ReproRun; target?: ReproEvidenceTarget; onReveal: (id: string) => void; children: ReactNode }) {
+  const groups = collapseSteps(run.steps)
+  const [expansion, setExpansion] = useState<{ steps: Record<string, boolean>; targetKey?: number }>(() => ({
+    steps: Object.fromEntries(groups.flatMap((group) => group.steps.map((step) => [step.id, group.count === 1]))),
+  }))
+  // Reading state belongs to stable step IDs, not a transient grouping. Merges keep
+  // any already-open reader visible; splits and appended steps retain that choice.
+  let nextSteps = expansion.steps
+  for (const group of groups) {
+    const known = group.steps.filter((step) => step.id in nextSteps)
+    const open = known.length ? known.some((step) => nextSteps[step.id]) : group.count === 1
+    for (const step of group.steps) if (!(step.id in nextSteps)) nextSteps = { ...nextSteps, [step.id]: open }
+  }
+  let nextTargetKey = expansion.targetKey
+  if (target && target.key !== expansion.targetKey) {
+    const group = groups.find((item) => item.steps.some((step) => step.id === target.step))
+    if (group) {
+      nextSteps = { ...nextSteps, ...Object.fromEntries(group.steps.map((step) => [step.id, true])) }
+      nextTargetKey = target.key
+    }
+  }
+  if (nextSteps !== expansion.steps || nextTargetKey !== expansion.targetKey) setExpansion({ steps: nextSteps, targetKey: nextTargetKey })
+  const groupByStep = new Map(groups.flatMap((group) => group.steps.map((step) => [step.id, group] as const)))
   const revealed = useRef<number | undefined>(undefined)
   useEffect(() => {
-    if (!target || revealed.current === target.key) return
+    if (!target || target.stream || revealed.current === target.key) return
     revealed.current = target.key
     onReveal(`repro-step-${target.step}`)
   }, [target, onReveal])
@@ -107,10 +133,18 @@ export function ReproRunRecord({ run, target, onReveal, children }: { run: Repro
         <span>{states[stage] === 'done' ? <Check size={16} aria-hidden="true" /> : null}{STAGE_ZH[stage]}</span>
         {stages[stage]?.map((step) => <a key={step.id} href={`#repro-step-${step.id}`}>步骤 {step.seq}</a>)}</li>)}</ol></nav>
     </details>
-      {!run.steps?.length ? <p className="repro-muted">尚无命令执行记录。</p> : collapseSteps(run.steps).map((group) => group.count > 1 ? <details className="repro-repeat-group" key={group.steps[0].id}>
-        <summary><TerminalSquare size={20} aria-hidden="true" /><span>{commandSummary(group.step.command, group.step.argv)}</span><strong data-testid="repro-step-repeat">{group.count} 次执行</strong><ChevronRight className="repro-repeat-chevron" size={18} aria-hidden="true" /></summary>
-        <div>{group.steps.map((step) => <StepRecord key={step.id} run={run} step={step} target={target} onReveal={onReveal} />)}</div>
-      </details> : <StepRecord key={group.step.id} run={run} step={group.step} target={target} onReveal={onReveal} />)}
+      {!run.steps?.length ? <p className="repro-muted">尚无命令执行记录。</p> : run.steps.map((step) => {
+        const group = groupByStep.get(step.id)!
+        const open = group.steps.some((item) => nextSteps[item.id])
+        return <div key={step.id} className="repro-record-entry">
+          <button type="button" className="repro-repeat-toggle" hidden={group.count === 1 || group.steps[0].id !== step.id}
+            aria-expanded={open} aria-controls={group.steps.map((item) => `repro-step-content-${item.id}`).join(' ')}
+            onClick={() => setExpansion({ ...expansion, steps: { ...expansion.steps, ...Object.fromEntries(group.steps.map((item) => [item.id, !open])) } })}>
+            {group.count > 1 && group.steps[0].id === step.id ? <><TerminalSquare size={20} aria-hidden="true" /><span>{commandSummary(group.step.command, group.step.argv)}</span><strong data-testid="repro-step-repeat">{group.count} 次执行</strong><ChevronRight className="repro-repeat-chevron" size={18} aria-hidden="true" /></> : null}
+          </button>
+          <div id={`repro-step-content-${step.id}`} hidden={!open}><StepRecord run={run} step={step} target={target} onReveal={onReveal} /></div>
+        </div>
+      })}
     </div></details></section>
     <ApprovalHistory run={run} />
     <section className="repro-record-log" aria-label="运行日志"><h2>运行日志</h2>{children}</section>

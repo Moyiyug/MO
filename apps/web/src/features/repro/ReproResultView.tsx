@@ -16,6 +16,7 @@ function ResultDetails({ run }: { run: ReproRun }) {
   const target = run.verification_target ?? run.plan?.target
   const verifiedStep = run.verification?.step_id
   const evidenceLost = Boolean(verifiedStep && run.unavailable_evidence?.includes(verifiedStep))
+  const historicalBoundary = Boolean(run.readonly || run.unavailable_evidence?.length)
   const verified = run.verification?.target_verified && !evidenceLost && Boolean(verifiedStep)
     && ['readme_example', 'test_suite'].includes(run.verification.kind ?? '')
   const conclusion = verified ? run.verification?.kind === 'test_suite' ? '目标测试已验证' : '示例已验证'
@@ -29,9 +30,14 @@ function ResultDetails({ run }: { run: ReproRun }) {
           {run.verdict === 'partially_reproduced' ? <p>整体结论：部分验证</p> : null}
           {run.verdict === 'not_reproduced' ? <p>整体结论：未复现</p> : null}
           {run.verdict === 'diagnosed' ? <p>整体结论：已诊断，未代表复现通过</p> : null}
-          <p className="repro-muted">{run.status === 'done' ? '本次运行已结束。' : ''}流程结束、程序退出 0 均不代表完整目标已验证。</p>
+          {historicalBoundary ? <section className="repro-evidence-boundary" aria-label="历史与证据边界">
+            <p role="status">{run.unavailable_evidence?.length ? '历史结论已保留；缺失证据对应的数值不能作为当前实测依据。' : '这是历史记录，数值不代表当前环境的实测结果。'}</p>
+            <details><summary>查看证据说明</summary>
+              {run.unavailable_evidence?.length ? <p>{run.evidence_notice ?? '部分证据文件已不可用，无法重新核查；保留当时的结论与日志索引。'}</p> : null}
+              <p>历史报告可读；不自动恢复旧进程或重跑命令。</p>
+            </details>
+          </section> : <p className="repro-muted">{run.status === 'done' ? '本次运行已结束。' : ''}流程结束、程序退出 0 均不代表完整目标已验证。</p>}
           {run.verdict === 'blocked' ? <p className="repro-result-notice">整体结论：受阻，仍有未完成范围。</p> : null}
-          {evidenceLost ? <p className="repro-result-notice">当时的验证结论已保留；当前缺少可核查日志，不能作为当前实测依据。</p> : null}
           <p className="repro-muted">{target
             ? `验收范围：${target.description}。`
             : '尚未固定验收目标，本次只记录局部验证。'}</p>
@@ -101,8 +107,6 @@ function ResultDetails({ run }: { run: ReproRun }) {
 
 export function ReproResultView({ run }: { run: ReproRun }) {
   return <div className="repro-result-view">
-    {run.readonly ? <p className="repro-result-notice" role="status">历史报告可读；不自动恢复旧进程或重跑命令。历史记录值不代表当前环境的实测结果。</p> : null}
-    {run.unavailable_evidence?.length ? <p className="repro-result-notice" role="status">{run.evidence_notice ?? '部分证据文件已不可用，以下保留当时的结论与日志索引。'}</p> : null}
     {!run.verdict && !run.report_md ? <p className="repro-result-notice">尚无验证结论。可在运行记录中查看已发生的步骤。</p> : null}
     <ResultDetails run={run} />
     {run.report_md ? <section className="repro-report mo-markdown" data-testid="repro-report"><h2><FileText aria-hidden />复现报告</h2>

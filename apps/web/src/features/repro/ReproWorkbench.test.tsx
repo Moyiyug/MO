@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
-const state = vi.hoisted(() => ({ receipt: vi.fn(), continueAction: vi.fn(), decide: vi.fn(), refetch: vi.fn(), approvals: vi.fn(() => ({})), runError: undefined as Error | undefined, run: {
+const state = vi.hoisted(() => ({ logData: undefined as string | undefined, receipt: vi.fn(), continueAction: vi.fn(), decide: vi.fn(), refetch: vi.fn(), approvals: vi.fn(() => ({})), runError: undefined as Error | undefined, run: {
   id: 'r1', project_id: 'p1', title: '保存的示例', repo_url: 'source:s1', paper_ref: null,
   status: 'done', stage: 'report', mode: 'reproduce', readonly: true, pending_questions: [],
   verdict: 'reproduced', verification: { target_verified: true, kind: 'readme_example' },
@@ -15,7 +15,7 @@ vi.mock('@/api/repro', () => ({
   ACTIVE: ['pending', 'preparing', 'running'], useReproRun: () => ({ data: state.runError ? undefined : state.run, error: state.runError, refetch: state.refetch }),
   useAnswerRepro: () => ({}), useCancelRepro: () => ({}), useContinueRepro: () => ({ mutate: state.continueAction }),
   reproBundleUrl: () => '/bundle', reproLogUrl: () => '/log',
-  useReproLog: () => ({}),
+  useReproLog: () => ({ data: state.logData }),
   getReproRequestReceipt: state.receipt,
 }))
 vi.mock('@/api/kernel', () => ({
@@ -34,6 +34,31 @@ import { KernelApprovalDialog } from '@/features/kernel/KernelApprovalDialog'
 import { useApprovalDecisionUi } from '@/stores/approvalDecisionUiStore'
 
 beforeEach(() => useApprovalDecisionUi.setState(useApprovalDecisionUi.getInitialState()))
+
+it('keeps repeated cached deep-line jumps focused below sticky navigation after all reveal work settles', async () => {
+  const original = state.run
+  const observation = { id: 'o', step_id: 'old', metric: 'recall', value: 80, unit: 'percent', stream: 'stdout', line: 40 }
+  state.logData = Array.from({ length: 45 }, (_, index) => `line ${index + 1}`).join('\n')
+  state.run = { ...original, readonly: false, unavailable_evidence: [], steps: [{ id: 'old', seq: 1, stage: 'experiment', command: 'python compare.py', status: 'verified', verified: true, observations: [observation] }],
+    target_metrics: [{ metric: 'recall', paper: 90, ours: 80, unit: 'percent', evidence: observation }] } as unknown as typeof original
+  try {
+    const view = render(<MemoryRouter><main><ReproWorkbench runId="r1" /></main></MemoryRouter>)
+    const main = view.container.querySelector('main')!
+    const nav = view.container.querySelector('.repro-workbench-navigation')!
+    vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+    vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue({ height: 140 } as DOMRect)
+    fireEvent.click(screen.getByRole('link', { name: '日志第 40 行' }))
+    const line = document.getElementById('repro-step-old-stdout-line-40')!
+    vi.spyOn(line, 'getBoundingClientRect').mockImplementation(() => ({ top: 1400 - main.scrollTop } as DOMRect))
+    await waitFor(() => { expect(line).toHaveFocus(); expect(line.getBoundingClientRect().top).toBe(156) })
+    fireEvent.click(screen.getByRole('tab', { name: '结果与证据' }))
+    fireEvent.click(screen.getByRole('link', { name: '日志第 40 行' }))
+    await waitFor(() => { expect(line).toHaveFocus(); expect(line.getBoundingClientRect().top).toBe(156) })
+    await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) })
+    expect(line).toHaveFocus()
+    expect(line.getBoundingClientRect().top).toBe(156)
+  } finally { state.run = original; state.logData = undefined; vi.restoreAllMocks() }
+})
 
 it('opens an old repeated step from a direct hash below sticky navigation', async () => {
   const original = state.run

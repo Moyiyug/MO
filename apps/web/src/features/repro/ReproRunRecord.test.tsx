@@ -14,6 +14,62 @@ function record(run: ReproRun = base) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
+it('retains a singleton reader and focus when matching steps arrive and complete', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response('stderr retained\n'))))
+  const client = new QueryClient()
+  const first = step('first', 1)
+  const second = { ...step('second', 2), status: 'running' as const, verified: false }
+  const renderRecord = (steps: ReproStep[]) => <QueryClientProvider client={client}><ReproRunRecord run={{ ...base, steps }} onReveal={vi.fn()}>log</ReproRunRecord></QueryClientProvider>
+  const view = render(renderRecord([first]))
+  fireEvent.click(screen.getByText('执行步骤'))
+  fireEvent.click(screen.getByRole('button', { name: '完整 stderr' }))
+  expect(await screen.findByText('stderr retained')).toBeVisible()
+  const original = document.getElementById('repro-step-first')!
+  const reader = within(original).getByRole('region', { name: 'stderr 完整日志' })
+  const button = within(original).getByRole('button', { name: '完整 stderr' })
+  button.focus()
+  view.rerender(renderRecord([first, second]))
+  expect(document.getElementById('repro-step-first')).toBe(original)
+  view.rerender(renderRecord([first, { ...second, status: 'verified', verified: true }]))
+  expect(document.getElementById('repro-step-first')).toBe(original)
+  expect(reader).toBeVisible()
+  expect(button).toHaveFocus()
+  view.rerender(renderRecord([first, { ...second, status: 'verified', verified: true }, step('third', 3)]))
+  expect(document.getElementById('repro-step-first')).toBe(original)
+  expect(reader).toBeVisible()
+  expect(button).toHaveFocus()
+  const completed = [first, { ...second, status: 'verified' as const, verified: true }, step('third', 3)]
+  const fourth = { ...step('fourth', 4), status: 'running' as const, verified: false }
+  view.rerender(renderRecord([...completed, fourth]))
+  const fourthNode = document.getElementById('repro-step-fourth')!
+  const fourthButton = within(fourthNode).getByRole('button', { name: '完整 stderr' })
+  fireEvent.click(fourthButton)
+  expect(await within(fourthNode).findByText('stderr retained')).toBeVisible()
+  const fourthReader = within(fourthNode).getByRole('region', { name: 'stderr 完整日志' })
+  fourthButton.focus()
+  for (const status of ['verified', 'failed'] as const) {
+    view.rerender(renderRecord([...completed, { ...fourth, status, verified: status === 'verified' }]))
+    expect(document.getElementById('repro-step-fourth')).toBe(fourthNode)
+    expect(fourthReader).toBeVisible()
+    expect(fourthButton).toHaveFocus()
+  }
+})
+
+it('finishes cached evidence navigation on the exact deep line without a later parent step reveal', async () => {
+  const client = new QueryClient()
+  const text = Array.from({ length: 45 }, (_, index) => `line ${index + 1}`).join('\n')
+  client.setQueryData(['repro', 'run', base.id, 'log', 'early', 'stdout'], text)
+  const reveal = vi.fn((id: string) => document.getElementById(id)?.focus())
+  const target = { step: 'early', stream: 'stdout' as const, line: 40, key: 1 }
+  const renderRecord = (key: number) => <QueryClientProvider client={client}><ReproRunRecord run={base} target={{ ...target, key }} onReveal={reveal}>log</ReproRunRecord></QueryClientProvider>
+  const view = render(renderRecord(1))
+  await waitFor(() => expect(document.getElementById('repro-step-early-stdout-line-40')).toHaveFocus())
+  reveal.mockClear()
+  view.rerender(renderRecord(2))
+  await waitFor(() => expect(reveal.mock.lastCall?.[0]).toBe('repro-step-early-stdout-line-40'))
+  expect(document.getElementById('repro-step-early-stdout-line-40')).toHaveFocus()
+})
+
 it('keeps long step and permission histories mounted but closed until opened, preserving disclosure choice on polls', () => {
   const client = new QueryClient()
   const run = { ...base, steps: Array.from({ length: 20 }, (_, index) => ({ ...step(`step-${index}`, index + 1), command: `python case-${index}.py` })) }
@@ -100,6 +156,13 @@ it('does not claim unavailable historical metrics or target evidence are current
   expect(screen.getByText('历史验证证据不可用')).toBeVisible()
   expect(screen.queryByText('目标测试已验证')).toBeNull()
   expect(screen.getByRole('table')).not.toHaveTextContent('80')
+  const boundary = screen.getByRole('region', { name: '历史与证据边界' })
+  expect(within(boundary).getAllByRole('status')).toHaveLength(1)
+  expect(screen.queryByText(/流程结束、程序退出 0/)).toBeNull()
+  expect(within(boundary).getByText(/不自动恢复旧进程/)).not.toBeVisible()
+  fireEvent.click(within(boundary).getByText('查看证据说明'))
+  expect(within(boundary).getByText(/不自动恢复旧进程/)).toBeVisible()
+  expect(within(boundary).getByText(/无法重新核查/)).toBeVisible()
 })
 
 it('reveals a requested original line once, without polling stealing focus again', async () => {
