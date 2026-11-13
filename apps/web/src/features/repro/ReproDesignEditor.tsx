@@ -57,7 +57,14 @@ export function ReproDesignEditor({ run, onRefresh }: { run: ReproRun; onRefresh
       setNextId(next.id)
       setUnknown(false)
     } catch (error) {
-      // Even an HTTP error may follow committed acceptance. Always reconcile before retry.
+      // Route validation rejects before service admission; corrected input needs a new identity.
+      if (!retry && error instanceof MOError && error.status === 422) {
+        pending.current = null
+        setUnknown(false)
+        setMessage('字段未通过校验，本地修改已保留。请修正条件或依据后重新提交。')
+        return
+      }
+      // Transport/server/conflict errors may follow acceptance; preserve the immutable request.
       setUnknown(true)
       setMessage(error instanceof MOError && error.status === 409
         ? '计划版本或请求内容冲突。本地修改已保留，请先核对修订结果和当前计划。'

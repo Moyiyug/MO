@@ -16,6 +16,28 @@ const run = { id: 'r1', plan: { version: 1, hash: 'hash1', experiment_design: {
 } }, allowed_actions: ['revise_design'] } as ReproRun
 beforeEach(() => { state.submit.mockReset(); state.receipt.mockReset() })
 
+it.each(['scope', 'evidence'])('allows a corrected %s after definitive validation rejection with a fresh identity', async (kind) => {
+  state.submit.mockRejectedValueOnce(new MOError(422, 'INVALID_REQUEST', 'private validation input'))
+  state.submit.mockResolvedValueOnce({ id: 'corrected', status: 'awaiting_approval' })
+  render(<MemoryRouter><ReproDesignEditor run={run} /></MemoryRouter>)
+  const label = kind === 'scope' ? '候选库范围' : '总样本数的依据'
+  const invalid = kind === 'scope' ? '   ' : Array.from({ length: 13 }, (_, index) => `README.md:${index + 1}`).join('; ')
+  fireEvent.change(screen.getByLabelText(label), { target: { value: invalid } })
+  fireEvent.click(screen.getByRole('button', { name: '生成修订计划' }))
+  await screen.findByRole('alert')
+  expect(screen.getByLabelText(label)).toHaveValue(invalid)
+  const original = state.submit.mock.calls[0][0]
+  fireEvent.change(screen.getByLabelText(label), { target: { value: kind === 'scope' ? 'data.csv' : 'README.md:1' } })
+  fireEvent.click(screen.getByRole('button', { name: '生成修订计划' }))
+  await screen.findByRole('link', { name: '打开新尝试并审阅计划' })
+  const corrected = state.submit.mock.calls[1][0]
+  expect(corrected.input.request_id).not.toBe(original.input.request_id)
+  expect(corrected.input.experiment_design).toMatchObject(kind === 'scope'
+    ? { candidate_scope: 'data.csv' } : { evidence_refs: { total_samples: ['README.md:1'] } })
+  expect(state.receipt).not.toHaveBeenCalled()
+  expect(screen.queryByText('private validation input')).toBeNull()
+})
+
 it.each([503, 409])('retains field edits after save %s', async (status) => {
   state.submit.mockRejectedValue(new MOError(status, 'failure', 'private details'))
   render(<MemoryRouter><ReproDesignEditor run={run} /></MemoryRouter>)
@@ -26,8 +48,9 @@ it.each([503, 409])('retains field edits after save %s', async (status) => {
   expect(screen.queryByText('private details')).toBeNull()
 })
 
-it('checks before retrying the same request and keeps edits typed during an unknown save', async () => {
+it.each([false, true])('checks immutable retries and preserves the unknown lock if a retry rejects validation (%s)', async (retryRejects) => {
   state.submit.mockRejectedValueOnce(new MOError(0, 'timeout', 'private'))
+  if (retryRejects) state.submit.mockRejectedValueOnce(new MOError(422, 'INVALID_REQUEST', 'private'))
   state.receipt.mockResolvedValue({ receipt: null })
   state.submit.mockResolvedValueOnce({ id: 'r2', status: 'awaiting_approval' })
   render(<MemoryRouter><ReproDesignEditor run={run} /></MemoryRouter>)
@@ -37,9 +60,17 @@ it('checks before retrying the same request and keeps edits typed during an unkn
   expect(screen.queryByRole('button', { name: '重试原请求' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '核对修订结果' }))
   fireEvent.click(await screen.findByRole('button', { name: '重试原请求' }))
+  if (retryRejects) {
+    await act(async () => undefined)
+    expect(screen.getByRole('button', { name: '生成修订计划' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '重试原请求' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '核对修订结果' }))
+    fireEvent.click(await screen.findByRole('button', { name: '重试原请求' }))
+  }
   await screen.findByRole('link', { name: '打开新尝试并审阅计划' })
-  expect(state.receipt).toHaveBeenCalledOnce()
+  expect(state.receipt).toHaveBeenCalledTimes(retryRejects ? 2 : 1)
   expect(state.submit.mock.calls[1][0]).toEqual(state.submit.mock.calls[0][0])
+  expect(state.submit.mock.lastCall?.[0]).toEqual(state.submit.mock.calls[0][0])
   expect(screen.getByLabelText('实验目标')).toHaveValue('新的本地草稿')
   expect(screen.getByText(/新计划仍需批准/)).toBeTruthy()
 })

@@ -178,9 +178,9 @@ def write(session: Session, run) -> None:
     session.add(checkpoint)
 
 
-def transition(run_id: str, current: str, target: str, plan_hash: str, *, owner: str | None = None,
+def transition(run_id: str, current: str, target: str, plan_hash: str | None, *, owner: str | None = None,
                boundary: str | None = None) -> bool:
-    """Atomically claim a plan across independent service processes."""
+    """Atomically claim a run across independent service processes."""
     with Session(db.get_engine()) as session:
         changed = session.execute(
             update(ReproCheckpointTable).where(

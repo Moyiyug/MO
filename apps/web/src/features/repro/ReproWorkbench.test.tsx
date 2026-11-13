@@ -34,7 +34,33 @@ import { useApprovalDecisionUi } from '@/stores/approvalDecisionUiStore'
 
 beforeEach(() => useApprovalDecisionUi.setState(useApprovalDecisionUi.getInitialState()))
 
-it('reconciles a continuation receipt before retrying its immutable body', async () => {
+it('allows shortening a 10001-character rejected continuation with a fresh request id', async () => {
+  const originalRun = state.run
+  state.run = { ...originalRun, readonly: false, allowed_actions: ['continue'] } as typeof originalRun
+  try {
+    render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    const draft = screen.getByLabelText('继续指示')
+    const tooLong = '字'.repeat(10001)
+    fireEvent.change(draft, { target: { value: tooLong } })
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    const original = state.continueAction.mock.lastCall?.[0]
+    expect(original.input.text).toHaveLength(10001)
+    act(() => state.continueAction.mock.lastCall?.[1].onError(new MOError(422, 'INVALID_REQUEST', 'private validation input')))
+    expect(draft).toHaveValue(tooLong)
+    fireEvent.change(draft, { target: { value: '修正后的说明' } })
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    const corrected = state.continueAction.mock.lastCall?.[0]
+    expect(corrected.input.client_request_id).not.toBe(original.input.client_request_id)
+    expect(corrected.input.text).toBe('修正后的说明')
+    act(() => state.continueAction.mock.lastCall?.[1].onSuccess({ ...state.run, request_receipt: {
+      request_id: corrected.input.client_request_id, action: 'continue', source_run_id: 'r1', run_id: 'r1', round: 1,
+    } }))
+    expect(draft).toHaveValue('')
+    expect(state.receipt).not.toHaveBeenCalled()
+  } finally { state.run = originalRun; state.continueAction.mockClear(); state.receipt.mockReset() }
+})
+
+it.each([false, true])('reconciles immutable continuation retries without unlocking a prior unknown result (%s)', async (retryRejects) => {
   const original = state.run
   state.run = { ...original, readonly: false, allowed_actions: ['continue'] } as typeof original
   state.receipt.mockResolvedValue({ receipt: null })
@@ -49,6 +75,13 @@ it('reconciles a continuation receipt before retrying its immutable body', async
     fireEvent.change(screen.getByLabelText('继续指示'), { target: { value: '新的草稿' } })
     fireEvent.click(screen.getByRole('button', { name: '核对运行状态' }))
     fireEvent.click(await screen.findByRole('button', { name: '重试原请求' }))
+    if (retryRejects) {
+      act(() => state.continueAction.mock.lastCall?.[1].onError(new MOError(422, 'INVALID_REQUEST', 'private')))
+      expect(screen.getByRole('button', { name: '继续' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: '重试原请求' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '核对运行状态' }))
+      fireEvent.click(await screen.findByRole('button', { name: '重试原请求' }))
+    }
     expect(state.receipt).toHaveBeenCalledWith('r1', submitted.input.client_request_id)
     expect(state.continueAction.mock.lastCall?.[0]).toEqual(submitted)
     act(() => state.continueAction.mock.lastCall?.[1].onSuccess({ ...state.run, request_receipt: {

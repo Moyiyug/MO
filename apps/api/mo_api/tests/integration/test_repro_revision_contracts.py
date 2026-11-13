@@ -281,3 +281,200 @@ async def test_environment_integrity_rejection_does_not_accept_revision(setup, m
     assert error.value.code == 'WORKSPACE_ENV_UNAVAILABLE'
     assert svc.request_receipt(old.id, 'changed-env') is None
     assert len(svc.list()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('action', ['revise_design', 'continue'])
+@pytest.mark.parametrize('same_input', [True, False])
+async def test_receipt_committed_between_initial_lookup_and_state_read_replays(setup, monkeypatch, action, same_input):
+    """Two independent service/loop instances, with a barrier in the uncovered admission window."""
+    import threading
+    svc, source, _ = setup
+    run = await svc.create_planned(source['source_id'])
+    if action == 'continue':
+        run.status = 'blocked'
+        run.session = SimpleNamespace(id='live-session')
+        run._db_run()
+    launches = []
+    monkeypatch.setattr(svc, '_start_round', lambda *args, **kwargs: launches.append(args))
+    other = service.ReproService()
+    initial_read, accepted = threading.Event(), threading.Event()
+    original_lookup = other.request_receipt
+    lookup_count = 0
+
+    def paused_lookup(*args):
+        nonlocal lookup_count
+        result = original_lookup(*args)
+        lookup_count += 1
+        if lookup_count == 1:
+            assert result is None
+            initial_read.set()
+            assert accepted.wait(5), 'first service did not finish acceptance'
+        return result
+
+    monkeypatch.setattr(other, 'request_receipt', paused_lookup)
+
+    async def submit(target, objective):
+        if action == 'revise_design':
+            return await target.revise_design(run.id, 1, run.plan['hash'], ExperimentDesign(objective=objective), 'race-id')
+        return await target.continue_(run.id, objective, 'race-id')
+
+    second = asyncio.create_task(asyncio.to_thread(
+        lambda: asyncio.run(submit(other, '同一目标' if same_input else '不同目标'))))
+    try:
+        assert await asyncio.to_thread(initial_read.wait, 5)
+        first = await submit(svc, '同一目标')
+    finally:
+        accepted.set()
+    if same_input:
+        replay = await second
+        assert replay.to_dict()['id'] == first.to_dict()['id']
+        assert other.request_receipt(run.id, 'race-id') == svc.request_receipt(run.id, 'race-id')
+    else:
+        with pytest.raises(service.ReproError) as conflict:
+            await second
+        assert conflict.value.code == 'REQUEST_CONFLICT'
+    assert len(svc.list()) == (2 if action == 'revise_design' else 1)
+    assert len(launches) == (0 if action == 'revise_design' else 1)
+
+
+@pytest.mark.asyncio
+async def test_no_plan_continuation_renews_lease_during_long_model_wait(setup, engine, monkeypatch):
+    """Drive the real round/heartbeat wrappers through forty virtual seconds, without a model."""
+    from mo_api.repro import requests
+    from mo_api.storage.repro_memory_tables import ReproRequestTable
+    from sqlmodel import select
+    svc, _, _ = setup
+    now = [1000.0]
+    monkeypatch.setattr(persistence, 'time', SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(requests, 'time', SimpleNamespace(time=lambda: now[0]))
+    ticks, heartbeats = asyncio.Queue(), asyncio.Queue()
+    model_started, finish_model = asyncio.Event(), asyncio.Event()
+    sleeps = []
+
+    class ControlledAsyncio:
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def sleep(self, delay):
+            sleeps.append(delay)
+            await ticks.get()
+
+    monkeypatch.setattr(service, 'asyncio', ControlledAsyncio())
+    heartbeat = persistence.heartbeat
+
+    def observed_heartbeat(*args, **kwargs):
+        result = heartbeat(*args, **kwargs)
+        heartbeats.put_nowait(result)
+        return result
+
+    monkeypatch.setattr(persistence, 'heartbeat', observed_heartbeat)
+    run = service.ReproRun('legacy-run', 'legacy-project', 'Legacy URL run', 'fixture', None, '',
+                           service.workspace_root() / 'legacy', status='blocked', mode='diagnose')
+
+    class Hooks:
+        async def emit(self, _event):
+            return None
+
+    rounds = []
+
+    class WaitingLoop:
+        def __init__(self, *_args, limits, **_kwargs):
+            self.limits = limits
+
+        async def run(self, text, **_kwargs):
+            rounds.append(text)
+            model_started.set()
+            await finish_model.wait()
+            run.verdict = 'diagnosed'
+            return SimpleNamespace(stop='final', text='受控等待完成')
+
+    monkeypatch.setattr(service, 'AgentLoop', WaitingLoop)
+    run.session = SimpleNamespace(id='legacy-session', services={'provider': object()})
+    run.hooks = Hooks()
+    svc._db_create(run)
+    run._db_run()
+    svc.runs[run.id] = run
+    try:
+        await svc.continue_(run.id, '继续等待', 'leased-request')
+        await asyncio.wait_for(model_started.wait(), 1)
+        await asyncio.sleep(0)
+        assert sleeps == [persistence.LEASE_SECONDS / 3], 'the claimed legacy round must start its heartbeat'
+        for _ in range(4):
+            now[0] += 10
+            ticks.put_nowait(None)
+            assert await asyncio.wait_for(heartbeats.get(), 1)
+            with Session(engine) as session:
+                assert session.get(ReproCheckpointTable, run.id).heartbeat == now[0]
+        assert now[0] > 1000 + persistence.LEASE_SECONDS
+        finish_model.set()
+        await asyncio.wait_for(run.task, 1)
+        saved = persistence.get(run.id).snapshot
+        assert saved['status'] == 'done' and saved['rounds'] == 1
+        assert saved['last_text'] == '受控等待完成'
+        with Session(engine) as session:
+            receipts = session.exec(select(ReproRequestTable)).all()
+            assert len(receipts) == 1 and receipts[0].receipt['round'] == 1
+        replay = await service.ReproService().continue_(run.id, '继续等待', 'leased-request')
+        assert replay.to_dict()['rounds'] == 1 and rounds == ['继续等待']
+    finally:
+        if run.task and not run.task.done():
+            run.task.cancel()
+            await asyncio.gather(run.task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_omitted_id_continuation_after_a_leased_legacy_round_gets_fresh_ownership(setup, monkeypatch):
+    svc, _, _ = setup
+    run = service.ReproRun('mixed-run', 'mixed-project', 'Legacy', 'fixture', None, '',
+                           service.workspace_root() / 'mixed', status='done')
+    run.session = SimpleNamespace(id='mixed-session')
+    svc._db_create(run)
+    run._db_run()
+    svc.runs[run.id] = run
+
+    async def finish_round(current, text):
+        current.rounds += 1
+        current.status, current.last_text = 'done', text
+        current._db_run()
+
+    monkeypatch.setattr(svc, '_round', finish_round)
+    await svc.continue_(run.id, '现代请求', 'modern-id')
+    await run.task
+    first_owner = run.lease_owner
+    assert persistence.get(run.id).snapshot['rounds'] == 1
+    await svc.continue_(run.id, '旧客户端后续请求')
+    await run.task
+    assert run.lease_owner != first_owner
+    saved = persistence.get(run.id).snapshot
+    assert saved['rounds'] == 2 and saved['last_text'] == '旧客户端后续请求'
+    assert svc.request_receipt(run.id, 'modern-id')['round'] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('invalid_field', ['scope', 'evidence', 'continuation_length'])
+async def test_validation_rejection_has_no_receipt_and_accepts_corrected_request(setup, monkeypatch, invalid_field):
+    svc, source, app = setup
+    run = await svc.create_planned(source['source_id'])
+    calls = []
+    monkeypatch.setattr(svc, '_start_round', lambda *args, **kwargs: calls.append(args))
+    if invalid_field == 'continuation_length':
+        run.status = 'blocked'
+        run.session = SimpleNamespace(id='validated-session')
+        run._db_run()
+        path = f'/repro/runs/{run.id}/continue'
+        rejected = {'text': '字' * 10001, 'client_request_id': 'rejected-id'}
+        corrected = {'text': '修正说明', 'client_request_id': 'corrected-id'}
+    else:
+        path = f'/repro/runs/{run.id}/plan/revise-design'
+        design = {'objective': '核对', 'candidate_scope': '   '} if invalid_field == 'scope' else {
+            'objective': '核对', 'evidence_refs': {'total_samples': [f'README.md:{index}' for index in range(1, 14)]}}
+        rejected = {'plan_version': 1, 'plan_hash': run.plan['hash'], 'request_id': 'rejected-id', 'experiment_design': design}
+        corrected = {**rejected, 'request_id': 'corrected-id', 'experiment_design': {'objective': '核对', 'candidate_scope': 'data.csv'}}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+        assert (await client.post(path, json=rejected)).status_code == 422
+        assert svc.request_receipt(run.id, 'rejected-id') is None
+        response = await client.post(path, json=corrected)
+        assert response.status_code == 200, response.text
+        assert response.json()['request_receipt']['request_id'] == 'corrected-id'
+    assert len(calls) == (1 if invalid_field == 'continuation_length' else 0)

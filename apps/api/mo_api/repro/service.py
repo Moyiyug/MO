@@ -1030,12 +1030,24 @@ class ReproService:
 
     async def revise_design(self, run_id: str, version: int, plan_hash: str,
                             design: ExperimentDesign, request_id: str):
-        from . import requests
+        from .sources import SourceError
         value = design.model_dump(mode='json')
         fingerprint = persistence.canonical_hash(dict(action='revise_design', plan_version=version,
                                                      plan_hash=plan_hash, experiment_design=value))
         if accepted := self.request_receipt(run_id, request_id, fingerprint):
             return self.get(accepted['run_id'])
+        try:
+            return await self._revise_design(run_id, version, plan_hash, design, request_id, fingerprint)
+        except (ReproError, SourceError):
+            # Another process may have accepted after our first lookup, before state validation.
+            if accepted := self.request_receipt(run_id, request_id, fingerprint):
+                return self.get(accepted['run_id'])
+            raise
+
+    async def _revise_design(self, run_id: str, version: int, plan_hash: str,
+                             design: ExperimentDesign, request_id: str, fingerprint: str):
+        from . import requests
+        value = design.model_dump(mode='json')
         previous = persistence.get(run_id)
         self._require_compatible_history(previous)
         if previous is None:
@@ -1622,7 +1634,7 @@ class ReproService:
     @staticmethod
     def _claim_round(run: ReproRun) -> None:
         owner = uuid.uuid4().hex
-        if not persistence.transition(run.id, run.status, "running", run.plan["hash"],
+        if not persistence.transition(run.id, run.status, "running", run.plan["hash"] if run.plan else None,
                                       owner=owner, boundary="tools_started"):
             raise ReproError("RUN_BUSY", "无法取得此轮执行权")
         run.status, run.lease_owner, run.checkpoint = "running", owner, "tools_started"
@@ -1632,7 +1644,7 @@ class ReproService:
             raise ReproError("RUN_BUSY", "运行中，不能同时开始新一轮")
         if run.session is None:
             raise ReproError("RUN_STALE", "该运行来自之前的服务进程，无法续跑；请新建复现")
-        if run.plan:
+        if run.plan or run.lease_owner:
             if not claimed:
                 self._claim_round(run)
             run._cancel_requested = False
@@ -1732,13 +1744,20 @@ class ReproService:
         return run
 
     async def continue_(self, run_id: str, text: str = "", client_request_id: str | None = None) -> ReproRun:
-        from .execution_policy import is_blocking_scale
-        from .recovery import is_install_recovery_card
-        from . import requests
-
         fingerprint = persistence.canonical_hash({'action': 'continue', 'text': text})
         if client_request_id and (accepted := self.request_receipt(run_id, client_request_id, fingerprint)):
             return self.get(accepted['run_id'])
+        try:
+            return await self._continue_request(run_id, text, client_request_id, fingerprint)
+        except ReproError:
+            if client_request_id and (accepted := self.request_receipt(run_id, client_request_id, fingerprint)):
+                return self.get(accepted['run_id'])
+            raise
+
+    async def _continue_request(self, run_id: str, text: str, client_request_id: str | None, fingerprint: str):
+        from .execution_policy import is_blocking_scale
+        from .recovery import is_install_recovery_card
+        from . import requests
 
         run = self.get(run_id)
         self._require_compatible_history(run)

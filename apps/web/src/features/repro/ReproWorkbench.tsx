@@ -369,6 +369,14 @@ export function ReproWorkbench({ runId }: { runId: string }) {
         setContinuationIssue(undefined)
       },
       onError(error) {
+        if (!retryOriginal && error instanceof MOError && error.status === 422) {
+          submittedRequest.current = null
+          setContinuationIssue({
+            message: '继续指示未通过校验，内容已保留。请将说明控制在 10000 字以内，修正后重新提交。',
+            recovering,
+          })
+          return
+        }
         if (request || !(error instanceof MOError) || error.status === 0 || error.status === 504) {
           unknown()
           return
