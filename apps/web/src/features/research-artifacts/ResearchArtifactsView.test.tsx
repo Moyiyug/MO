@@ -1,15 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { createMemoryRouter, Link, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  fetchArtifact,
   useArtifact,
   useArtifactIndex,
   useArtifactVersions,
   useRegenerateArtifact,
 } from '@/api/artifacts'
+import { GlobalShell } from '@/app/layouts/GlobalShell'
+import { BasisView } from '@/features/basis/BasisView'
 import { createIdempotencyKey } from '@/lib/idempotencyKey'
 import { MOError } from '@/api/client'
 import { useRegenerationUiStore } from '@/stores/regenerationUiStore'
@@ -27,6 +30,7 @@ vi.mock('@/api/artifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/artifacts')>()
   return {
     ...actual,
+    fetchArtifact: vi.fn(),
     useArtifact: vi.fn(),
     useArtifactIndex: vi.fn(),
     useArtifactVersions: vi.fn(),
@@ -34,12 +38,20 @@ vi.mock('@/api/artifacts', async (importOriginal) => {
   }
 })
 
+vi.mock('@/api/repos', () => ({ useRepoCards: () => ({ data: [], isLoading: false, isError: false }) }))
+vi.mock('@/api/evidence', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/evidence')>(),
+  useEvidence: () => ({ data: [{ id: 'ev-1', task_id: 'task-1', source_type: 'repo_file', source_uri: 'repo://fixture', quote_or_summary: 'Verified source', strength: 'strong', used_by: [] }], isLoading: false, isError: false }),
+}))
+vi.mock('@/features/evidence/useEvidenceRelationships', () => ({ useEvidenceRelationships: () => ({ relationships: {}, isLoading: false, hasError: false }) }))
+
 vi.mock('@/lib/idempotencyKey', () => ({
   createIdempotencyKey: vi.fn(() => 'artifact-regenerate:uuid-1'),
 }))
 vi.mock('@/api/reportV3', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/reportV3')>(),
-  useReportVersions: () => ({ data: [{ version: 7 }], isError: false, isLoading: false }),
+  useReportEvidenceIndex: () => ({ data: undefined, isLoading: false, isError: false }),
+  useReportVersions: () => ({ data: [{ version: 7 }], isError: false, isLoading: false, refetch: async () => ({ data: [{ version: 8 }], isError: false }) }),
   createRegenerationPlan: vi.fn(),
   approveRegenerationPlan: vi.fn(),
 }))
@@ -174,6 +186,112 @@ function renderView(initialEntry = '/tasks/task-1/artifacts') {
 }
 
 describe('ResearchArtifactsView', () => {
+
+  it.each([[422, 'VALIDATION_ERROR'], [409, 'VERSION_CONFLICT']] as const)('keeps accepted execution locked through needs-review409, later %s rejection and route return until exact replay completes', async (status, code) => {
+    regenerate.mockRejectedValueOnce(new MOError(0, 'transport_timeout', 'private'))
+      .mockRejectedValueOnce(new MOError(409, 'GENERATION_NEEDS_REVIEW', 'prior generation did not complete'))
+      .mockRejectedValueOnce(new MOError(status, code, 'reconciliation rejected'))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/tasks/task-1/artifacts?artifact=research_brief&version=1']}>
+      <Routes><Route element={<GlobalShell />}><Route path="/tasks/task-1/artifacts" element={<ResearchArtifactsView taskId="task-1" />} /><Route path="/tasks/task-1/evidence" element={<Link to="/tasks/task-1/artifacts?artifact=research_brief&version=1">返回产物</Link>} /></Route></Routes><LocationProbe />
+    </MemoryRouter></QueryClientProvider>)
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Accepted work must remain bound')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '执行再生成' }))
+    const original = structuredClone(regenerate.mock.calls[0][0])
+    expect(original.payload).toMatchObject({ approved_regeneration_plan_id: 'plan-1', expected_plan_fingerprint: 'fingerprint-1' })
+    await userEvent.click(await screen.findByRole('button', { name: '核对本次执行结果' }))
+    await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(2))
+    expect(regenerate.mock.calls[1][0]).toEqual(original)
+    expect(screen.queryByRole('button', { name: '核对最新版本并保留反馈' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '放弃本次反馈' })).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '修改反馈并重新预览' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '关闭并保留反馈' }))
+    await userEvent.click(screen.getByRole('link', { name: '证据' }))
+    latestBriefVersion = 2
+    await userEvent.click(screen.getByRole('link', { name: '返回产物' }))
+    await userEvent.click(screen.getByRole('button', { name: '继续本次再生成' }))
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Accepted work must remain bound')
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '放弃本次反馈' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '执行再生成' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '预览再生成计划' })).not.toBeInTheDocument()
+    expect(createRegenerationPlan).toHaveBeenCalledTimes(1)
+    expect(approveRegenerationPlan).toHaveBeenCalledTimes(1)
+    expect(createIdempotencyKey).toHaveBeenCalledTimes(1)
+    expect(regenerate).toHaveBeenCalledTimes(2)
+    await userEvent.click(screen.getByRole('button', { name: '核对本次执行结果' }))
+    await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(3))
+    expect(screen.getByRole('button', { name: '放弃本次反馈' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '核对最新版本并保留反馈' })).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toBeDisabled()
+    expect(regenerate.mock.calls[2][0]).toEqual(original)
+    regenerate.mockResolvedValueOnce({ artifact: makeArtifact('research_brief', 2), snapshot: { version: 8 } })
+    await userEvent.click(screen.getByRole('button', { name: '核对本次执行结果' }))
+    await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(4))
+    expect(regenerate.mock.calls[3][0]).toEqual(original)
+    expect(screen.getByTestId('location')).toHaveTextContent('version=2')
+    expect(useRegenerationUiStore.getState().drafts).toEqual({})
+  })
+
+  it('allows rebase after an initial definitive version conflict without starting another execution', async () => {
+    regenerate.mockRejectedValueOnce(new MOError(409, 'VERSION_CONFLICT', 'stale base'))
+    vi.mocked(fetchArtifact).mockResolvedValueOnce(makeArtifact('research_brief', 2))
+    renderView()
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Keep this feedback after rebase')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '执行再生成' }))
+    expect(await screen.findByText('版本冲突')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '核对最新版本并保留反馈' }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '再生成反馈' })).toBeEnabled())
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Keep this feedback after rebase')
+    expect(createRegenerationPlan).toHaveBeenCalledTimes(1)
+    expect(regenerate).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await waitFor(() => expect(createRegenerationPlan).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(createRegenerationPlan).mock.calls[1][1]).toMatchObject({ base_version: 8, artifact_base_version: 2, feedback: 'Keep this feedback after rebase' })
+    expect(regenerate).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases the actual repository portal and hidden focus target on basis Back, restoring selection on Forward', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const router = createMemoryRouter([{ element: <GlobalShell />, children: [{ path: '/tasks/task-1/basis', element: <BasisView taskId="task-1" /> }] }], { initialEntries: ['/tasks/task-1/basis?tab=evidence&artifact=research_landscape'] })
+    const { container } = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+    await userEvent.click(screen.getByRole('link', { name: '科研产物' }))
+    const trigger = screen.getByRole('button', { name: '查看仓库 Example repository' })
+    await userEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: '仓库详情' })
+    expect(document.body).toContainElement(dialog)
+    expect(container).not.toContainElement(dialog)
+    expect(document.body.style.overflow).toBe('hidden')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '关闭' })).toHaveFocus())
+    const focus = vi.spyOn(trigger, 'focus')
+    await act(async () => { await router.navigate(-1) })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.body.style.overflow).not.toBe('hidden')
+    expect(focus).not.toHaveBeenCalled()
+    expect(trigger).not.toBeVisible()
+    const search = screen.getByRole('searchbox', { name: '搜索证据' })
+    await userEvent.type(search, 'Verified')
+    expect(search).toHaveValue('Verified')
+    expect(search).toHaveFocus()
+    await act(async () => { await router.navigate(1) })
+    expect(screen.getByRole('dialog', { name: '仓库详情' })).toBeInTheDocument()
+    expect(document.body.style.overflow).toBe('hidden')
+    await userEvent.click(screen.getByRole('button', { name: '关闭' }))
+    expect(document.body.style.overflow).not.toBe('hidden')
+    expect(search).not.toHaveFocus()
+    await userEvent.click(trigger)
+    await userEvent.click(screen.getByRole('button', { name: '关闭' }))
+    expect(trigger).toHaveFocus()
+    focus.mockRestore()
+  })
+
   it.each(['lost', 'success'] as const)('retains a pending operation across a real route unmount and late %s', async (outcome) => {
     let settle!: (value: unknown) => void
     let reject!: (error: unknown) => void
@@ -423,7 +541,8 @@ describe('ResearchArtifactsView', () => {
     await userEvent.click(screen.getByRole('button', { name: '核对本次执行结果' }))
     await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(2))
     expect(regenerate.mock.calls[1][0]).toEqual(original)
-    expect(await screen.findByText('版本冲突')).toBeInTheDocument()
+    expect(await screen.findByText('结果待核对')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '放弃本次反馈' })).toBeDisabled()
     expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Preserve this exact request')
   })
 

@@ -114,8 +114,9 @@ export function SupportingDrawer({
       clearTimeout(timer)
       document.removeEventListener('keydown', handleKeyDown)
       document.body.style.overflow = prevOverflow
-      // 恢复焦点
-      prevFocusRef.current?.focus()
+      // A retained workspace may now be hidden; never restore its focus ownership.
+      const target = prevFocusRef.current
+      if (target?.isConnected && !target.closest('[hidden], [inert], [aria-hidden="true"]')) target.focus()
     }
   }, [open, onClose])
 

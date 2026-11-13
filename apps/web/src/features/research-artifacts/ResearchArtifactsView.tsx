@@ -198,7 +198,7 @@ export function ResearchArtifactsView({ taskId, embedded = false, active = true 
             const latest = await queryClient.fetchQuery({ queryKey: artifactKeys.detail(taskId, regenerationTarget.type), queryFn: () => fetchArtifact(taskId, regenerationTarget.type), staleTime: 0 })
             return latest.version
           }} />}
-          <RepoDetailDrawer taskId={taskId} repoId={repoId} open={repoId !== null} onClose={() => setRepoId(null)} />
+          <RepoDetailDrawer taskId={taskId} repoId={repoId} open={active && repoId !== null} onClose={() => setRepoId(null)} />
         </div>
       )}
     </QueryState>

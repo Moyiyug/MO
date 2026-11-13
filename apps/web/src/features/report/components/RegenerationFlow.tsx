@@ -60,7 +60,7 @@ export function useRegenerationFlow({
 
   async function perform(stage: RegenerationStage) {
     const current = useRegenerationUiStore.getState().drafts[key]
-    if (!current || current.pending || current.resultKey) return
+    if (!current || current.pending || current.resultKey || (current.issue?.state === 'unknown' && current.issue.stage !== stage)) return
     const write = (patch: Partial<typeof current>) => useRegenerationUiStore.getState().update(key, current.instance, patch)
     let request = current.request
     if (!request) {
@@ -97,20 +97,28 @@ export function useRegenerationFlow({
         }
       }
     } catch (error) {
-      const state = error instanceof MOError && error.status > 0 && error.status < 500
+      const needsReview = error instanceof MOError && error.errorCode === 'GENERATION_NEEDS_REVIEW'
+      // A rejected reconciliation is not a receipt for the original accepted work.
+      const unresolved = needsReview || current.issue?.state === 'unknown'
+      const state = unresolved ? 'unknown' : error instanceof MOError && error.status > 0 && error.status < 500
         ? error.status === 409 ? 'conflict' : 'submit-error' : 'unknown'
       const scopeError = error instanceof MOError && ['RESEARCH_REPLAN_REQUIRED', 'FULL_REGENERATION_REQUIRED'].includes(error.errorCode)
-      write({ pending: null, issue: { state, stage, description: scopeError ? regenerationNextStep(error.errorCode) : state === 'unknown'
+      write({ pending: null, issue: { state, stage, description: needsReview ? '服务端尚未确认此前生成已完整发布，可能仍在处理或需要检查。原请求与批准身份已锁定；请稍后核对本次结果，不会开始新的生成。' : scopeError && !unresolved ? regenerationNextStep(error.errorCode) : state === 'unknown'
         ? '暂时无法确认结果。反馈与本次请求已保留；不会自动再次执行。核对操作只使用本次相同请求。'
         : state === 'conflict' ? '服务端版本或批准对象已变化。原反馈已保留，请核对最新版本后重新预览。'
           : '本次操作未完成，反馈已保留。请核对范围与审批条件后重试。' } })
     }
   }
 
-  const reset = () => update({ request: null, planId: null, issue: null })
+  const reset = () => {
+    const current = useRegenerationUiStore.getState().drafts[key]
+    if (current && !current.pending && current.issue?.state !== 'unknown') {
+      useRegenerationUiStore.getState().update(key, current.instance, { request: null, planId: null, issue: null })
+    }
+  }
   const reloadBase = async () => {
     const current = useRegenerationUiStore.getState().drafts[key]
-    if (!current || current.pending || !onReloadBase) return
+    if (!current || current.pending || current.issue?.state !== 'conflict' || !onReloadBase) return
     const write = (patch: Partial<typeof current>) => useRegenerationUiStore.getState().update(key, current.instance, patch)
     write({ pending: 'rebase' })
     try { const latest = await onReloadBase(); write({ ...latest, request: null, planId: null, issue: null, pending: null }) }
