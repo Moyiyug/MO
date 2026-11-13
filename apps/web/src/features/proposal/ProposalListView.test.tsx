@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,6 +8,7 @@ import type { ProposalSummary } from '@/types/proposal'
 import { ProposalListView } from './ProposalListView'
 
 const navigate = vi.fn()
+const createProposal = vi.fn()
 
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
@@ -40,7 +41,7 @@ vi.mock('@/api/proposals', () => ({
     isError: false,
     data: mockData,
   }),
-  useCreateProposal: () => ({ isPending: false, mutateAsync: vi.fn() }),
+  useCreateProposal: () => ({ isPending: false, mutateAsync: createProposal }),
 }))
 
 function renderHub() {
@@ -58,6 +59,7 @@ describe('ProposalListView hub', () => {
   beforeEach(() => {
     mockData = [row()]
     navigate.mockReset()
+    createProposal.mockReset()
   })
 
   it('uses MoMark and has no 历史 popover button', () => {
@@ -93,4 +95,63 @@ describe('ProposalListView hub', () => {
     fireEvent.click(expand)
     expect(navigate).toHaveBeenCalledWith('/proposals/history')
   })
+})
+
+it('focuses the new proposal editor without submitting', () => {
+  createProposal.mockClear()
+  render(<MemoryRouter initialEntries={['/proposals#proposal-seed']}><ProposalListView /></MemoryRouter>)
+  expect(screen.getByRole('textbox', { name: '研究想法' })).toHaveFocus()
+  expect(createProposal).not.toHaveBeenCalled()
+})
+
+it('leaves touch Enter to the editor and retains text on submit failure', async () => {
+  const original = window.matchMedia
+  try {
+    window.matchMedia = vi.fn((query: string) => ({ matches: query === '(pointer: coarse)' }) as MediaQueryList)
+    createProposal.mockRejectedValue(new Error('failed'))
+    renderHub()
+    const seed = screen.getByRole('textbox')
+    fireEvent.change(seed, { target: { value: '保留的研究想法' } })
+    expect(fireEvent.keyDown(seed, { key: 'Enter' })).toBe(true)
+    expect(createProposal).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '开始开题' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(seed).toHaveValue('保留的研究想法')
+  } finally {
+    window.matchMedia = original
+  }
+})
+
+it('opens a recent proposal at its canonical address', () => {
+  renderHub()
+  fireEvent.click(screen.getByRole('button', { name: /继续全景：图谱验证/ }))
+  expect(navigate).toHaveBeenCalledWith('/proposals/c1', { state: { returnToPreviousEntry: true } })
+})
+
+it.each(['', ' \n\t '])('ignores desktop Enter when the proposal seed is blank', (value) => {
+  createProposal.mockClear()
+  renderHub()
+  const seed = screen.getByRole('textbox', { name: '研究想法' })
+  fireEvent.change(seed, { target: { value } })
+  fireEvent.keyDown(seed, { key: 'Enter' })
+  expect(createProposal).not.toHaveBeenCalled()
+})
+
+it('keeps IME and Shift+Enter in the editor and submits a desktop Enter only once', async () => {
+  createProposal.mockClear()
+  createProposal.mockResolvedValue({ conversation_id: 'new/1' })
+  renderHub()
+  const seed = screen.getByRole('textbox')
+  fireEvent.change(seed, { target: { value: '中文想法' } })
+  fireEvent.compositionStart(seed)
+  fireEvent.keyDown(seed, { key: 'Enter' })
+  fireEvent.compositionEnd(seed)
+  fireEvent.keyDown(seed, { key: 'Enter', isComposing: true })
+  fireEvent.keyDown(seed, { key: 'Enter', keyCode: 229 })
+  fireEvent.keyDown(seed, { key: 'Enter', shiftKey: true })
+  expect(createProposal).not.toHaveBeenCalled()
+  fireEvent.keyDown(seed, { key: 'Enter' })
+  fireEvent.click(screen.getByRole('button', { name: '开始开题' }))
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/proposals/new%2F1', { state: { returnToPreviousEntry: true } }))
+  expect(createProposal).toHaveBeenCalledTimes(1)
 })

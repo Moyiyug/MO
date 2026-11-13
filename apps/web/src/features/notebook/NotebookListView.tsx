@@ -1,8 +1,8 @@
-import { ChevronDown, FolderGit2, LayoutGrid, List, MoreVertical, NotebookTabs, Pencil, Plus, ScrollText, Search, Trash2 } from 'lucide-react'
+import { ChevronDown, FolderGit2, LayoutGrid, List, MoreVertical, NotebookTabs, Pencil, ScrollText, Search, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
-import { useArchiveConversation, useCreateConversation } from '@/api/conversations'
+import { useArchiveConversation } from '@/api/conversations'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { notebookKeys, useNotebooks, useRenameNotebook, useTaskOptions } from '@/api/notebooks'
@@ -40,8 +40,6 @@ export function NotebookListView() {
   const [view, setView] = useState<'grid' | 'list'>('grid')
   const notebooks = useNotebooks(query.trim())
   const taskOptions = useTaskOptions('')
-  const create = useCreateConversation()
-  const navigate = useNavigate()
   const titleById = useMemo(
     () => Object.fromEntries((taskOptions.data ?? []).map((task) => [task.task_id, task.title])),
     [taskOptions.data],
@@ -52,9 +50,6 @@ export function NotebookListView() {
     if (sort === 'title') list.sort((a, b) => notebookTitle(a.title, titleById).localeCompare(notebookTitle(b.title, titleById), 'zh-CN'))
     return list
   }, [notebooks.data, sort, titleById])
-
-  const createNotebook = () =>
-    create.mutate({}, { onSuccess: (conversation) => navigate(routePaths.agent.conversation(conversation.id)) })
 
   return (
     <div className="mo-nb-list-page">
@@ -93,7 +88,6 @@ export function NotebookListView() {
         <div className="mo-nb-list-empty">
           <span className="mo-nb-hero-mark"><NotebookTabs aria-hidden="true" /></span>
           <p>还没有笔记本。从一个代码仓库开始学习吧。</p>
-          <Button type="button" onClick={createNotebook} disabled={create.isPending}><Plus aria-hidden="true" />新建笔记本</Button>
         </div>
       ) : null}
       <ul className={view === 'grid' ? 'mo-nb-cards' : 'mo-nb-rows'} aria-label="笔记本列表">

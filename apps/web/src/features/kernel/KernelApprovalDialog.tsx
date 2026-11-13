@@ -1,15 +1,16 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { Globe, ShieldAlert, TerminalSquare, TrendingUp } from 'lucide-react'
+import { useRef } from 'react'
 
 import {
   type KernelApproval,
   type KernelApprovalOutcome,
-  useAnswerKernelApproval,
   useKernelApprovals,
   useKernelEnabled,
 } from '@/api/kernel'
 
 import { useInlineApprovalSessions } from './inlineApprovals'
+import { useKernelApprovalDecision } from './useKernelApprovalDecision'
 
 const KIND_LABEL: Record<string, string> = {
   tool: '工具调用需要确认',
@@ -102,7 +103,7 @@ export function KernelApprovalCard({
         <button type="button" className="m3-btn m3-btn--outlined" disabled={busy} onClick={() => onAnswer('rejected')}>
           拒绝
         </button>
-        <button type="button" className="m3-btn m3-btn--filled" disabled={busy} onClick={() => onAnswer('allowed-once')} autoFocus>
+        <button type="button" className="m3-btn m3-btn--filled" disabled={busy} onClick={() => onAnswer('allowed-once')}>
           允许一次
         </button>
       </div>
@@ -115,11 +116,16 @@ export function KernelApprovalDialog() {
   // Probe once: with MO_AGENT_KERNEL off /kernel/* is not mounted, so don't poll or open the SSE stream.
   const kernel = useKernelEnabled()
   const approvals = useKernelApprovals(kernel.data === true)
-  const answer = useAnswerKernelApproval()
+  const title = useRef<HTMLHeadingElement>(null)
   const inline = useInlineApprovalSessions()
+  const decision = useKernelApprovalDecision(approvals, (sessionId) => !sessionId || !inline.has(sessionId))
   const queue = (approvals.data ?? []).filter((a) => !inline.has(a.session_id))
   const current = queue[0]
-  if (!current) return null
+  if (!current) {
+    return (decision.hasDecisionFeedback || (decision.hasFeedback && !inline.size)) ? (
+      <div className="m3-card fixed bottom-4 right-4 z-50 grid max-w-sm gap-2 p-4">{decision.feedback}</div>
+    ) : null
+  }
   const block = (event: Event) => event.preventDefault()
   return (
     <DialogPrimitive.Root open modal>
@@ -130,11 +136,15 @@ export function KernelApprovalDialog() {
           onEscapeKeyDown={block}
           onPointerDownOutside={block}
           onInteractOutside={block}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault()
+            title.current?.focus()
+          }}
           aria-describedby="kernel-approval-desc"
         >
           <div className="flex items-center gap-2">
             <span className="mo-approval-modal-icon" aria-hidden><ShieldAlert className="size-5" /></span>
-            <DialogPrimitive.Title className="flex-1 text-base font-semibold text-[var(--mo-ink)]">
+            <DialogPrimitive.Title ref={title} tabIndex={-1} className="flex-1 text-base font-semibold text-[var(--mo-ink)]">
               Agent 需要你的许可
             </DialogPrimitive.Title>
             {queue.length > 1 ? <span className="mo-approval-modal-count">1 / {queue.length}</span> : null}
@@ -145,9 +155,10 @@ export function KernelApprovalDialog() {
           <KernelApprovalCard
             key={current.id}
             approval={current}
-            busy={answer.isPending}
-            onAnswer={(outcome) => answer.mutate({ id: current.id, outcome })}
+            busy={decision.isBusy(current.id)}
+            onAnswer={(outcome) => decision.submit(current.id, outcome)}
           />
+          {decision.feedback}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

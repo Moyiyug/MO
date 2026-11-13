@@ -223,6 +223,7 @@ export function useCreateRepro() {
 function useRunAction<T>(path: (id: string) => string, body: (input: T) => unknown) {
   const client = useQueryClient()
   return useMutation({
+    retry: false,
     mutationFn: ({ id, input }: { id: string; input: T }) =>
       api<ReproRun>(path(id), { method: 'POST', body: JSON.stringify(body(input)) }),
     onSuccess: (run) => {

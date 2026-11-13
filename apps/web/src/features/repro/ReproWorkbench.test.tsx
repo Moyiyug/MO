@@ -1,8 +1,8 @@
-import { act, render, screen } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
-const state = vi.hoisted(() => ({ run: {
+const state = vi.hoisted(() => ({ continueAction: vi.fn(), decide: vi.fn(), refetch: vi.fn(), approvals: vi.fn(() => ({})), runError: undefined as Error | undefined, run: {
   id: 'r1', project_id: 'p1', title: '保存的示例', repo_url: 'source:s1', paper_ref: null,
   status: 'done', stage: 'report', mode: 'reproduce', readonly: true, pending_questions: [],
   verdict: 'reproduced', verification: { target_verified: true, kind: 'readme_example' },
@@ -12,14 +12,201 @@ const state = vi.hoisted(() => ({ run: {
   active_s: 0, observed_at: '', timer_running: false,
 } }))
 vi.mock('@/api/repro', () => ({
-  ACTIVE: ['pending', 'preparing', 'running'], useReproRun: () => ({ data: state.run }),
-  useAnswerRepro: () => ({}), useCancelRepro: () => ({}), useContinueRepro: () => ({}),
+  ACTIVE: ['pending', 'preparing', 'running'], useReproRun: () => ({ data: state.runError ? undefined : state.run, error: state.runError, refetch: state.refetch }),
+  useAnswerRepro: () => ({}), useCancelRepro: () => ({}), useContinueRepro: () => ({ mutate: state.continueAction }),
   reproBundleUrl: () => '/bundle', reproLogUrl: () => '/log',
 }))
-vi.mock('@/api/kernel', () => ({ useAnswerKernelApproval: () => ({}), useKernelApprovals: () => ({ data: [] }) }))
-vi.mock('@/features/kernel/inlineApprovals', () => ({ useInlineApprovalSession: () => undefined }))
+vi.mock('@/api/kernel', () => ({
+  useAnswerKernelApproval: () => ({
+    mutateAsync: (input: unknown) => new Promise<void>((resolve, reject) => {
+      state.decide(input, { onSuccess: resolve, onError: reject })
+    }),
+  }),
+  useKernelApprovals: state.approvals,
+  useKernelEnabled: () => ({ data: true }),
+}))
 vi.mock('./ReproPlanPanel', () => ({ ReproPlanPanel: () => null }))
 import { ReproWorkbench } from './ReproWorkbench'
+import { MOError } from '@/api/client'
+import { KernelApprovalDialog } from '@/features/kernel/KernelApprovalDialog'
+import { useApprovalDecisionUi } from '@/stores/approvalDecisionUiStore'
+
+beforeEach(() => useApprovalDecisionUi.setState(useApprovalDecisionUi.getInitialState()))
+
+it.each([0, 409])('keeps permission status %s locked when the dialog takes over from the workbench', async (status) => {
+  const originalRun = state.run
+  const approval = { id: `handoff-${status}`, session_id: 'handoff-session', tool: 'bash', kind: 'tool', detail: {} }
+  state.run = { ...originalRun, session_id: approval.session_id } as typeof originalRun
+  const refetch = vi.fn().mockResolvedValue({ data: [approval] })
+  state.approvals.mockReturnValue({ data: [approval], refetch })
+  try {
+    const view = render(<MemoryRouter><ReproWorkbench runId="r1" /><KernelApprovalDialog /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: '允许一次' }))
+    const finishDecision = () => state.decide.mock.lastCall?.[1].onError(new MOError(status, 'failure', 'private details'))
+    if (status === 409) await act(async () => finishDecision())
+
+    view.rerender(<MemoryRouter>{null}<KernelApprovalDialog /></MemoryRouter>)
+    const allow = screen.getByRole('button', { name: '允许一次' })
+    expect(allow).toBeDisabled()
+    if (status === 0) await act(async () => finishDecision())
+    expect(allow).toBeDisabled()
+    fireEvent.click(allow)
+    expect(state.decide).toHaveBeenCalledOnce()
+    expect(refetch).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '核对许可状态' }))
+    await screen.findByText(status === 0 ? '服务仍在等待决定。可以重新选择。' : '服务仍列出该许可，但原决定已失效，请等待状态更新。')
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(state.decide).toHaveBeenCalledOnce()
+    if (status === 0) expect(allow).toBeEnabled()
+    else expect(allow).toBeDisabled()
+  } finally {
+    state.run = originalRun
+    state.approvals.mockReturnValue({})
+    state.decide.mockClear()
+  }
+})
+
+it.each([0, 404, 409])('preserves the first permission lock when a second decision succeeds after status %s', async (status) => {
+  const approvals = ['a1', 'a2'].map((id) => ({ id, session_id: undefined, tool: 'bash', kind: 'tool', detail: {} }))
+  const refetch = vi.fn()
+    .mockRejectedValueOnce(new MOError(503, 'failure', 'private details'))
+    .mockResolvedValueOnce({ data: [approvals[0]] })
+  state.approvals.mockReturnValue({ data: approvals, refetch })
+  try {
+    render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    const [first, second] = screen.getAllByRole('button', { name: '允许一次' })
+    fireEvent.click(first)
+    await act(async () => state.decide.mock.lastCall?.[1].onError(new MOError(status, 'failure', 'private details')))
+    expect(first).toBeDisabled()
+    fireEvent.click(second)
+    expect(state.decide.mock.lastCall?.[0]).toEqual({ id: 'a2', outcome: 'allowed-once' })
+    await act(async () => state.decide.mock.lastCall?.[1].onSuccess())
+    expect(first).toBeDisabled()
+    fireEvent.click(first)
+    expect(state.decide).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: '核对许可状态' }))
+    await screen.findByText('许可读取失败，状态暂未同步。')
+    expect(first).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '核对许可状态' }))
+    await screen.findByText(status === 0 ? '服务仍在等待决定。可以重新选择。' : '服务仍列出该许可，但原决定已失效，请等待状态更新。')
+    expect(refetch).toHaveBeenCalledTimes(2)
+    expect(state.decide).toHaveBeenCalledTimes(2)
+    if (status === 0) {
+      fireEvent.click(first)
+      expect(state.decide.mock.lastCall?.[0].id).toBe('a1')
+      expect(state.decide).toHaveBeenCalledTimes(3)
+    } else expect(first).toBeDisabled()
+  } finally {
+    state.approvals.mockReturnValue({})
+    state.decide.mockClear()
+  }
+})
+
+it.each([404, 503, 0])('distinguishes missing run details from a temporary read failure (%s)', (status) => {
+  state.runError = new MOError(status, 'failure', 'private details')
+  try {
+    render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    expect(screen.queryByText('private details')).toBeNull()
+    if (status === 404) {
+      expect(screen.getByRole('alert')).toHaveTextContent('找不到这次复现')
+      expect(screen.getByRole('link', { name: '返回复现列表' })).toHaveAttribute('href', '/repro')
+      expect(screen.queryByRole('button', { name: '重新读取' })).toBeNull()
+    } else {
+      expect(screen.getByRole('alert')).toHaveTextContent('复现读取失败')
+      fireEvent.click(screen.getByRole('button', { name: '重新读取' }))
+      expect(state.refetch).toHaveBeenCalledOnce()
+    }
+  } finally {
+    state.runError = undefined
+    state.refetch.mockReset()
+  }
+})
+
+it.each([503, 404, 409, 0])('checks current permissions before offering another decision after status %s', async (status) => {
+  const approval = { id: 'a1', session_id: undefined, tool: 'bash', kind: 'tool', detail: {} }
+  const refetch = vi.fn().mockResolvedValue({ data: [approval] })
+  state.approvals.mockReturnValue({ data: [approval], refetch })
+  try {
+    render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    const allow = screen.getByRole('button', { name: '允许一次' })
+    expect(screen.getByRole('link', { name: '查看待处理许可' })).toHaveAttribute('href', '#repro-permission-a1')
+    fireEvent.click(allow)
+    await act(async () => state.decide.mock.lastCall?.[1].onError(new MOError(status, 'failure', 'private details')))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      status === 0 ? '结果待核对' : status === 503 ? '提交失败' : '已处理',
+    )
+    expect(allow).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '核对许可状态' }))
+    await waitFor(() => expect(refetch).toHaveBeenCalledOnce())
+    expect(state.decide).toHaveBeenCalledOnce()
+    if (status === 404 || status === 409) expect(allow).toBeDisabled()
+    else expect(allow).toBeEnabled()
+  } finally {
+    state.approvals.mockReturnValue({})
+    state.decide.mockClear()
+  }
+})
+
+it.each([false, true])('retains the unknown draft while checking for a changed round (%s)', async (advanced) => {
+  const original = state.run
+  state.run = { ...original, readonly: false }
+  state.refetch.mockResolvedValue({ data: { ...state.run, rounds: advanced ? 1 : 0 } })
+  try {
+    render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    const draft = screen.getByRole('textbox', { name: '继续指示' })
+    fireEvent.change(draft, { target: { value: '补充运行条件' } })
+    const submit = screen.getByRole('button', { name: '继续' })
+    fireEvent.click(submit)
+    act(() => state.continueAction.mock.lastCall?.[1].onError(new MOError(0, 'transport_timeout', 'private details')))
+    expect(draft).toHaveValue('补充运行条件')
+    expect(submit).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '核对运行状态' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(advanced ? '运行状态已变化' : '已核对运行状态'))
+    expect(state.continueAction).toHaveBeenCalledOnce()
+    expect(draft).toHaveValue('补充运行条件')
+    if (advanced) expect(submit).toBeDisabled()
+    else expect(submit).toBeEnabled()
+  } finally {
+    state.run = original
+    state.refetch.mockReset()
+    state.continueAction.mockClear()
+  }
+})
+
+it('keeps the submitted continuation on a 503 and keeps a newer draft after a late success', () => {
+  const original = state.run
+  state.run = { ...original, readonly: false }
+  try {
+    render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    const draft = screen.getByRole('textbox', { name: '继续指示' })
+    const originalDraft = '补充复现实验的限定条件。'.repeat(100)
+    fireEvent.change(draft, { target: { value: originalDraft } })
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    act(() => state.continueAction.mock.lastCall?.[1].onError(new MOError(503, 'unavailable', 'private details')))
+    expect(draft).toHaveValue(originalDraft)
+    expect(screen.getByRole('alert')).toHaveTextContent('提交失败')
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    fireEvent.change(draft, { target: { value: '更新的草稿' } })
+    act(() => state.continueAction.mock.lastCall?.[1].onSuccess(state.run))
+    expect(draft).toHaveValue('更新的草稿')
+  } finally {
+    state.run = original
+    state.continueAction.mockClear()
+  }
+})
+
+it('offers a fresh permission read after a 503', () => {
+  const refetch = vi.fn()
+  state.approvals.mockReturnValue({ error: new MOError(503, 'unavailable', 'private details'), refetch })
+  try {
+    render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    expect(screen.getByRole('alert')).toHaveTextContent('许可读取失败')
+    fireEvent.click(screen.getByRole('button', { name: '重新读取许可' }))
+    expect(refetch).toHaveBeenCalledOnce()
+  } finally {
+    state.approvals.mockReturnValue({})
+  }
+})
 
 it('shows missing historical evidence without offering to rerun the historical process', () => {
   render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)

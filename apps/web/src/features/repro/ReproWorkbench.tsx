@@ -1,10 +1,11 @@
 import {
   AlertTriangle, Check, ChevronRight, CircleDashed, Clock, FileText, Loader2, Square, Stethoscope, TerminalSquare, Wrench, X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 
-import { useAnswerKernelApproval, useKernelApprovals } from '@/api/kernel'
+import { MOError } from '@/api/client'
+import { useKernelApprovals } from '@/api/kernel'
 import {
   ACTIVE, reproBundleUrl, reproLogUrl, type ReproRun, type ReproStep, useAnswerRepro, useCancelRepro, useContinueRepro, useReproRun,
 } from '@/api/repro'
@@ -12,6 +13,8 @@ import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { routePaths } from '@/app/routePaths'
 import { KernelApprovalCard } from '@/features/kernel/KernelApprovalDialog'
 import { useInlineApprovalSession } from '@/features/kernel/inlineApprovals'
+import { useKernelApprovalDecision } from '@/features/kernel/useKernelApprovalDecision'
+import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 
 import { QuestionForm } from './QuestionCard'
 import { ReproPlanPanel } from './ReproPlanPanel'
@@ -173,11 +176,20 @@ function LiveLine({ run }: { run: ReproRun }) {
   )
 }
 
-function SidePane({ run }: { run: ReproRun }) {
+function focusPendingAction(event: MouseEvent<HTMLAnchorElement>) {
+  const target = document.getElementById(event.currentTarget.hash.slice(1))
+  if (!target) return
+  event.preventDefault()
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'nearest' })
+}
+
+function SidePane({ run, decision, mine }: {
+  run: ReproRun
+  decision: ReturnType<typeof useKernelApprovalDecision>
+  mine: NonNullable<ReturnType<typeof useKernelApprovals>['data']>
+}) {
   const answer = useAnswerRepro()
-  const approvals = useKernelApprovals(true)
-  const decide = useAnswerKernelApproval()
-  const mine = (approvals.data ?? []).filter((a) => a.session_id === run.session_id)
   const diag = [...(run.diagnoses ?? [])].filter((d) => !(d.category === 'unknown' && d.confidence < 0.3)).reverse().slice(0, 4)
   const targetMetrics = run.target_metrics ?? []
   const metrics = targetMetrics.length ? targetMetrics : run.comparison?.rows ?? []
@@ -186,13 +198,13 @@ function SidePane({ run }: { run: ReproRun }) {
   return (
     <aside className="repro-side" aria-label="诊断与交互">
       {mine.map((a) => (
-        <section key={a.id} className="repro-panel repro-panel--warn" data-testid="repro-approval">
+        <section key={a.id} id={`repro-permission-${a.id}`} tabIndex={-1} className="repro-panel repro-panel--warn" data-testid="repro-approval">
           <h3>需要你的许可</h3>
-          <KernelApprovalCard approval={a} busy={decide.isPending} onAnswer={(outcome) => decide.mutate({ id: a.id, outcome })} />
+          <KernelApprovalCard approval={a} busy={decision.isBusy(a.id)} onAnswer={(outcome) => decision.submit(a.id, outcome)} />
         </section>
       ))}
       {!run.readonly && run.pending_questions.length ? (
-        <section className="repro-panel repro-panel--ask">
+        <section id="repro-pending-questions" tabIndex={-1} className="repro-panel repro-panel--ask">
           <h3>{run.pending_questions.some((question) => question.kind === 'scale') ? '等待你确认运行规模' : `等待补充信息（第 ${run.question_rounds} 轮）`}</h3>
           <QuestionForm
             key={run.pending_questions.map((q) => q.id).join()}
@@ -200,7 +212,7 @@ function SidePane({ run }: { run: ReproRun }) {
             busy={answer.isPending}
             onSubmit={(answers) => answer.mutate({ id: run.id, input: answers })}
           />
-          {answer.error ? <p className="repro-err">{String(answer.error)}</p> : null}
+          {answer.error ? <p className="repro-err" role="alert">补充信息提交失败，请核对当前运行状态。</p> : null}
         </section>
       ) : null}
       {run.recovery_state ? (
@@ -289,9 +301,16 @@ export function ReproWorkbench({ runId }: { runId: string }) {
   const q = useReproRun(runId)
   const run = q.data
   useInlineApprovalSession(run?.session_id)
+  const approvals = useKernelApprovals(true, false)
+  const decision = useKernelApprovalDecision(approvals, (sessionId) => sessionId === run?.session_id)
+  const mine = (approvals.data ?? []).filter((approval) => approval.session_id === run?.session_id)
   const cont = useContinueRepro()
   const cancel = useCancelRepro()
   const [text, setText] = useState('')
+  const draftRevision = useRef(0)
+  const composing = useRef(false)
+  const [continuationIssue, setContinuationIssue] = useState<{ message: string; submittedRounds?: number; recovering: boolean; checked?: boolean }>()
+  const [checkingContinuation, setCheckingContinuation] = useState(false)
   const [clock, setClock] = useState(Date.now)
   useEffect(() => {
     if (!run?.timer_running || !run.observed_at) return
@@ -304,10 +323,76 @@ export function ReproWorkbench({ runId }: { runId: string }) {
     return () => window.clearInterval(interval)
   }, [q.dataUpdatedAt, run?.observed_at, run?.timer_running])
   if (q.isLoading) return <div className="repro-empty p-8">加载中…</div>
-  if (!run) return <div className="repro-empty p-8">找不到这次复现：{String(q.error ?? '')}</div>
+  if (!run && q.error instanceof MOError && q.error.status === 404) return <div className="repro-empty p-8">
+    <p role="alert">找不到这次复现。</p>
+    <Link className="m3-btn m3-btn--outlined" to={routePaths.repro.list()}>返回复现列表</Link>
+  </div>
+  if (!run) return <div className="repro-empty p-8">
+    <p role="alert">复现读取失败，暂时无法取得运行详情。</p>
+    <button className="m3-btn m3-btn--outlined" onClick={() => void q.refetch()}>重新读取</button>
+  </div>
   const running = ACTIVE.includes(run.status)
   const canContinue = !running && !run.readonly && !run.pending_questions.some((question) => question.blocking !== false) && !['awaiting_approval', 'approved', 'interrupted'].includes(run.status)
   const elapsed = roundTime(run, clock, q.dataUpdatedAt)
+  const mustCheckContinuation = continuationIssue?.submittedRounds !== undefined && !continuationIssue.checked
+
+  function submitContinuation(current: ReproRun, input: string, recovering = false) {
+    if (cont.isPending || checkingContinuation || mustCheckContinuation) return
+    const submittedRevision = draftRevision.current
+    setContinuationIssue(undefined)
+    const unknown = () => setContinuationIssue({
+      message: '结果待核对，暂时无法确认请求是否已接收。',
+      submittedRounds: current.rounds ?? 0,
+      recovering,
+    })
+    cont.mutate({ id: current.id, input }, {
+      onSuccess(next) {
+        if (!next?.id || (!recovering && next.id !== current.id)) {
+          unknown()
+          return
+        }
+        if (recovering) navigate(routePaths.repro.run(next.id))
+        else if (draftRevision.current === submittedRevision) setText('')
+      },
+      onError(error) {
+        if (!(error instanceof MOError) || error.status === 0 || error.status === 504) {
+          unknown()
+          return
+        }
+        setContinuationIssue({
+          message: REPRO_ACTION_ERROR[error.errorCode] ?? '继续请求提交失败，可以手动重试。',
+          submittedRounds: error.status === 409 ? current.rounds ?? 0 : undefined,
+          recovering,
+        })
+      },
+    })
+  }
+
+  async function checkContinuation() {
+    if (!continuationIssue || checkingContinuation) return
+    setCheckingContinuation(true)
+    try {
+      const { data } = await q.refetch({ throwOnError: true })
+      if (!data) return
+      const changed = continuationIssue.recovering
+        ? !data.recoverable || Boolean(data.recovery_candidate_id)
+        : (data.rounds ?? 0) !== continuationIssue.submittedRounds || ACTIVE.includes(data.status)
+      setContinuationIssue({
+        ...continuationIssue,
+        checked: !changed,
+        message: changed
+          ? '运行状态已变化，请先查看当前记录。请求的接收结果仍待确认。'
+          : '已核对运行状态，尚无法确认服务是否收到原请求。确认需要继续后可手动提交。',
+      })
+    } catch {
+      setContinuationIssue({ ...continuationIssue, message: '读取失败，结果仍待核对。' })
+    } finally {
+      setCheckingContinuation(false)
+    }
+  }
+
+  const hasQuestions = !run.readonly && run.pending_questions.length > 0
+  const scaleQuestion = run.pending_questions.some((question) => question.kind === 'scale')
   return (
     <div className="repro-wb" data-testid="repro-workbench" data-status={run.status}>
       <header className="repro-wb-bar">
@@ -329,42 +414,71 @@ export function ReproWorkbench({ runId }: { runId: string }) {
           ) : null}
         </div>
       </header>
+      {mine.length || hasQuestions || decision.hasFeedback ? (
+        <section className="repro-pending" aria-label="当前待处理">
+          {mine.length || hasQuestions ? <div className="repro-pending-links">
+            <span>当前待处理</span>
+            {mine.length ? <a className="m3-btn m3-btn--tonal" href={`#repro-permission-${mine[0].id}`} onClick={focusPendingAction}>查看待处理许可{mine.length > 1 ? `（${mine.length}）` : ''}</a> : null}
+            {hasQuestions ? <a className="m3-btn m3-btn--tonal" href="#repro-pending-questions" onClick={focusPendingAction}>{scaleQuestion ? '确认运行规模' : '补充信息'}</a> : null}
+          </div> : null}
+          {decision.feedback}
+        </section>
+      ) : null}
       <div className="repro-wb-grid">
         <Timeline run={run} />
         <section className="repro-center" aria-label="运行日志">
-          <ReproPlanPanel run={run} onRevised={(next) => navigate(routePaths.repro.run(next.id))} />
+          <ReproPlanPanel run={run} onRevised={(next) => navigate(routePaths.repro.run(next.id))}
+            onRefresh={() => q.refetch({ throwOnError: true })} />
+          {q.error ? <p className="m-4 text-sm text-m3-error" role="status">运行读取失败，保留上次内容。状态暂未同步。</p> : null}
           {run.readonly ? <p className="m-4 text-sm text-m3-on-surface-variant" role="status">历史报告可读；不自动恢复旧进程或重跑命令。</p> : null}
           {run.recoverable ? <div className="m-4 space-y-2">
             <p className="text-sm text-m3-on-surface-variant">服务确认此尝试尚未执行任何仓库命令。可创建新尝试，核对后再开始执行。</p>
-            <button className="m3-btn m3-btn--tonal" disabled={cont.isPending}
-              onClick={() => cont.mutate({ id: run.id, input: '' }, { onSuccess: (next) => navigate(routePaths.repro.run(next.id)) })}>创建安全的新尝试</button>
+            <button className="m3-btn m3-btn--tonal" disabled={cont.isPending || mustCheckContinuation || checkingContinuation}
+              onClick={() => submitContinuation(run, '', true)}>创建安全的新尝试</button>
           </div> : null}
           {run.unavailable_evidence?.length ? <p className="m-4 text-sm text-m3-error" role="status">{run.evidence_notice ?? '部分证据文件已不可用，以下保留当时的结论与日志索引。'}</p> : null}
           <LogPane run={run} />
           {run.error ? <p className="repro-err">{(run.error_code && REPRO_ACTION_ERROR[run.error_code]) || run.error}</p> : null}
-          {canContinue ? (
+          {canContinue || text || continuationIssue ? (
             <form
               className="repro-continue"
               onSubmit={(e) => {
                 e.preventDefault()
-                if (!text.trim()) return
-                cont.mutate({ id: run.id, input: text.trim() })
-                setText('')
+                if (canContinue && text.trim()) submitContinuation(run, text.trim())
               }}
             >
-              <input
+              <textarea
                 className="repro-qinput"
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                rows={2}
+                onCompositionStart={() => { composing.current = true }}
+                onCompositionEnd={() => { composing.current = false }}
+                onKeyDown={(event) => {
+                  if (!shouldSubmitOnEnter(event, composing.current)) return
+                  event.preventDefault()
+                  event.currentTarget.form?.requestSubmit()
+                }}
+                onChange={(e) => {
+                  draftRevision.current += 1
+                  setText(e.target.value)
+                }}
                 placeholder={run.status === 'done' ? '还想让 Agent 再试点什么？' : '补充信息或指示（例如实验室服务器地址与用法），然后继续'}
                 aria-label="继续指示"
               />
-              <button type="submit" className="m3-btn m3-btn--tonal" disabled={!text.trim() || cont.isPending}>继续</button>
+              <button type="submit" className="m3-btn m3-btn--tonal"
+                disabled={!canContinue || !text.trim() || cont.isPending || mustCheckContinuation || checkingContinuation}>
+                {cont.isPending ? '正在提交…' : '继续'}
+              </button>
             </form>
           ) : null}
-          {cont.error || cancel.error ? <p className="repro-err" role="alert">操作未完成，请刷新核对运行状态后重试。</p> : null}
+          {continuationIssue ? <div className="repro-action-feedback">
+            <p className="repro-err" role="alert">{continuationIssue.message}</p>
+            {mustCheckContinuation ? <button type="button" className="m3-btn m3-btn--outlined" disabled={checkingContinuation}
+              onClick={() => void checkContinuation()}>{checkingContinuation ? '正在核对…' : '核对运行状态'}</button> : null}
+          </div> : null}
+          {cancel.error ? <p className="repro-err" role="alert">停止请求未确认，请核对运行状态。</p> : null}
         </section>
-        <SidePane run={run} />
+        <SidePane run={run} decision={decision} mine={mine} />
       </div>
     </div>
   )

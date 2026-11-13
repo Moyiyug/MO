@@ -615,7 +615,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
               <DialogFooter>
                 <Button variant="outline" onClick={() => setApproveOpen(false)}>取消</Button>
                 <Button disabled={approvePlan.isPending} onClick={() => void approve()}>
-                  确认批准<ArrowRight className="h-4 w-4" aria-hidden />
+                  批准计划<ArrowRight className="h-4 w-4" aria-hidden />
                 </Button>
               </DialogFooter>
             </DialogContent>

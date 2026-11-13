@@ -108,7 +108,7 @@ export function TaskListView() {
         <div className="m3-topbar-actions">
           <Link to={routePaths.tasks.new()} className="m3-btn m3-btn--filled">
             <Plus aria-hidden />
-            新建任务
+            新建研究任务
           </Link>
           <Menu
             label="任务列表操作"

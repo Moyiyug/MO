@@ -8,7 +8,7 @@ const GENERIC_ERROR_COPY = {
 }
 
 function getRouteErrorCopy(error: unknown) {
-  if (!isRouteErrorResponse(error)) {
+  if (!isRouteErrorResponse(error) && !(error instanceof Response)) {
     return GENERIC_ERROR_COPY
   }
 
@@ -16,6 +16,13 @@ function getRouteErrorCopy(error: unknown) {
     return {
       title: '没有找到这个页面',
       detail: '它可能已被移动、归档，或链接已经失效。',
+    }
+  }
+
+  if (error.status === 401 || error.status === 403) {
+    return {
+      title: '无法访问此页面',
+      detail: '请确认你有权访问此内容，或返回其他工作区。',
     }
   }
 
@@ -32,7 +39,7 @@ function getRouteErrorCopy(error: unknown) {
 export function RouteErrorPage() {
   const error = useRouteError()
   const copy = getRouteErrorCopy(error)
-  const status = isRouteErrorResponse(error) ? error.status : null
+  const status = isRouteErrorResponse(error) || error instanceof Response ? error.status : null
 
   return (
     <section className="m3-state m3-route-state" aria-labelledby="route-error-title">

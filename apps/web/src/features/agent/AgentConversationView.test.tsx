@@ -115,6 +115,14 @@ describe('AgentConversationView', () => {
     } as never)
   })
 
+  it('keeps persisted messages visible when refreshing the cached conversation fails', async () => {
+    vi.mocked(useConversation).mockReturnValue({
+      data: conversation, isError: true, error: new Error('unavailable'), refetch: vi.fn(),
+    } as never)
+    renderView()
+    expect(await screen.findByText('已建立研究任务。')).toBeInTheDocument()
+  })
+
   it('renders persisted history once, suppresses a reconciled delta, and uses canonical resource links', async () => {
     vi.mocked(useConversationStream).mockReturnValue({
       ...emptyStream,

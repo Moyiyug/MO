@@ -1,12 +1,16 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import {
   createMemoryRouter,
+  Link,
   RouterProvider,
+  useLocation,
+  useNavigate,
   useOutletContext,
 } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useTask } from '@/api/tasks'
+import { useProposals } from '@/api/proposals'
 import type { TaskResponse } from '@/types/task'
 
 import { AgentLayout } from './AgentLayout'
@@ -19,6 +23,8 @@ import {
 vi.mock('@/api/tasks', () => ({
   useTask: vi.fn(),
 }))
+
+vi.mock('@/api/proposals', () => ({ useProposals: vi.fn() }))
 
 const scrollIntoView = vi.fn()
 Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
@@ -123,6 +129,33 @@ describe('TaskLayout', () => {
   beforeEach(() => {
     vi.mocked(useTask).mockReset()
     scrollIntoView.mockReset()
+  })
+
+  it.each([true, false])('returns to the task only when the source was opened from it (%s)', async (fromTask) => {
+    vi.mocked(useTask).mockReturnValue({ data: { ...TASK, proposal_id: 'p1' } } as ReturnType<typeof useTask>)
+    vi.mocked(useProposals).mockReturnValue({
+      data: [{ id: 'p1', conversation_id: 'c1' }],
+    } as ReturnType<typeof useProposals>)
+    function ProposalHeaderProbe() {
+      const { state } = useLocation()
+      const navigate = useNavigate()
+      return <Link to="/proposals" onClick={(event) => {
+        if (!state?.returnToPreviousEntry) return
+        event.preventDefault()
+        void navigate(-1)
+      }}>返回开题</Link>
+    }
+    const taskPath = '/tasks/task%2F1/workflow?mode=read#stage'
+    const router = createMemoryRouter([
+      { path: '/tasks/:taskId', element: <TaskLayout />, children: [{ path: 'workflow', element: <p>任务阶段</p> }] },
+      { path: '/proposals/:conversationId', Component: ProposalHeaderProbe },
+      { path: '/proposals', element: <p>开题首页</p> },
+    ], { initialEntries: [fromTask ? taskPath : '/proposals/c1'] })
+    render(<RouterProvider router={router} />)
+    if (fromTask) fireEvent.click(screen.getByRole('link', { name: '返回来源开题' }))
+    fireEvent.click(await screen.findByRole('link', { name: '返回开题' }))
+    expect(await screen.findByText(fromTask ? '任务阶段' : '开题首页')).toBeInTheDocument()
+    if (fromTask) expect(router.state.location).toMatchObject({ search: '?mode=read', hash: '#stage' })
   })
 
   it('projects backend task state into one status header and the stage rail', () => {

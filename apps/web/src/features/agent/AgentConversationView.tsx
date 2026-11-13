@@ -8,6 +8,7 @@ import {
   useConversation,
   useSubmitConversationMessage,
 } from '@/api/conversations'
+import type { ConversationDestination } from '@/app/navigationContext'
 import { Button } from '@/components/ui/button'
 import { BrandLoader, LoaderBlock, PhaseText, Skeleton } from '@/components/ui/loading'
 import { usePhaseCycle } from '@/components/ui/usePhaseCycle'
@@ -60,9 +61,12 @@ function genericToolCardFromEvent(id: string, event: ConversationEvent): ToolCar
   }
 }
 
-export interface AgentConversationViewProps { conversationId: string }
+export interface AgentConversationViewProps {
+  conversationId: string
+  destination?: ConversationDestination
+}
 
-export function AgentConversationView({ conversationId }: AgentConversationViewProps) {
+export function AgentConversationView({ conversationId, destination }: AgentConversationViewProps) {
   const conversation = useConversation(conversationId)
   const submitMessage = useSubmitConversationMessage()
   const refetchConversation = conversation.refetch
@@ -242,7 +246,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
   if (conversation.isLoading) {
     return <div className="flex h-full min-h-0 items-center justify-center"><LoaderBlock phase="正在打开笔记本…" /></div>
   }
-  if (conversation.isError || !conversation.data) {
+  if (!conversation.data) {
     return (
       <div className="mx-auto max-w-xl p-6">
         <div role="alert" className="mo-blueprint-panel space-y-4 border-m3-error-line p-5">
@@ -258,6 +262,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
     <NotebookLayout
       conversationId={conversationId}
       conversation={conversation.data}
+      destination={destination}
       messages={messages}
       streamConnection={stream.connection}
       archived={archived}
@@ -272,7 +277,7 @@ export function AgentConversationView({ conversationId }: AgentConversationViewP
           archived={archived}
           scenarioSelection={false}
           onSlashCommand={memory.handleSlash}
-          placeholder="就勾选的来源提问，例如：核心方法是怎么工作的？"
+          placeholder={destination === 'proposal' ? '继续讨论你的研究想法' : '就勾选的来源提问，例如：核心方法是怎么工作的？'}
           toolbarExtra={archived ? null : (
             <ThinkingLevelPicker
               conversationId={conversationId}
@@ -374,4 +379,3 @@ function AgentProcessing() {
     </div>
   )
 }
-

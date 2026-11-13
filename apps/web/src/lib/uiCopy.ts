@@ -195,7 +195,7 @@ export const PAGE_GUIDE_COPY = {
   planReview: {
     title: '审阅调研计划',
     whatNow: '审阅系统生成的调研计划 — 确认目标、澄清疑问、选择仓库、批准执行',
-    primaryAction: '批准并开始执行',
+    primaryAction: '批准计划',
     blockReasons: {
       noRepoSelected: '请至少选择一个候选仓库',
       unansweredRequired: '请回答必填的澄清问题',
@@ -276,7 +276,8 @@ export const REPORT_VIEW_COPY = {
 // ─── 通用 CTA（Call To Action）文案 ──────────────────────────────────
 export const CTA_COPY = {
   create:       '创建任务',
-  approve:      '批准执行',
+  approve:      '批准计划',
+  execute:      '开始执行',
   regenerate:   '重新生成',
   submit:       '提交确认',
   confirm:      '确认',

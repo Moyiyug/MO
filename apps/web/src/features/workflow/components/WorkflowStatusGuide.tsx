@@ -80,7 +80,7 @@ export function WorkflowStatusGuide({
     : waitingStepTitle
       ? { label: PAGE_GUIDE_COPY.workflow.primaryAction, onClick: onOpenWaiting }
       : taskStatus === 'PLAN_APPROVED'
-        ? { label: '开始执行', onClick: onStart, disabled: startPending }
+        ? { label: CTA_COPY.execute, onClick: onStart, disabled: startPending }
         : reportReady
           ? { label: CTA_COPY.viewReport, href: reportPath }
           : taskStatus === 'FAILED'

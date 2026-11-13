@@ -30,8 +30,12 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 /                         -> 重定向到 /agent
 /welcome                  -> 产品展示（唯一不使用 M3 的页面）
 /agent                    -> 笔记本列表（NotebookListView）
-/agent/new                -> 新建笔记本（NotebookCreateView）
+/agent/new                -> 新建笔记本（NotebookCreateView，确认后创建）
 /agent/:conversationId    -> 笔记本工作区（AgentConversationView → NotebookLayout）
+/proposals                -> 开题输入与最近开题
+/proposals/history        -> 全部开题与搜索
+/proposals/:conversationId -> 开题详情（复用同一会话查询键与事件订阅）
+/repro | /repro/:runId     -> 复现准备与复现详情
 /tasks                    -> 研究任务列表
 /tasks/new                -> 新建任务表单（创建后 POST /plan）
 /tasks/:taskId            -> 按状态重定向到对应阶段
@@ -40,6 +44,10 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 /settings                 -> 设置（模型分工、API Key、权限默认、学习偏好里的关注视角）
 /history 及 report/full、report/data 等旧书签 -> 显式重定向
 ```
+
+详情路由先读取会话类型，旧开题链接和误入开题路径的普通笔记本通过 replace 纠正，保留查询参数及片段。创建和历史入口使用开题规范路径。开题和复现详情的全局新建入口回到相应表单并聚焦输入。设置不显示全局新建操作。
+
+2026-11-13 S0/S1：旧地址在类型未确认时不抢先选中「笔记本」；首次临时读取失败可原地重试，有缓存时保留会话内容；401/403/404 进入对应错误页。任务的来源开题链接按持久化 proposal_id 查找会话并保留返回上下文。开题历史分别呈现读取失败、空历史、无匹配及缓存刷新失败。开题、对话及复现继续输入框保护中文组合输入与 keyCode 229；Shift+Enter 和触屏 Enter 换行。实现与设备验收边界见 [S0/S1 验收记录](../testing/2026-11-13-frontend-s0-s1.md)。
 
 路由页只绑定参数和 feature container；复杂表单、时间线、图、reader 与多资源编排放在 `features/*`。
 
@@ -54,8 +62,10 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 
 ## 3. 笔记本工作区（`features/notebook`）
 
-- `NotebookLayout`：三栏，左「来源」（`SourcesPanel`）、中对话（`features/agent` 的时间线、`AgentComposer` 单行自增高输入框、`ApprovalCard`、`ToolCallCard`）、右「Studio」（`StudioPanel`）。打开笔记时右栏变宽显示笔记。
-- 侧栏折叠：任一侧收起后变成 52px 图标栏（`NotebookRails.tsx` 的 `SourcesRail` / `StudioRail`，样式在 `styles/app.css` 的 `.mo-nb-grid.no-left/no-right`）。左栏：展开、添加来源、每个来源图标；右栏：展开、6 个 Studio 工具、已有产出、添加笔记。tooltip portal 到栏外侧，不压住对话正文。
+- `NotebookLayout`：左「来源」（`SourcesPanel`）、中对话（时间线和 `AgentComposer`）、右「Studio」（`StudioPanel`）；开题复用布局，面板名为「进度 / 讨论 / 契约」。`workspaceLayout.ts` 统一按视口和容器实际可用宽度分配空间，CSS 不再各自覆盖列数。
+- 窄于 1024px 时单面板切换；1024–1439px 主栏至少 520px，最多一个辅助面板；1440px 起仅在主栏仍有至少 560px 时显示三栏。来源阅读和笔记需要额外宽度，空间不足时最近打开的辅助面板优先；容器比视口窄时继续降级。隐藏的面板保持挂载，保留来源、笔记、输入草稿和主会话控制器。
+- 侧栏折叠：空间允许时保留 52px 图标栏（`NotebookRails.tsx`），不足时通过顶部「工作区面板」切换；tooltip 使用 portal。引用或引导学习从主面板打开辅助面板时记录返回焦点；缩窗隐藏当前焦点所在面板时移到相应切换按钮。
+- 窄屏全局新建操作与底部导航放在正常布局中，避免盖住发送按钮；输入工具行可换行。工作区响应 visualViewport 高度变化，疑似软键盘出现时暂时隐藏底部导航。真实手机键盘、旋转和原生输入法仍待人工验收，不能据桌面模拟宣布通过。
 - 来源：`AddSourceDialog`（任务 / 仓库 / 网页 / 文本 / 文件）、`SourceReader`、`RepoTreeView`（仓库文件树勾选）。`AddSourceDialog` 新增「论文」（arXiv / DOI / PDF 链接）。`DiscoverSourcesDialog`：输入目标 → 骨架加载 → 论文/仓库分组列表（角色标签、理由、原文链接，已在笔记本的项置灰不可选）→ 勾选后一次加入。最新回答下的「打开发现来源」用该问题预填目标（`agentUiStore.openDiscover`）。论文引用 chip 带页码（`S1.63·p8`），已删除来源的引用显示「来源已删除」。
 - Studio：6 种产出磁贴（`studioKinds.tsx`），生成中显示阶段与停止按钮，每行的 ⋮ 菜单提供删除（带确认）；打开的笔记里可以「转为来源」和导出。`GlossaryView` 为可翻面术语卡（只看再看看、乱序、列表视图），`QuizView` 为代码自测，`callpath/` 为调用路径（步骤树 `CallPathTree` + 全屏流程图 `CallPathFlowchart`，可导出每条路径的 Mermaid）。
 - 学习指南和核心原理可选择以实验材料为主，按目标、条件、已知结果和最小验证组织。其余产出沿用原有生成入口。
@@ -73,6 +83,14 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 - Artifacts（六类 typed renderer，含版本、provenance、evidence coverage、矛盾、缺口）、Evidence（组合过滤与 `?evidence=` / `?claim=` 深链，目标被过滤时仍可见）、Comparison（权重总和门禁）、Basis（依据页）。
 - Report：八章阅读面 + TOC + 证据抽屉；定向再生成明确会创建新版本。恢复按钮来自后端 `allowed_actions`，「批准本次重试」「改为有限报告」只提交恢复决定，不调用执行接口。
 
+### 4.1 复现当前操作与反馈（2026-11-13）
+
+- 长步骤与输出之前提供当前许可、规模确认或补充信息的直达入口；显式点击后才将焦点移至相应面板，内联许可不自动聚焦「允许一次」。全局许可弹窗初始焦点放在标题。
+- 全局组件独占许可 SSE/轮询更新，复现内联卡读取同一 TanStack Query 缓存。`useKernelApprovalDecision` 与内存态 `approvalDecisionUiStore` 按许可 ID 共享提交中、结果未知和失效锁定，切换页面或另一张许可的结果不能解锁当前决定。它是临时交互状态，不替代服务端审批事实，也不持久化到磁盘。
+- 读取失败、提交失败、结果未知、404 过期和 409 状态变化分别提示。结果未知必须显式 GET 核对；仍待处理时才可手动重新选择；已失效决定保持锁定。不自动重发 POST，不显示假成功。
+- 继续说明仅在服务确认接受且草稿修订未改变时清空；失败或结果未知保留当前输入，迟到的成功响应不清除新写的内容。状态核对发现轮次或运行状态变化时保持禁止重发。未变化也不能证明原请求未被接收；文案明确这一限制，服务端请求去重仍属后续阶段。
+- 无缓存的复现详情 404 显示「找不到这次复现」和返回列表，临时读取失败提供重新读取。受阻计划说明现有环境修订/恢复能力与通用设计编辑的限制；版本冲突可载入当前计划。批准仍绑定版本和 hash，执行是第二个明确动作。
+
 ## 5. 设置页（`features/settings`）
 
 - 模型分工（`/api/models/capabilities` 安全白名单字段，按用途分组显示友好名称）。
@@ -89,7 +107,7 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 - TanStack Query / Zustand 边界未破坏；Agent / Task SSE 独立并最终与持久 API 对账。
 - claim/evidence、version/quality 与 approval 语义完整；desktop/mobile 无横向溢出；键盘 focus、dialog、drawer 正确；reduced-motion 可用。
 - 新 UI 使用 M3 令牌与 `components/ui` primitives，不引入旧装饰。
-- 本地通过 `npm run test:contracts`、`npm run test:unit`、`npm run build`。`npm run lint` 的存量 error 包括 `AgentComposer.tsx` 卡片高度 effect 里的 setState（本轮行号在 294，因为上面加了发送锁定）、`router.tsx` 与 `SettingsView.tsx` 的 react-refresh 导出，以及 `useElapsed.ts` 的 effect setState。`TaskListView.tsx` 仍有 2 个 warning。交互改动补行为测试，界面改动附截图。
+- 本地通过 `npm run test:contracts`、`npm run test:unit`、`npm run lint`、`npm run build`。2026-11-13 S0 基线及 S1 最终 lint 均无 error / warning；旧存量失败列表不再作为本轮豁免。交互改动补行为测试，界面改动附截图。实际次数和未完成设备项见本轮验收记录。
 
 ## 7. 读者报告与证据导航
 

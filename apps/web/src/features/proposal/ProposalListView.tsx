@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 
 import { useCreateProposal, useProposals } from '@/api/proposals'
 import { notebookErrorText } from '@/api/notebooks'
+import { shouldSubmitOnEnter } from '@/lib/editorEnter'
+import { useFocusNewEntry } from '@/app/navigationContext'
 import { routePaths } from '@/app/routePaths'
 import { MoMark } from '@/components/brand/MoLogo'
 import { LoaderBlock } from '@/components/ui/loading'
@@ -21,6 +23,10 @@ export function ProposalListView() {
   const list = useProposals()
   const create = useCreateProposal()
   const navigate = useNavigate()
+  const { hash } = useLocation()
+  useFocusNewEntry(hash, 'proposal-seed')
+  const composing = useRef(false)
+  const submitting = useRef(false)
   const [seed, setSeed] = useState('')
   const [depth, setDepth] = useState<ProposalDepth>('fast')
   const [error, setError] = useState<string | null>(null)
@@ -34,17 +40,22 @@ export function ProposalListView() {
   const recent = sorted.slice(0, RECENT_N)
 
   const openProposal = (p: ProposalSummary) => {
-    navigate(routePaths.agent.conversation(p.conversation_id))
+    navigate(routePaths.proposal(p.conversation_id), { state: { returnToPreviousEntry: true } })
   }
 
   const start = async () => {
+    const trimmedSeed = seed.trim()
+    if (!trimmedSeed || submitting.current || create.isPending) return
+    submitting.current = true
     setError(null)
     try {
-      const view = await create.mutateAsync({ seed: seed.trim(), depth })
+      const view = await create.mutateAsync({ seed: trimmedSeed, depth })
       setSeed('')
-      navigate(routePaths.agent.conversation(view.conversation_id))
+      navigate(routePaths.proposal(view.conversation_id), { state: { returnToPreviousEntry: true } })
     } catch (e) {
       setError(notebookErrorText(e, '没能创建开题，请重试。'))
+    } finally {
+      submitting.current = false
     }
   }
 
@@ -63,13 +74,16 @@ export function ProposalListView() {
           <textarea
             id="proposal-seed"
             rows={3}
+            aria-label="研究想法"
+            onCompositionStart={() => { composing.current = true }}
+            onCompositionEnd={() => { composing.current = false }}
             value={seed}
             placeholder="例如：小模型靠检索能否追上大模型的问答效果"
             onChange={(e) => setSeed(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (shouldSubmitOnEnter(e, composing.current)) {
                 e.preventDefault()
-                if (!create.isPending) void start()
+                void start()
               }
             }}
           />

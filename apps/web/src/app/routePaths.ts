@@ -14,9 +14,12 @@ export const routePaths = {
   welcome: () => '/welcome',
   settings: () => '/settings',
   proposals: () => '/proposals',
+  proposal: (conversationId: string) => `/proposals/${segment(conversationId)}`,
+  newProposal: () => '/proposals#proposal-seed',
   proposalsHistory: () => '/proposals/history',
   repro: {
     list: () => '/repro',
+    new: () => '/repro#repro-url',
     run: (runId: string) => `/repro/${segment(runId)}`,
   },
   settingsSection: (section: string) => `/settings/${segment(section)}`,

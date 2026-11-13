@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { GuidedSession, GuidedState } from '@/types/notebook'
 
 import { notebookKeys } from '@/api/notebooks'
 
+import { NotebookLayout } from './NotebookLayout'
 import { GuidedLearningView } from './GuidedLearningView'
 import { GUIDED_LENS_NOTE } from './settingsWrite'
 import type { ChunkIndex } from './useChunkIndex'
@@ -36,9 +38,11 @@ const checking: GuidedSession = {
 
 let state: GuidedState = { session: checking, weak_concepts: [], suggested_goal: '读懂主流程' }
 const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-  void input
-  void init
-  return new Response(JSON.stringify(state), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
+  const path = String(input)
+  const payload = path.endsWith('/settings') ? { guided: true, lens: 'balanced', revision: 1 }
+    : /\/guided(?:\/|$)/.test(path) ? state
+      : []
+  return new Response(JSON.stringify(payload), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
 })
 
 const renderView = (props: Partial<Parameters<typeof GuidedLearningView>[0]> = {}) =>
@@ -109,6 +113,31 @@ describe('guided learning view', () => {
     expect(onReviewCards).toHaveBeenCalled()
   })
 
+  it.each([/用记忆卡片复习/, /针对薄弱点出自测题/])('hands keyboard focus to Studio and restores it for %s', async (name) => {
+    state = { ...state, session: { ...checking, phase: 'done', status: 'completed', summary: { mastered: [], weak: [], skipped: [], review_cards: 0, total: 3 } } }
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <NotebookLayout conversationId="nb-1"
+            conversation={{ id: 'nb-1', kind: 'notebook', title: '笔记本', status: 'idle', last_message_seq: 0, last_event_seq: 0, active_turn_id: null, created_at: '', updated_at: '', archived_at: null }}
+            messages={[]} streamConnection="offline" archived={false} activeTurn={false} evidenceTaskIds={{}}
+            onEvidence={vi.fn()} composer={() => null} timeline={() => null}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    const user = userEvent.setup()
+    const trigger = await screen.findByRole('button', { name })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    const panels = within(screen.getByRole('group', { name: '工作区面板' }))
+    const studio = panels.getByRole('button', { name: 'Studio' })
+    expect(studio).toHaveAttribute('aria-pressed', 'true')
+    expect(studio).toHaveFocus()
+    await user.click(panels.getByRole('button', { name: '引导学习' }))
+    expect(trigger).toBeVisible()
+    expect(trigger).toHaveFocus()
+  })
   it('says the current route keeps its lens and will not plan a new one during an unknown save', async () => {
     const first = renderView()
     expect(await screen.findByText(GUIDED_LENS_NOTE)).toBeInTheDocument()

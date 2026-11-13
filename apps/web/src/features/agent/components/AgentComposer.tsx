@@ -8,6 +8,7 @@ import {
 } from '@/api/conversations'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 import { routePaths } from '@/app/routePaths'
 import { createIdempotencyKey } from '@/lib/idempotencyKey'
 import { useAgentUiStore } from '@/stores/agentUiStore'
@@ -68,6 +69,7 @@ export function AgentComposer({
   const storeTaskId = useAgentUiStore((state) => state.boundTaskId)
   const selectedSkillId = scenarioSelection ? storeSkillId : null
   const boundTaskId = scenarioSelection ? storeTaskId : null
+  const composing = useRef(false)
   const submittingRef = useRef(false)
   const pendingSubmissionRef = useRef<PendingSubmission | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -164,13 +166,7 @@ export function AgentComposer({
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (
-      event.key !== 'Enter' ||
-      event.shiftKey ||
-      event.nativeEvent.isComposing
-    ) {
-      return
-    }
+    if (!shouldSubmitOnEnter(event, composing.current)) return
     event.preventDefault()
     void submit()
   }
@@ -201,6 +197,8 @@ export function AgentComposer({
       draft={draft}
       onDraft={(value) => setDraft(draftKey, value)}
       onKeyDown={handleKeyDown}
+      onCompositionStart={() => { composing.current = true }}
+      onCompositionEnd={() => { composing.current = false }}
       onSubmit={handleSubmit}
       responding={Boolean(activeTurn && !archived)}
       archived={Boolean(archived)}
@@ -228,6 +226,8 @@ export function AgentComposer({
           value={draft}
           onChange={(event) => setDraft(draftKey, event.target.value)}
           onKeyDown={handleKeyDown}
+          onCompositionStart={() => { composing.current = true }}
+          onCompositionEnd={() => { composing.current = false }}
           placeholder={placeholder}
           disabled={inputLocked}
           rows={2}
@@ -258,7 +258,7 @@ export function AgentComposer({
             {conversationId ? '正在发送消息…' : '正在创建会话…'}
           </span>
         ) : null}
-        <span>Enter 发送 · Shift + Enter 换行</span>
+        <span className="pointer-fine:inline hidden">Enter 发送 · Shift + Enter 换行</span>
         {activeTurn ? <span role="status">Agent 正在回复，请稍候。</span> : null}
         {sendBlocked ? <span role="status">设置还在保存或结果待确认，先不开始新的一轮。</span> : null}
       {archived ? <span>此会话已归档，不能继续发送消息。</span> : null}
@@ -276,6 +276,8 @@ interface CardComposerProps {
   draft: string
   onDraft: (value: string) => void
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
+  onCompositionStart: () => void
+  onCompositionEnd: () => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   responding: boolean
   archived: boolean
@@ -293,7 +295,7 @@ const CARD_MAX_INPUT_PX = 192
 
 /** Notebook composer: a single-line M3 pill that grows with the draft (up to ~8 lines). */
 function CardComposer({
-  draft, onDraft, onKeyDown, onSubmit, responding, archived, disabled, sendLocked, isSubmitting, placeholder, leading, toolbarExtra, footerHint, statusLine,
+  draft, onDraft, onKeyDown, onCompositionStart, onCompositionEnd, onSubmit, responding, archived, disabled, sendLocked, isSubmitting, placeholder, leading, toolbarExtra, footerHint, statusLine,
 }: CardComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const boxRef = useRef<HTMLDivElement | null>(null)
@@ -325,7 +327,9 @@ function CardComposer({
           value={draft}
           onChange={(event) => onDraft(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={responding ? '回复中…' : archived ? '此笔记本已归档' : `${placeholder}（Enter 发送）`}
+          onCompositionStart={onCompositionStart}
+          onCompositionEnd={onCompositionEnd}
+          placeholder={responding ? '回复中…' : archived ? '此笔记本已归档' : placeholder}
           disabled={disabled}
           rows={1}
           className="mo-composer-input min-w-0 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"

@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowLeft, ChevronDown, CornerDownRight, FolderGit2, GraduationCap, Layers, Lightbulb, MessagesSquare, MoreVertical, Plus, RefreshCw, Settings2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { useSubmitConversationMessage } from '@/api/conversations'
 import {
@@ -17,6 +17,7 @@ import {
   useTaskOptions,
 } from '@/api/notebooks'
 import { HeaderPortal } from '@/app/layouts/headerSlot'
+import { conversationDestination, type ConversationDestination } from '@/app/navigationContext'
 import { routePaths } from '@/app/routePaths'
 import { Menu } from '@/components/ui/menu'
 import { LoaderBlock } from '@/components/ui/loading'
@@ -44,6 +45,7 @@ import { maskTaskIds, notebookTitle } from './notebookText'
 import { SourcesPanel } from './SourcesPanel'
 import { StudioPanel, type ResearchAction } from './StudioPanel'
 import { useChunkIndex } from './useChunkIndex'
+import { activateWorkspacePanel, closeWorkspacePanel, initialWorkspaceSelection, resolveWorkspaceLayout, WORKSPACE_GAP, WORKSPACE_RAIL_WIDTH, type WorkspacePanel } from './workspaceLayout'
 import { useProposal } from '@/api/proposals'
 import { ProposalPanel } from '@/features/proposal/ProposalPanel'
 import { ProposalStageRail } from '@/features/proposal/ProposalStageRail'
@@ -59,6 +61,7 @@ type SkillId = 'report-critic' | 'literature-scout' | 'task-workflow' | 'noteboo
 export interface NotebookLayoutProps {
   conversationId: string
   conversation: Conversation
+  destination?: ConversationDestination
   messages: ConversationMessage[]
   streamConnection: string
   archived: boolean
@@ -74,6 +77,7 @@ export interface NotebookLayoutProps {
 export function NotebookLayout({
   conversationId,
   conversation,
+  destination = conversationDestination(conversation.kind),
   messages,
   streamConnection,
   archived,
@@ -104,14 +108,113 @@ export function NotebookLayout({
   const openSourcePreview = useAgentUiStore((state) => state.openSourcePreview)
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
   const openDiscover = useAgentUiStore((state) => state.openDiscover)
-  const [leftOpen, setLeftOpen] = useState(true)
-  const [rightOpen, setRightOpen] = useState(true)
+  const [selection, setSelection] = useState(initialWorkspaceSelection)
+  const sourcePreview = useAgentUiStore((state) => state.sourcePreview)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const panelButtons = useRef<Partial<Record<WorkspacePanel, HTMLButtonElement | null>>>({})
+  const returnToChat = useRef<HTMLElement | null>(null)
+  const resizeFocus = useRef<WorkspacePanel | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const [space, setSpace] = useState({ viewport: 0, available: 0 })
+  useLayoutEffect(() => {
+    const grid = gridRef.current
+    if (!grid) return
+
+    let measured: typeof space | undefined
+    const measure = () => {
+      const style = getComputedStyle(grid)
+      const viewport = document.documentElement.clientWidth || window.innerWidth
+      const available = grid.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0')
+      if (measured?.viewport === viewport && measured.available === available) return
+      const focused = document.activeElement?.closest<HTMLElement>('[data-workspace-panel]')
+      if (focused && grid.contains(focused)) resizeFocus.current = focused.dataset.workspacePanel as WorkspacePanel
+      measured = { viewport, available }
+      setSpace(measured)
+    }
+    measure()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined
+    observer?.observe(grid)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [])
+
+  useEffect(() => {
+    const shell = gridRef.current?.closest<HTMLElement>('.m3-shell')
+    const viewport = window.visualViewport
+    if (!shell || !viewport) return
+
+    const resize = () => {
+      const keyboardLikely = viewport.scale === 1 && window.innerHeight - viewport.height > 120
+      shell.toggleAttribute('data-workspace-keyboard', keyboardLikely)
+      if (viewport.scale === 1 && viewport.height < window.innerHeight) {
+        shell.style.setProperty('--workspace-visible-height', `${viewport.height}px`)
+      } else {
+        shell.style.removeProperty('--workspace-visible-height')
+      }
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    return () => {
+      viewport.removeEventListener('resize', resize)
+      shell.removeAttribute('data-workspace-keyboard')
+      shell.style.removeProperty('--workspace-visible-height')
+    }
+  }, [])
+
+  const showPanel = useCallback((panel: WorkspacePanel) => {
+    setSelection((previous) => activateWorkspacePanel(previous, panel))
+  }, [])
+  const showSideFromMain = useCallback((panel: 'left' | 'right') => {
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused.closest('#workspace-main')) {
+      returnToChat.current = focused
+      panelButtons.current[panel]?.focus({ preventScroll: true })
+    }
+    showPanel(panel)
+  }, [showPanel])
+  useEffect(() => useAgentUiStore.subscribe((next, previous) => {
+    if (next.sourcePreview !== previous.sourcePreview && next.sourcePreview?.notebookId === conversationId) {
+      showPanel('left')
+    }
+  }), [conversationId, showPanel])
+  const closePanel = (panel: 'left' | 'right') => {
+    setSelection((previous) => closeWorkspacePanel(previous, panel))
+    panelButtons.current[panel]?.focus({ preventScroll: true })
+  }
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [createTaskOpen, setCreateTaskOpen] = useState(false)
   const [openNoteId, setOpenNoteId] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
-  const isProposal = conversation.kind === 'proposal'
+  const isProposal = destination === 'proposal'
+  const readerOpen = sourcePreview?.notebookId === conversationId
+  const layout = resolveWorkspaceLayout(space.viewport, space.available, selection, readerOpen, openNoteId !== null)
+  const leftVisible = layout.panels.includes('left')
+  const mainVisible = layout.panels.includes('main')
+  const rightVisible = layout.panels.includes('right')
+  const leftRail = !isProposal && layout.leftRail
+  const rightRail = !isProposal && layout.rightRail
+  const columns = [
+    leftVisible && !layout.compact ? `${layout.leftWidth}px` : leftRail ? `${WORKSPACE_RAIL_WIDTH}px` : null,
+    'minmax(0, 1fr)',
+    rightVisible && !layout.compact ? `${layout.rightWidth}px` : rightRail ? `${WORKSPACE_RAIL_WIDTH}px` : null,
+  ].filter(Boolean).join(' ')
+  useLayoutEffect(() => {
+    const previous = resizeFocus.current
+    resizeFocus.current = null
+    const visible = { left: leftVisible, main: mainVisible, right: rightVisible }
+    if (previous && !visible[previous]) panelButtons.current[previous]?.focus({ preventScroll: true })
+  }, [leftVisible, mainVisible, rightVisible, space])
+
+  useLayoutEffect(() => {
+    if (!mainVisible || selection.active !== 'main') return
+    const trigger = returnToChat.current
+    returnToChat.current = null
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+  }, [mainVisible, selection.active])
   const proposal = useProposal(conversationId, isProposal, isProposal && activeTurn)
   const proposalAction = useProposalAction(conversationId)
   const [viewingStage, setViewingStage] = useState<ProposalStage | null>(null)
@@ -171,10 +274,10 @@ export function NotebookLayout({
       const chunk = chunks.byRef[ref]
       const sourceId = chunk?.sourceId ?? chunks.sourceIdByPrefix[ref.split('.')[0]]
       if (!sourceId) return
-      setLeftOpen(true)
+      showSideFromMain('left')
       openSourcePreview({ notebookId: conversationId, sourceId, highlightRef: chunk ? ref : null })
     },
-    [chunks, conversationId, openSourcePreview],
+    [chunks, conversationId, openSourcePreview, showSideFromMain],
   )
 
   const taskSources = enabled.filter((source) => source.task_id)
@@ -205,14 +308,13 @@ export function NotebookLayout({
     createNote.mutate({ notebookId: conversationId, payload: { source_message_id: message.id } })
 
   // auto-scroll: stick to bottom while the user is near it
-  const scroller = useRef<HTMLDivElement>(null)
   const [atBottom, setAtBottom] = useState(true)
   const lastSeq = messages[messages.length - 1]?.seq ?? 0
   useEffect(() => {
     const node = scroller.current
-    if (node && atBottom) node.scrollTop = node.scrollHeight
+    if (node && mainVisible && atBottom) node.scrollTop = node.scrollHeight
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastSeq, activeTurn])
+  }, [lastSeq, activeTurn, mainVisible])
   useEffect(() => {
     const node = scroller.current
     if (node) node.scrollTop = node.scrollHeight
@@ -227,7 +329,7 @@ export function NotebookLayout({
     const content = node?.firstElementChild
     if (!node || !content || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
-      if (atBottomRef.current) node.scrollTop = node.scrollHeight
+      if (atBottomRef.current && node.clientHeight > 0) node.scrollTop = node.scrollHeight
     })
     observer.observe(content)
     return () => observer.disconnect()
@@ -278,189 +380,233 @@ export function NotebookLayout({
           isProposal={isProposal}
         />
       </HeaderPortal>
-      <div className={`mo-nb-grid ${isProposal ? 'mo-nb-grid--proposal' : `${leftOpen ? '' : 'no-left'} ${rightOpen ? '' : 'no-right'}`}`}>
-        {isProposal ? (
-          proposal.data ? (
-            <ProposalStageRail view={proposal.data} viewing={viewingStage ?? proposal.data.stage} onView={setViewingStage}
-              busy={proposalAction.isPending} onUpgrade={() => proposalAction.mutate({ type: 'depth', depth: 'deep' })} />
-          ) : <aside className="mo-nb-col"><LoaderBlock phase="正在读取开题进度" /></aside>
-        ) : leftOpen ? (
-          <SourcesPanel
-            notebookId={conversationId}
-            sources={sourceList}
-            loading={sources.isLoading}
-            chunks={chunks}
-            onAsk={(question) => void send(question)}
-            onCollapse={() => setLeftOpen(false)}
-          />
-        ) : (
+      <div className="mo-nb-panel-switch" role="group" aria-label="工作区面板">
+        {([
+          ['left', isProposal ? '进度' : '来源'],
+          ['main', isProposal ? '讨论' : guidedOn ? '引导学习' : '对话'],
+          ['right', isProposal ? '契约' : 'Studio'],
+        ] as const).map(([panel, label]) => {
+          const visible = layout.panels.includes(panel)
+          return (
+            <button
+              key={panel}
+              ref={(button) => { panelButtons.current[panel] = button }}
+              type="button"
+              aria-controls={`workspace-${panel}`}
+              aria-pressed={visible}
+              onClick={() => {
+                if (panel !== 'main' && visible && !layout.compact) closePanel(panel)
+                else showPanel(panel)
+              }}
+            >
+              {label}
+            </button>
+          )
+        })}
+      </div>
+      <div className="mo-nb-grid" ref={gridRef} style={{ gridTemplateColumns: columns, gap: WORKSPACE_GAP }}>
+        <div id="workspace-left" data-workspace-panel="left" className="mo-nb-panel" hidden={!leftVisible}>
+          {isProposal ? (
+            proposal.data ? (
+              <ProposalStageRail view={proposal.data} viewing={viewingStage ?? proposal.data.stage} onView={(stage) => {
+                setViewingStage(stage)
+                if (!rightVisible) {
+                  panelButtons.current.right?.focus({ preventScroll: true })
+                  showPanel('right')
+                }
+              }}
+                busy={proposalAction.isPending} onUpgrade={() => proposalAction.mutate({ type: 'depth', depth: 'deep' })} />
+            ) : <aside className="mo-nb-col"><LoaderBlock phase="正在读取开题进度" /></aside>
+          ) : (
+            <SourcesPanel
+              notebookId={conversationId}
+              sources={sourceList}
+              loading={sources.isLoading}
+              chunks={chunks}
+              onAsk={(question) => void send(question)}
+              onCollapse={() => closePanel('left')}
+            />
+          )}
+        </div>
+        {leftRail && (
           <SourcesRail
             sources={sourceList}
-            onExpand={() => setLeftOpen(true)}
+            onExpand={() => showPanel('left')}
             onAdd={() => openAddSource(conversationId, 'menu')}
             onOpenSource={(source) => {
-              setLeftOpen(true)
+              showPanel('left')
               openSourcePreview({ notebookId: conversationId, sourceId: source.id })
             }}
           />
         )}
 
-        {guidedOn ? (
-          <GuidedLearningView
-            notebookId={conversationId}
-            chunks={chunks}
-            enabledSources={enabled.length}
-            onOpenRef={openRef}
-            onExit={() => setGuided(false)}
-            initialGoal={
-              isProposal && proposal.data?.guided_offer?.status === 'accepted'
-                ? proposal.data.guided_offer.topic
-                : undefined
-            }
-            modeSwitch={modeSwitch}
-            lensSwitch={<LensQuickSwitch notebookId={conversationId} archived={archived} />}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onReviewCards={() => {
-              if (runBlocked) return
-              const glossary = (notes.data ?? []).find((note) => note.kind === 'glossary' && note.status !== 'failed')
-              setRightOpen(true)
-              if (glossary) {
-                glossaryReviewRequest.noteId = glossary.id
-                setOpenNoteId(glossary.id)
+        <div id="workspace-main" data-workspace-panel="main" className="mo-nb-panel" hidden={!mainVisible}>
+          {guidedOn ? (
+            <GuidedLearningView
+              notebookId={conversationId}
+              chunks={chunks}
+              enabledSources={enabled.length}
+              onOpenRef={openRef}
+              onExit={() => setGuided(false)}
+              initialGoal={
+                isProposal && proposal.data?.guided_offer?.status === 'accepted'
+                  ? proposal.data.guided_offer.topic
+                  : undefined
               }
-              else startStudio.mutate({ notebookId: conversationId, kind: 'glossary' }, { onSuccess: (note) => setOpenNoteId(note.id) })
-            }}
-            onWeakQuiz={() => {
-              if (runBlocked) return
-              setRightOpen(true)
-              startStudio.mutate(
-                { notebookId: conversationId, kind: 'quiz', focus: '重点考我在引导学习里答错或跳过的概念' },
-                { onSuccess: (note) => setOpenNoteId(note.id) },
-              )
-            }}
-          />
-        ) : (
-        <section className="mo-nb-chat" aria-label="对话">
-          <header className="mo-nb-col-head mo-nb-chat-head">
-            <h2>对话</h2>
-            <div className="mo-nb-head-tools">
-              {modeSwitch}
-              <ChatMenu onOpenSettings={() => setSettingsOpen(true)} onCompact={onCompact} />
-            </div>
-          </header>
-          <div ref={scroller} className="mo-nb-chat-scroll" onScroll={(event) => {
-            const node = event.currentTarget
-            setAtBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 120)
-          }}>
-            <div className="mo-nb-thread">
-            {timeline({
-              emptyState,
-              renderAssistantMarkdown: (message) => (
-                <NotebookMarkdown
-                  content={message.content}
-                  evidenceIds={message.evidence_ids}
-                  chunks={chunks}
-                  onSourceRef={openRef}
-                  onEvidence={onEvidence}
-                  className="mo-msg-prose"
-                  readable={ANSWER_READABLE}
-                />
-              ),
-              onSaveNote,
-              savedMessageIds,
-              onChooseTask,
-              formatUserText: (text) => maskTaskIds(text, titleById),
-              onRegenerate: activeTurn || archived || runBlocked ? undefined : (question) => void send(question),
-              onDiscover: archived ? undefined : (question) => openDiscover(conversationId, question),
-            })}
-            {hasMessages && questions.length > 0 && !activeTurn ? (
-              <div className="mo-nb-followups" aria-label="建议问题">
-                {questions.slice(0, 3).map((question) => (
-                  <button key={question} type="button" disabled={runBlocked} onClick={() => void send(question)}>
-                    <CornerDownRight aria-hidden="true" />
-                    <span>{question.replaceAll('`', '')}</span>
-                  </button>
-                ))}
+              modeSwitch={modeSwitch}
+              lensSwitch={<LensQuickSwitch notebookId={conversationId} archived={archived} />}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onReviewCards={() => {
+                if (runBlocked) return
+                const glossary = (notes.data ?? []).find((note) => note.kind === 'glossary' && note.status !== 'failed')
+                showSideFromMain('right')
+                if (glossary) {
+                  glossaryReviewRequest.noteId = glossary.id
+                  setOpenNoteId(glossary.id)
+                }
+                else startStudio.mutate({ notebookId: conversationId, kind: 'glossary' }, { onSuccess: (note) => setOpenNoteId(note.id) })
+              }}
+              onWeakQuiz={() => {
+                if (runBlocked) return
+                showSideFromMain('right')
+                startStudio.mutate(
+                  { notebookId: conversationId, kind: 'quiz', focus: '重点考我在引导学习里答错或跳过的概念' },
+                  { onSuccess: (note) => setOpenNoteId(note.id) },
+                )
+              }}
+            />
+          ) : (
+          <section className="mo-nb-chat" aria-label="对话">
+            <header className="mo-nb-col-head mo-nb-chat-head">
+              <h2>对话</h2>
+              <div className="mo-nb-head-tools">
+                {modeSwitch}
+                <ChatMenu onOpenSettings={() => setSettingsOpen(true)} onCompact={onCompact} />
               </div>
-            ) : null}
-            <div className="h-6" />
-            </div>
-          </div>
-          {!atBottom ? (
-            <button type="button" className="mo-nb-jump" onClick={() => { const node = scroller.current; if (node) node.scrollTop = node.scrollHeight }}>
-              <ArrowDown className="size-3.5" aria-hidden="true" />回到最新
-            </button>
-          ) : null}
-          <div className="mo-nb-compose">
-            <div className="mo-nb-compose-tools">
-              <LensQuickSwitch notebookId={conversationId} archived={archived} />
-              {conversation.active_turn_preference_snapshot ? (
-                <p role="status">本次使用：{lensOption(conversation.active_turn_preference_snapshot.lens).label}</p>
+            </header>
+            <div ref={scroller} className="mo-nb-chat-scroll" onScroll={(event) => {
+              const node = event.currentTarget
+              if (node.clientHeight > 0) setAtBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 120)
+            }}>
+              <div className="mo-nb-thread">
+              {timeline({
+                emptyState,
+                renderAssistantMarkdown: (message) => (
+                  <NotebookMarkdown
+                    content={message.content}
+                    evidenceIds={message.evidence_ids}
+                    chunks={chunks}
+                    onSourceRef={openRef}
+                    onEvidence={onEvidence}
+                    className="mo-msg-prose"
+                    readable={ANSWER_READABLE}
+                  />
+                ),
+                onSaveNote,
+                savedMessageIds,
+                onChooseTask,
+                formatUserText: (text) => maskTaskIds(text, titleById),
+                onRegenerate: activeTurn || archived || runBlocked ? undefined : (question) => void send(question),
+                onDiscover: archived ? undefined : (question) => openDiscover(conversationId, question),
+              })}
+              {hasMessages && questions.length > 0 && !activeTurn ? (
+                <div className="mo-nb-followups" aria-label="建议问题">
+                  {questions.slice(0, 3).map((question) => (
+                    <button key={question} type="button" disabled={runBlocked} onClick={() => void send(question)}>
+                      <CornerDownRight aria-hidden="true" />
+                      <span>{question.replaceAll('`', '')}</span>
+                    </button>
+                  ))}
+                </div>
               ) : null}
+              <div className="h-6" />
+              </div>
             </div>
-            {runBlocked ? <p role="status">{RUN_BLOCKED_TEXT}</p> : null}
-            {sendError ? <p role="alert" className="px-2 pb-1 text-xs text-[var(--mo-danger)]">{sendError}</p> : null}
-            {composer({
-              sendBlocked: runBlocked,
-              leading: (
-                <>
-                  {sourceList.length > 0 ? <button
-                    type="button"
-                    className="ui-btn ui-btn--secondary ui-btn--icon mo-composer-plus"
-                    aria-label="添加来源"
-                    data-tip="添加来源：仓库 / 任务 / 网页 / 文本 / 文件"
-                    onClick={() => openAddSource(conversationId, 'menu')}
-                  >
-                    <Plus aria-hidden="true" />
-                  </button> : null}
-                  <button
-                    type="button"
-                    className="ui-chip mo-composer-sources"
-                    aria-label={`对话使用 ${enabled.length} 个来源，查看来源`}
-                    onClick={() => setLeftOpen(true)}
-                  >
-                    <span key={enabled.length} className="mo-count-roll">{enabled.length}</span> 个来源
-                    <ChevronDown aria-hidden="true" />
-                  </button>
-                </>
-              ),
-              variant: 'card',
-            })}
-          </div>
-        </section>
-        )}
-
-        {isProposal ? (
-          proposal.data ? (
-            <ProposalPanel view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived}
-              onAsk={(text, opts) => void send(text, opts?.explain ? { skill: 'notebook-qa' } : {})} />
-          ) : <aside className="mo-nb-col" />
-        ) : rightOpen ? (
-          <StudioPanel
-            notebookId={conversationId}
-            notes={notes.data ?? []}
-            enabledSources={enabled.length}
-            chunks={chunks}
-            busy={activeTurn || archived}
-            onAsk={(question) => void send(question)}
-            onOpenRef={openRef}
-            onEvidence={onEvidence}
-            onResearch={(action) => startResearch(action)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onAddSource={() => openAddSource(conversationId, 'menu')}
-            onCollapse={() => setRightOpen(false)}
-            openNoteId={openNoteId}
-            setOpenNoteId={setOpenNoteId}
-          />
-        ) : (
+            {!atBottom ? (
+              <button type="button" className="mo-nb-jump" onClick={() => { const node = scroller.current; if (node) node.scrollTop = node.scrollHeight }}>
+                <ArrowDown className="size-3.5" aria-hidden="true" />回到最新
+              </button>
+            ) : null}
+            <div className="mo-nb-compose">
+              <div className="mo-nb-compose-tools">
+                <LensQuickSwitch notebookId={conversationId} archived={archived} />
+                {conversation.active_turn_preference_snapshot ? (
+                  <p role="status">本次使用：{lensOption(conversation.active_turn_preference_snapshot.lens).label}</p>
+                ) : null}
+              </div>
+              {runBlocked ? <p role="status">{RUN_BLOCKED_TEXT}</p> : null}
+              {sendError ? <p role="alert" className="px-2 pb-1 text-xs text-[var(--mo-danger)]">{sendError}</p> : null}
+              {composer({
+                sendBlocked: runBlocked,
+                leading: (
+                  <>
+                    {sourceList.length > 0 ? <button
+                      type="button"
+                      className="ui-btn ui-btn--secondary ui-btn--icon mo-composer-plus"
+                      aria-label="添加来源"
+                      data-tip="添加来源：仓库 / 任务 / 网页 / 文本 / 文件"
+                      onClick={() => openAddSource(conversationId, 'menu')}
+                    >
+                      <Plus aria-hidden="true" />
+                    </button> : null}
+                    <button
+                      type="button"
+                      className="ui-chip mo-composer-sources"
+                      aria-label={`对话使用 ${enabled.length} 个来源，查看来源`}
+                      onClick={(event) => {
+                        returnToChat.current = event.currentTarget
+                        panelButtons.current.left?.focus({ preventScroll: true })
+                        showPanel('left')
+                      }}
+                    >
+                      <span key={enabled.length} className="mo-count-roll">{enabled.length}</span> 个来源
+                      <ChevronDown aria-hidden="true" />
+                    </button>
+                  </>
+                ),
+                variant: 'card',
+              })}
+            </div>
+          </section>
+          )}
+        </div>
+        <div id="workspace-right" data-workspace-panel="right" className="mo-nb-panel" hidden={!rightVisible}>
+          {isProposal ? (
+            proposal.data ? (
+              <ProposalPanel view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived}
+                onAsk={(text, opts) => void send(text, opts?.explain ? { skill: 'notebook-qa' } : {})} />
+            ) : <aside className="mo-nb-col" />
+          ) : (
+            <StudioPanel
+              notebookId={conversationId}
+              notes={notes.data ?? []}
+              enabledSources={enabled.length}
+              chunks={chunks}
+              busy={activeTurn || archived}
+              onAsk={(question) => void send(question)}
+              onOpenRef={openRef}
+              onEvidence={onEvidence}
+              onResearch={(action) => startResearch(action)}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onAddSource={() => openAddSource(conversationId, 'menu')}
+              onCollapse={() => closePanel('right')}
+              openNoteId={openNoteId}
+              setOpenNoteId={(noteId) => {
+                setOpenNoteId(noteId)
+                if (noteId) showPanel('right')
+              }}
+            />
+          )}
+        </div>
+        {rightRail && (
           <StudioRail
             notebookId={conversationId}
             notes={notes.data ?? []}
             enabledSources={enabled.length}
-            onExpand={() => setRightOpen(true)}
+            onExpand={() => showPanel('right')}
             onOpenNote={(noteId) => {
               setOpenNoteId(noteId)
-              setRightOpen(true)
+              showPanel('right')
             }}
           />
         )}
@@ -506,12 +652,25 @@ function NotebookHeader({
   const rename = useRenameNotebook()
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(rawTitle)
+  const navigate = useNavigate()
+  const { state } = useLocation()
   const backTo = isProposal ? routePaths.proposals() : routePaths.agent.list()
   const backLabel = isProposal ? '返回开题' : '返回笔记本列表'
   const backTip = isProposal ? '全部开题' : '全部笔记本'
   return (
     <div className="mo-nb-head">
-      <Link to={backTo} className="ui-btn ui-btn--ghost ui-btn--icon" aria-label={backLabel} data-tip={backTip} data-tip-side="bottom">
+      <Link
+        to={backTo}
+        onClick={(event) => {
+          if (!state?.returnToPreviousEntry || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          void navigate(-1)
+        }}
+        className="ui-btn ui-btn--ghost ui-btn--icon"
+        aria-label={backLabel}
+        data-tip={backTip}
+        data-tip-side="bottom"
+      >
         <ArrowLeft aria-hidden="true" />
       </Link>
       {editing ? (
@@ -537,7 +696,7 @@ function NotebookHeader({
           />
         </form>
       ) : (
-        <h1 className="mo-nb-title" title="点击重命名">
+        <h1 className="mo-nb-title" title={title}>
           <button type="button" disabled={archived} onClick={() => { setValue(rawTitle || title); setEditing(true) }}>{title}</button>
         </h1>
       )}

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { useState } from 'react'
 
 import { MOError } from '@/api/client'
 import { type ReproRun, useApproveReproPlan, useExecuteRepro, useRecoverRepro, useReviseReproEnvironment } from '@/api/repro'
@@ -12,11 +13,16 @@ const GPU_SUPPORT = {
   conflicting: '文档与依赖声明冲突，待核对', unknown: '尚未确认 GPU 要求',
 }
 
-export function ReproPlanPanel({ run, onRevised }: { run: ReproRun; onRevised?: (next: ReproRun) => void }) {
+export function ReproPlanPanel({ run, onRevised, onRefresh }: {
+  run: ReproRun
+  onRevised?: (next: ReproRun) => void
+  onRefresh?: () => Promise<unknown>
+}) {
   const approve = useApproveReproPlan()
   const execute = useExecuteRepro()
   const revise = useReviseReproEnvironment()
   const recover = useRecoverRepro()
+  const [refresh, setRefresh] = useState<{ error: unknown; phase: 'checking' | 'checked' | 'failed' }>()
   const plan = run.plan
   if (!plan) return null
   const decision = { id: run.id, input: { plan_version: plan.version, plan_hash: plan.hash } }
@@ -24,6 +30,21 @@ export function ReproPlanPanel({ run, onRevised }: { run: ReproRun; onRevised?: 
   const gpuSupport = plan.environment?.dependencies?.gpu_support
   const designBlocksApproval = review?.status === 'blocked' && (run.mode !== 'diagnose' || !!plan.target)
   const error = approve.error || execute.error || revise.error || recover.error
+  const conflict = error instanceof MOError && error.status === 409
+  const checked = refresh?.error === error && refresh?.phase === 'checked'
+  const checking = refresh?.phase === 'checking'
+  const conflictPending = conflict && !checked
+
+  async function checkPlan() {
+    if (!onRefresh) return
+    setRefresh({ error, phase: 'checking' })
+    try {
+      await onRefresh()
+      setRefresh({ error, phase: 'checked' })
+    } catch {
+      setRefresh({ error, phase: 'failed' })
+    }
+  }
   return (
     <section className="m3-panel m-4 space-y-3" aria-label="复现计划" data-testid="repro-plan">
       <h2 className="font-semibold">复现计划 · 第 {plan.version} 版</h2>
@@ -56,6 +77,12 @@ export function ReproPlanPanel({ run, onRevised }: { run: ReproRun; onRevised?: 
       ) : <p className="repro-muted">未固定命令级验收目标</p>}
       <p className="repro-muted">批准后仍需点击开始执行。额外命令、依赖安装和资源下载按需单独请求许可。</p>
       {plan.blockers?.length ? <ul className="text-m3-error list-disc pl-5">{plan.blockers.map((b) => <li key={b}>{b}</li>)}</ul> : null}
+      {designBlocksApproval || review?.status === 'needs_information' ? (
+        <p className="repro-muted">请先核对实验条件与来源。当前详情无法直接修改实验设计或补齐设计条件。</p>
+      ) : null}
+      {plan.blockers?.length && !run.can_revise_environment && !run.can_recover ? (
+        <p className="repro-muted">此计划当前没有可用的环境修订或恢复操作。请核对上述阻断条件。</p>
+      ) : null}
       {plan.environment?.unsupported?.map((item) => <p key={item} className="text-sm text-m3-on-surface-variant">待核查：{item}</p>)}
       {plan.environment?.dependencies?.unresolved?.length ? <p className="text-sm text-m3-on-surface-variant">有 {plan.environment.dependencies.unresolved.length} 项依赖声明未解析；执行前仍需核查。</p> : null}
       {plan.limitations?.map((item) => <p key={item} className="repro-muted">{item}</p>)}
@@ -69,25 +96,32 @@ export function ReproPlanPanel({ run, onRevised }: { run: ReproRun; onRevised?: 
       {run.recovery_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.recovery_candidate_id)}>查看恢复尝试</Link> : null}
       {run.status === 'interrupted' ? <p role="status">运行已中断；历史证据仍可查看。未确认完成的命令不会自动重跑。</p> : null}
       {!run.readonly && run.status === 'awaiting_approval' ? (
-        <button className="m3-btn m3-btn--filled" disabled={approve.isPending || !!plan.blockers?.length || designBlocksApproval}
+        <button className="m3-btn m3-btn--filled" disabled={approve.isPending || !!plan.blockers?.length || designBlocksApproval || conflictPending}
           onClick={() => approve.mutate(decision)}>批准此计划</button>
       ) : null}
       {!run.readonly && run.status === 'approved' ? (
-        <button className="m3-btn m3-btn--filled" disabled={execute.isPending}
+        <button className="m3-btn m3-btn--filled" disabled={execute.isPending || conflictPending}
           onClick={() => execute.mutate(decision)}>开始执行</button>
       ) : null}
       {run.can_revise_environment ? (
         <div className="space-y-2">
           <p className="repro-muted">工作区已有虚拟环境。可以基于它生成新版计划，重新批准后再执行；本次记录会保留。</p>
-          <button className="m3-btn m3-btn--tonal" disabled={revise.isPending}
+          <button className="m3-btn m3-btn--tonal" disabled={revise.isPending || conflictPending}
             onClick={() => revise.mutate(decision, { onSuccess: onRevised })}>使用工作区环境生成新版计划</button>
         </div>
       ) : null}
       {run.can_recover ? (
-        <button className="m3-btn m3-btn--tonal" disabled={recover.isPending}
+        <button className="m3-btn m3-btn--tonal" disabled={recover.isPending || conflictPending}
           onClick={() => recover.mutate(decision, { onSuccess: onRevised })}>生成恢复计划</button>
       ) : null}
-      {error ? <p role="alert" className="repro-err">{(error instanceof MOError && REPRO_ACTION_ERROR[error.errorCode]) || '操作未完成，请刷新计划核对状态后重试。'}</p> : null}
+      {error ? <p role="alert" className="repro-err">
+        {(error instanceof MOError && REPRO_ACTION_ERROR[error.errorCode]) ||
+          (conflict ? '计划版本或运行状态已变化。请载入当前计划并重新核对。' : '操作未完成，请刷新计划核对状态后重试。')}
+      </p> : null}
+      {error && onRefresh ? <button type="button" className="m3-btn m3-btn--outlined" disabled={checking}
+        onClick={() => void checkPlan()}>{checking ? '正在读取…' : '载入当前计划'}</button> : null}
+      {error && checked ? <p role="status">已载入服务端计划。请重新核对当前版本和可用操作。</p> : null}
+      {error && refresh?.error === error && refresh.phase === 'failed' ? <p role="alert">计划读取失败，状态暂未同步。</p> : null}
     </section>
   )
 }

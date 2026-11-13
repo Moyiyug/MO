@@ -1,14 +1,16 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
+import { MOError } from '@/api/client'
 import type { ReproRun } from '@/api/repro'
 
 const approve = vi.fn()
 const execute = vi.fn()
 const revise = vi.fn()
 const recover = vi.fn()
+let approvalError: MOError | undefined
 vi.mock('@/api/repro', () => ({
-  useApproveReproPlan: () => ({ mutate: approve, isPending: false }),
+  useApproveReproPlan: () => ({ mutate: approve, isPending: false, error: approvalError }),
   useExecuteRepro: () => ({ mutate: execute, isPending: false }),
   useReviseReproEnvironment: () => ({ mutate: revise, isPending: false }),
   useRecoverRepro: () => ({ mutate: recover, isPending: false }),
@@ -21,7 +23,7 @@ const run = {
   plan: { version: 1, hash: 'reviewed-hash', target: null, authorization: {}, blockers: [] },
 } as unknown as ReproRun
 
-beforeEach(() => { approve.mockClear(); execute.mockClear(); revise.mockClear() })
+beforeEach(() => { approve.mockClear(); execute.mockClear(); revise.mockClear(); approvalError = undefined })
 
 it('shows a blocked design separately from command verification', () => {
   render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!, experiment_review: {
@@ -31,8 +33,24 @@ it('shows a blocked design separately from command verification', () => {
   } } }} />)
   expect(screen.getByText('条件冲突')).toBeTruthy()
   expect(screen.getByText('底库最多 1597 条')).toBeTruthy()
+  expect(screen.getByText(/当前详情无法直接修改实验设计/)).toBeTruthy()
   expect(screen.getByText('目标验证')).toBeTruthy()
   expect((screen.getByRole('button', { name: '批准此计划' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('loads the current plan after a version conflict and binds the next approval to it', async () => {
+  approvalError = new MOError(409, 'PLAN_CHANGED', 'private details')
+  const onRefresh = vi.fn().mockResolvedValue(undefined)
+  const view = render(<ReproPlanPanel run={run} onRefresh={onRefresh} />)
+  const button = screen.getByRole('button', { name: '批准此计划' })
+  expect(button).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '载入当前计划' }))
+  expect(await screen.findByText(/已载入服务端计划/)).toHaveAttribute('role', 'status')
+  expect(onRefresh).toHaveBeenCalledOnce()
+  view.rerender(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!, version: 2, hash: 'new-hash' } }} onRefresh={onRefresh} />)
+  fireEvent.click(button)
+  expect(approve).toHaveBeenCalledWith({ id: 'r1', input: { plan_version: 2, plan_hash: 'new-hash' } })
+  expect(execute).not.toHaveBeenCalled()
 })
 
 it('binds approval to the displayed plan without starting execution', () => {

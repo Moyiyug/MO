@@ -87,11 +87,11 @@ export function useKernelSandbox() {
 }
 
 /** Pending approvals pushed over SSE; falls back to 2 s polling when the stream is unavailable. */
-export function useKernelApprovals(enabled = true) {
+export function useKernelApprovals(enabled = true, ownsUpdates = true) {
   const client = useQueryClient()
   const [streaming, setStreaming] = useState(false)
   useEffect(() => {
-    if (!enabled || typeof EventSource === 'undefined') return
+    if (!enabled || !ownsUpdates || typeof EventSource === 'undefined') return
     const source = new EventSource(`${getApiBaseUrl()}/kernel/approvals/stream`)
     source.addEventListener('approvals', (event) => {
       try {
@@ -107,13 +107,13 @@ export function useKernelApprovals(enabled = true) {
       if (source.readyState === EventSource.CLOSED) source.close()
     }
     return () => source.close()
-  }, [client, enabled])
+  }, [client, enabled, ownsUpdates])
   return useQuery({
     queryKey: kernelKeys.approvals(),
     queryFn: fetchKernelApprovals,
     enabled,
     refetchInterval: (query) =>
-      streaming || (query.state.data === undefined && query.state.error) ? false : 2_000,
+      !ownsUpdates || streaming || (query.state.data === undefined && query.state.error) ? false : 2_000,
     retry: false,
   })
 }
@@ -206,6 +206,7 @@ export function useKernelSubagents(sessionId: string | null, live: boolean) {
 export function useAnswerKernelApproval() {
   const client = useQueryClient()
   return useMutation({
+    retry: false,
     mutationFn: ({ id, outcome }: { id: string; outcome: KernelApprovalOutcome }) =>
       answerKernelApproval(id, outcome),
     onSettled: () => client.invalidateQueries({ queryKey: kernelKeys.approvals() }),

@@ -56,6 +56,11 @@ const lazyAgentConversationRoute = async () => ({
     .AgentConversationRoute,
 })
 
+const lazyProposalConversationRoute = async () => ({
+  Component: (await import('./routes/ProposalConversationRoute'))
+    .ProposalConversationRoute,
+})
+
 const lazyTaskListRoute = async () => ({
   Component: (await import('./routes/TaskListRoute')).TaskListRoute,
 })
@@ -125,6 +130,11 @@ export const appRoutes: RouteObject[] = [
       {
         path: 'proposals/history',
         lazy: lazyProposalHistoryRoute,
+      },
+      {
+        path: 'proposals/:conversationId',
+        errorElement: <RouteErrorPage />,
+        lazy: lazyProposalConversationRoute,
       },
       { path: 'repro', lazy: lazyReproRoute },
       { path: 'repro/:runId', lazy: lazyReproRoute },

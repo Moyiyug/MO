@@ -19,6 +19,7 @@ describe('KernelApprovalCard', () => {
     expect(screen.getByText(/白名单以外的主机/)).toBeInTheDocument()
     expect(screen.getByLabelText('将要执行的命令')).toHaveTextContent('curl https://example.com')
     expect(screen.getByText('example.com')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '允许一次' })).not.toHaveFocus()
     fireEvent.click(screen.getByRole('button', { name: '允许一次' }))
     fireEvent.click(screen.getByRole('button', { name: '拒绝' }))
     expect(onAnswer.mock.calls).toEqual([['allowed-once'], ['rejected']])
