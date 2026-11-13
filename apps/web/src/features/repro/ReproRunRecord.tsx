@@ -135,7 +135,9 @@ export function ReproRunRecord({ run, target, onReveal, children }: { run: Repro
     </details>
       {!run.steps?.length ? <p className="repro-muted">尚无命令执行记录。</p> : run.steps.map((step) => {
         const group = groupByStep.get(step.id)!
-        const open = group.steps.some((item) => nextSteps[item.id])
+        // A singleton has no group toggle, so its content must remain reachable.
+        // Keep the saved choice for a genuine repeated group if it forms again.
+        const open = group.count === 1 || group.steps.some((item) => nextSteps[item.id])
         return <div key={step.id} className="repro-record-entry">
           <button type="button" className="repro-repeat-toggle" hidden={group.count === 1 || group.steps[0].id !== step.id}
             aria-expanded={open} aria-controls={group.steps.map((item) => `repro-step-content-${item.id}`).join(' ')}

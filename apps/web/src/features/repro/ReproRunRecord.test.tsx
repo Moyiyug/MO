@@ -14,6 +14,38 @@ function record(run: ReproRun = base) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
+it('makes singleton members reachable after an explicitly collapsed group splits without discarding readers or group choice', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('saved stderr\n')))
+  const client = new QueryClient()
+  const first = step('early', 1)
+  const second = step('late', 2)
+  const renderRecord = (steps: ReproStep[]) => <QueryClientProvider client={client}><ReproRunRecord run={{ ...base, steps }} onReveal={vi.fn()}>log</ReproRunRecord></QueryClientProvider>
+  const view = render(renderRecord([first, second]))
+  fireEvent.click(screen.getByText('执行步骤'))
+  const toggle = screen.getByRole('button', { name: /2 次执行/ })
+  fireEvent.click(toggle)
+  const early = document.getElementById('repro-step-early')!
+  const late = document.getElementById('repro-step-late')!
+  fireEvent.click(within(early).getByRole('button', { name: '完整 stderr' }))
+  expect(await screen.findByText('saved stderr')).toBeVisible()
+  const reader = within(early).getByRole('region', { name: 'stderr 完整日志' })
+  fireEvent.click(toggle)
+  expect(early).not.toBeVisible()
+  expect(late).not.toBeVisible()
+  view.rerender(renderRecord([first, { ...second, status: 'failed', verified: false }]))
+  expect(document.getElementById('repro-step-early')).toBe(early)
+  expect(document.getElementById('repro-step-late')).toBe(late)
+  expect(early).toBeVisible()
+  expect(late).toBeVisible()
+  expect(reader).toBeVisible()
+  expect(screen.queryByRole('button', { name: /2 次执行/ })).toBeNull()
+  view.rerender(renderRecord([first, second]))
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(early).not.toBeVisible()
+  fireEvent.click(toggle)
+  expect(reader).toBeVisible()
+})
+
 it('retains a singleton reader and focus when matching steps arrive and complete', async () => {
   vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response('stderr retained\n'))))
   const client = new QueryClient()
