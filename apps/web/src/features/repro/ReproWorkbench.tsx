@@ -400,12 +400,29 @@ export function ReproWorkbench({ runId }: { runId: string }) {
   const pendingGroups = mine.length + Number(hasQuestions)
   const singlePending = pendingGroups === 1
   const pendingTitle = singlePending ? mine.length ? '需要你的许可' : scaleQuestion ? '确认运行规模' : '补充信息' : undefined
+  function revealCurrentAction(targetId: string) {
+    // Run after selectTab's reading-position restoration. Wait only for the panel's
+    // finite entrance animation before measuring; passive updates never use this path.
+    requestAnimationFrame(() => {
+      const target = document.getElementById(targetId)
+      const panel = target?.closest<HTMLElement>('[role="tabpanel"]')
+      if (!target || panel?.hidden) return
+      target.focus({ preventScroll: true })
+      const animations = panel?.getAnimations?.().filter((animation) => animation.effect?.getTiming().iterations !== Infinity) ?? []
+      void Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))).then(() => {
+        if (!target.isConnected || panel?.hidden) return
+        const scroll = workbench.current?.closest('main')
+        if (!scroll) { target.scrollIntoView?.({ block: 'start', behavior: 'instant' }); return }
+        const navigation = workbench.current?.querySelector('.repro-workbench-navigation')
+        const safeTop = scroll.getBoundingClientRect().top + (navigation?.getBoundingClientRect().height ?? 0) + 16
+        // Immediate placement keeps explicit jumps predictable with reduced motion too.
+        scroll.scrollTop = Math.max(0, scroll.scrollTop + target.getBoundingClientRect().top - safeTop)
+      })
+    })
+  }
   function showCurrentAction() {
     selectTab('overview')
-    requestAnimationFrame(() => {
-      const target = document.getElementById(mine.length ? `repro-permission-${mine[0].id}` : hasQuestions ? 'repro-pending-questions' : 'repro-current-heading')
-      target?.focus({ preventScroll: true })
-    })
+    revealCurrentAction(mine.length ? `repro-permission-${mine[0].id}` : hasQuestions ? 'repro-pending-questions' : 'repro-current-heading')
   }
   return (
     <div ref={workbench} className="repro-wb repro-stage-workbench" data-testid="repro-workbench" data-status={run.status}>
@@ -445,9 +462,9 @@ export function ReproWorkbench({ runId }: { runId: string }) {
           <ReproCurrentAction run={run} pending={Boolean(pendingGroups)} pendingTitle={pendingTitle}>
             {pendingGroups > 1 ? <div className="repro-pending-links" aria-label="当前待处理">
               {mine.length ? <a className="m3-btn m3-btn--tonal" href={`#repro-permission-${mine[0].id}`}
-                onClick={(event) => { event.preventDefault(); document.getElementById(`repro-permission-${mine[0].id}`)?.focus({ preventScroll: true }) }}>查看待处理许可{mine.length > 1 ? `（${mine.length}）` : ''}</a> : null}
+                onClick={(event) => { event.preventDefault(); revealCurrentAction(`repro-permission-${mine[0].id}`) }}>查看待处理许可{mine.length > 1 ? `（${mine.length}）` : ''}</a> : null}
               {hasQuestions ? <a className="m3-btn m3-btn--tonal" href="#repro-pending-questions"
-                onClick={(event) => { event.preventDefault(); document.getElementById('repro-pending-questions')?.focus({ preventScroll: true }) }}>{scaleQuestion ? '确认运行规模' : '补充信息'}</a> : null}
+                onClick={(event) => { event.preventDefault(); revealCurrentAction('repro-pending-questions') }}>{scaleQuestion ? '确认运行规模' : '补充信息'}</a> : null}
             </div> : null}
             {decision.feedback}
       {mine.map((a) => (

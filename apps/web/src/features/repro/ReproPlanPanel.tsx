@@ -8,6 +8,7 @@ import { ExperimentReviewPanel } from '@/components/ExperimentReviewPanel'
 
 import { commandSummary, fmtDuration, REPRO_ACTION_ERROR } from './reproView'
 import { ReproDesignEditor } from './ReproDesignEditor'
+import { useReproHistoryHref } from './reproHistoryNavigation'
 
 const GPU_SUPPORT = {
   cpu_supported: '文档明确支持 CPU', gpu_required: '文档明确要求 GPU',
@@ -19,6 +20,7 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
   onRevised?: (next: ReproRun) => void
   onRefresh?: () => Promise<unknown>
 }) {
+  const reproHistoryHref = useReproHistoryHref()
   const approve = useApproveReproPlan()
   const execute = useExecuteRepro()
   const revise = useReviseReproEnvironment()
@@ -112,8 +114,8 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
           {plan.recovery.previous_requests != null ? ` · ${plan.recovery.previous_requests} 次模型请求` : ''}
           {plan.recovery.previous_cost_usd != null ? ` · 估算 $${plan.recovery.previous_cost_usd.toFixed(4)}` : ''}</p>
       </div> : null}
-      {plan.previous_run_id ? <Link className="text-m3-primary" to={routePaths.repro.run(plan.previous_run_id)}>查看上一尝试</Link> : null}
-      {run.recovery_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.recovery_candidate_id)}>查看恢复尝试</Link> : null}
+      {plan.previous_run_id ? <Link className="text-m3-primary" to={routePaths.repro.run(plan.previous_run_id)} state={{ reproHistoryHref }}>查看上一尝试</Link> : null}
+      {run.recovery_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.recovery_candidate_id)} state={{ reproHistoryHref }}>查看恢复尝试</Link> : null}
       {run.status === 'interrupted' ? <p role="status">运行已中断；历史证据仍可查看。未确认完成的命令不会自动重跑。</p> : null}
       </section>
       </div>
@@ -140,7 +142,7 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
       ) : null}
       {canDesign && !editing ? <button type="button" className="m3-btn m3-btn--tonal" onClick={() => setEditing(true)}>修订实验条件</button> : null}
       {editing ? <ReproDesignEditor run={run} onRefresh={onRefresh} /> : null}
-      {run.revision_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.revision_candidate_id)}>查看设计修订尝试</Link> : null}
+      {run.revision_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.revision_candidate_id)} state={{ reproHistoryHref }}>查看设计修订尝试</Link> : null}
       {error ? <p role="alert" className="repro-err">
         {(error instanceof MOError && REPRO_ACTION_ERROR[error.errorCode]) ||
           (conflict ? '计划版本或运行状态已变化。请载入当前计划并重新核对。' : '操作未完成，请刷新计划核对状态后重试。')}

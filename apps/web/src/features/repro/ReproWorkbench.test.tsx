@@ -34,6 +34,37 @@ import { useApprovalDecisionUi } from '@/stores/approvalDecisionUiStore'
 
 beforeEach(() => useApprovalDecisionUi.setState(useApprovalDecisionUi.getInitialState()))
 
+it.each(['current', 'multi'])('reveals the safe %s decision below sticky navigation without changing ordinary tab restoration', async (kind) => {
+  const original = state.run
+  state.run = { ...original, status: 'needs_user', readonly: false, pending_questions: [{ id: 'reveal', kind: 'text', topic: 'other', question: '补充运行条件', options: [] }] } as unknown as typeof original
+  if (kind === 'multi') state.approvals.mockReturnValue({ data: [{ id: 'long-permission', tool: 'bash', kind: 'tool', detail: {} }] })
+  try {
+    const view = render(<MemoryRouter><main><ReproWorkbench runId="r1" /></main></MemoryRouter>)
+    const main = view.container.querySelector('main')!
+    const nav = view.container.querySelector('.repro-workbench-navigation')!
+    const question = document.getElementById('repro-pending-questions')!
+    vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+    vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 140, height: 140 } as DOMRect)
+    const questionOffset = kind === 'current' ? 320 : 1300
+    vi.spyOn(question, 'getBoundingClientRect').mockImplementation(() => ({ top: questionOffset - main.scrollTop } as DOMRect))
+    if (kind === 'current') {
+      main.scrollTop = 1100
+      fireEvent.click(screen.getByRole('tab', { name: '运行记录' }))
+      await waitFor(() => expect(main.scrollTop).toBe(0))
+      fireEvent.click(screen.getByRole('tab', { name: '概览' }))
+      await waitFor(() => expect(main.scrollTop).toBe(1100))
+      fireEvent.click(screen.getByRole('tab', { name: '运行记录' }))
+      await waitFor(() => expect(main.scrollTop).toBe(0))
+      fireEvent.click(screen.getByRole('button', { name: '查看当前操作' }))
+    } else fireEvent.click(screen.getByRole('link', { name: '补充信息' }))
+    await waitFor(() => {
+      expect(question).toHaveFocus()
+      expect(question.getBoundingClientRect().top).toBeGreaterThanOrEqual(140)
+      expect(question.getBoundingClientRect().top).toBeLessThan(300)
+    })
+  } finally { state.run = original; state.approvals.mockReturnValue({}); vi.restoreAllMocks() }
+})
+
 it.each(['pending', 'preparing', 'awaiting_approval', 'approved', 'running', 'needs_user', 'blocked', 'failed', 'interrupted', 'stale', 'done'])('selects the first reading panel from %s and preserves later choices', (status) => {
   const original = state.run
   state.run = { ...original, status, readonly: false }

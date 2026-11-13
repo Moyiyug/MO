@@ -1,4 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render as renderUi, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { Link, MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { MOError } from '@/api/client'
@@ -17,12 +19,36 @@ vi.mock('@/api/repro', () => ({
 }))
 
 import { ReproPlanPanel } from './ReproPlanPanel'
+import { useReproHistoryHref } from './reproHistoryNavigation'
 vi.mock('./ReproDesignEditor', () => ({ ReproDesignEditor: () => <p>设计字段编辑器</p> }))
 
 const run = {
   id: 'r1', status: 'awaiting_approval', mode: 'reproduce',
   plan: { version: 1, hash: 'reviewed-hash', target: null, authorization: {}, blockers: [] },
 } as unknown as ReproRun
+
+const render = (ui: ReactNode) => renderUi(ui, { wrapper: MemoryRouter })
+
+function RelatedAttemptReturn() {
+  const location = useLocation()
+  const href = useReproHistoryHref()
+  return <><output data-testid="related-location">{location.pathname}{location.search}</output><Link to={href}>返回历史</Link></>
+}
+
+it.each([
+  ['查看上一尝试', 'prior'], ['查看恢复尝试', 'recovery'], ['查看设计修订尝试', 'design'],
+])('preserves the exact history context through %s and its return', (label, id) => {
+  const history = '/repro?view=history&q=sample&status=blocked&cursor=older'
+  renderUi(<MemoryRouter initialEntries={[{ pathname: '/repro/current', state: { reproHistoryHref: history } }]}>
+    <ReproPlanPanel run={{ ...run, plan: { ...run.plan!, previous_run_id: 'prior' }, recovery_candidate_id: 'recovery', revision_candidate_id: 'design' }} />
+    <RelatedAttemptReturn />
+  </MemoryRouter>)
+  fireEvent.click(screen.getByRole('link', { name: label }))
+  expect(screen.getByTestId('related-location')).toHaveTextContent(`/repro/${id}`)
+  expect(screen.getByRole('link', { name: '返回历史' })).toHaveAttribute('href', history)
+  fireEvent.click(screen.getByRole('link', { name: '返回历史' }))
+  expect(screen.getByTestId('related-location')).toHaveTextContent(history)
+})
 
 beforeEach(() => { approve.mockClear(); execute.mockClear(); revise.mockClear(); approvalError = undefined })
 
