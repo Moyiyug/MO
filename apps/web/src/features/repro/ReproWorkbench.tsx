@@ -7,7 +7,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { MOError } from '@/api/client'
 import { useKernelApprovals } from '@/api/kernel'
 import {
-  ACTIVE, reproBundleUrl, reproLogUrl, type ReproRun, type ReproStep, useAnswerRepro, useCancelRepro, useContinueRepro, useReproRun,
+  ACTIVE, getReproRequestReceipt, reproBundleUrl, reproLogUrl, type ReproRun, type ReproStep, useAnswerRepro, useCancelRepro, useContinueRepro, useReproRun,
 } from '@/api/repro'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { ActionFeedback } from '@/components/common/ActionFeedback'
@@ -206,7 +206,7 @@ function SidePane({ run, decision, mine }: {
           <KernelApprovalCard approval={a} busy={decision.isBusy(a.id)} onAnswer={(outcome) => decision.submit(a.id, outcome)} />
         </section>
       ))}
-      {!run.readonly && run.pending_questions.length ? (
+      {(run.allowed_actions ? run.allowed_actions.includes('answer') : !run.readonly) && run.pending_questions.length ? (
         <section id="repro-pending-questions" tabIndex={-1} className="repro-panel repro-panel--ask">
           <h3>{run.pending_questions.some((question) => question.kind === 'scale') ? '等待你确认运行规模' : `等待补充信息（第 ${run.question_rounds} 轮）`}</h3>
           <QuestionForm
@@ -311,8 +311,9 @@ export function ReproWorkbench({ runId }: { runId: string }) {
   const cancel = useCancelRepro()
   const [text, setText] = useState('')
   const draftRevision = useRef(0)
+  const submittedRequest = useRef<{ id: string; text: string; client_request_id: string; revision: number; recovering: boolean } | null>(null)
   const composing = useRef(false)
-  const [continuationIssue, setContinuationIssue] = useState<{ message: string; submittedRounds?: number; recovering: boolean; checked?: boolean }>()
+  const [continuationIssue, setContinuationIssue] = useState<{ message: string; submittedRounds?: number; recovering: boolean; checked?: boolean; requestId?: string }>()
   const [checkingContinuation, setCheckingContinuation] = useState(false)
   const [clock, setClock] = useState(Date.now)
   useEffect(() => {
@@ -335,30 +336,40 @@ export function ReproWorkbench({ runId }: { runId: string }) {
       action={<Button variant="outline" onClick={() => void q.refetch()}>重新读取</Button>} />
   </div>
   const running = ACTIVE.includes(run.status)
-  const canContinue = !running && !run.readonly && !run.pending_questions.some((question) => question.blocking !== false) && !['awaiting_approval', 'approved', 'interrupted'].includes(run.status)
+  const canContinue = run.allowed_actions ? run.allowed_actions.includes('continue') : !running && !run.readonly && !run.pending_questions.some((question) => question.blocking !== false) && !['awaiting_approval', 'approved', 'interrupted'].includes(run.status)
   const elapsed = roundTime(run, clock, q.dataUpdatedAt)
   const mustCheckContinuation = continuationIssue?.submittedRounds !== undefined && !continuationIssue.checked
 
-  function submitContinuation(current: ReproRun, input: string, recovering = false) {
+  function submitContinuation(current: ReproRun, input: string, recovering = false, retryOriginal = false) {
     if (cont.isPending || checkingContinuation || mustCheckContinuation) return
-    const submittedRevision = draftRevision.current
+    if (continuationIssue?.requestId && !retryOriginal) return
+    const modern = current.allowed_actions !== undefined
+    const request = retryOriginal ? submittedRequest.current : modern ? {
+      id: current.id, text: input, client_request_id: crypto.randomUUID(), revision: draftRevision.current, recovering,
+    } : null
+    if (request) submittedRequest.current = request
+    const submittedRevision = request?.revision ?? draftRevision.current
     setContinuationIssue(undefined)
     const unknown = () => setContinuationIssue({
       message: '结果待核对，暂时无法确认请求是否已接收。',
       submittedRounds: current.rounds ?? 0,
       recovering,
+      requestId: request?.client_request_id,
     })
-    cont.mutate({ id: current.id, input }, {
+    cont.mutate({ id: current.id, input: request ? { text: request.text, client_request_id: request.client_request_id } : input }, {
       onSuccess(next) {
-        if (!next?.id || (!recovering && next.id !== current.id)) {
+        if (!next?.id || (!recovering && next.id !== current.id) || (request && (
+          next.request_receipt?.request_id !== request.client_request_id || next.request_receipt?.source_run_id !== current.id))) {
           unknown()
           return
         }
         if (recovering) navigate(routePaths.repro.run(next.id))
         else if (draftRevision.current === submittedRevision) setText('')
+        submittedRequest.current = null
+        setContinuationIssue(undefined)
       },
       onError(error) {
-        if (!(error instanceof MOError) || error.status === 0 || error.status === 504) {
+        if (request || !(error instanceof MOError) || error.status === 0 || error.status === 504) {
           unknown()
           return
         }
@@ -375,6 +386,25 @@ export function ReproWorkbench({ runId }: { runId: string }) {
     if (!continuationIssue || checkingContinuation) return
     setCheckingContinuation(true)
     try {
+      if (continuationIssue.requestId && submittedRequest.current) {
+        const original = submittedRequest.current
+        const result = await getReproRequestReceipt(original.id, original.client_request_id)
+        if (result.receipt) {
+          if (result.receipt.action !== 'continue' || result.receipt.source_run_id !== original.id || result.receipt.request_id !== original.client_request_id) {
+            throw new Error('unconfirmed receipt')
+          }
+          if (original.recovering) navigate(routePaths.repro.run(result.receipt.run_id))
+          else if (draftRevision.current === original.revision) setText('')
+          submittedRequest.current = null
+          setContinuationIssue(undefined)
+          void q.refetch()
+          return
+        }
+        await q.refetch({ throwOnError: true })
+        setContinuationIssue({ ...continuationIssue, checked: true,
+          message: '尚未查到接收记录。可重试原请求；当前新修改会保留。' })
+        return
+      }
       const { data } = await q.refetch({ throwOnError: true })
       if (!data) return
       const changed = continuationIssue.recovering
@@ -394,7 +424,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
     }
   }
 
-  const hasQuestions = !run.readonly && run.pending_questions.length > 0
+  const hasQuestions = (run.allowed_actions ? run.allowed_actions.includes('answer') : !run.readonly) && run.pending_questions.length > 0
   const scaleQuestion = run.pending_questions.some((question) => question.kind === 'scale')
   return (
     <div className="repro-wb" data-testid="repro-workbench" data-status={run.status}>
@@ -407,7 +437,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
           <span className="repro-muted" data-testid="repro-cost" title="模型费用（估算）">¥{(run.cost_cny ?? 0).toFixed(3)}</span>
           {run.usage?.cache_hit_rate != null ? <span className="repro-muted" title="前缀缓存命中率">缓存 {Math.round(run.usage.cache_hit_rate * 100)}%</span> : null}
           {run.report_md ? <a className="m3-btn m3-btn--outlined" href={reproBundleUrl(run.id)} download>下载复现资料包</a> : null}
-          {running ? (
+          {(run.allowed_actions ? run.allowed_actions.includes('cancel') : running) ? (
             <button type="button" className="m3-btn m3-btn--outlined" onClick={() => cancel.mutate({ id: run.id, input: null })}>
               <Square aria-hidden className="size-4" />停止
             </button>
@@ -434,7 +464,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
           <ReproPlanPanel run={run} onRevised={(next) => navigate(routePaths.repro.run(next.id))}
             onRefresh={() => q.refetch({ throwOnError: true })} />
           {run.readonly ? <p className="m-4 text-sm text-m3-on-surface-variant" role="status">历史报告可读；不自动恢复旧进程或重跑命令。</p> : null}
-          {run.recoverable ? <div className="m-4 space-y-2">
+          {run.recoverable && (run.allowed_actions === undefined || run.allowed_actions.includes('continue')) ? <div className="m-4 space-y-2">
             <p className="text-sm text-m3-on-surface-variant">服务确认此尝试尚未执行任何仓库命令。可创建新尝试，核对后再开始执行。</p>
             <button className="m3-btn m3-btn--tonal" disabled={cont.isPending || mustCheckContinuation || checkingContinuation}
               onClick={() => submitContinuation(run, '', true)}>创建安全的新尝试</button>
@@ -469,7 +499,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
                 aria-label="继续指示"
               />
               <button type="submit" className="m3-btn m3-btn--tonal"
-                disabled={!canContinue || !text.trim() || cont.isPending || mustCheckContinuation || checkingContinuation}>
+                disabled={!canContinue || !text.trim() || cont.isPending || !!continuationIssue?.requestId || mustCheckContinuation || checkingContinuation}>
                 {cont.isPending ? '正在提交…' : '继续'}
               </button>
             </form>
@@ -478,6 +508,8 @@ export function ReproWorkbench({ runId }: { runId: string }) {
             <p className="repro-err" role="alert">{continuationIssue.message}</p>
             {mustCheckContinuation ? <button type="button" className="m3-btn m3-btn--outlined" disabled={checkingContinuation}
               onClick={() => void checkContinuation()}>{checkingContinuation ? '正在核对…' : '核对运行状态'}</button> : null}
+            {continuationIssue.requestId && continuationIssue.checked ? <button type="button" className="m3-btn m3-btn--outlined"
+              disabled={cont.isPending || checkingContinuation} onClick={() => submitContinuation(run, '', continuationIssue.recovering, true)}>重试原请求</button> : null}
           </div> : null}
           {cancel.error ? <p className="repro-err" role="alert">停止请求未确认，请核对运行状态。</p> : null}
         </section>

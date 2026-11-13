@@ -128,3 +128,13 @@ class ReproCheckpointTable(SQLModel, table=True):
     owner: str | None = None
     heartbeat: float | None = None
     checkpoint: str = "created"
+
+
+class ReproRequestTable(SQLModel, table=True):
+    """Acceptance is committed together with the claimed round or inserted attempt."""
+
+    __tablename__ = "repro_requests"
+    source_run_id: str = Field(primary_key=True, foreign_key="repro_runs.id")
+    request_id: str = Field(primary_key=True)
+    input_hash: str
+    receipt: dict = Field(sa_column=Column(JSON, nullable=False))

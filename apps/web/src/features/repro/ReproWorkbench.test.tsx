@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
-const state = vi.hoisted(() => ({ continueAction: vi.fn(), decide: vi.fn(), refetch: vi.fn(), approvals: vi.fn(() => ({})), runError: undefined as Error | undefined, run: {
+const state = vi.hoisted(() => ({ receipt: vi.fn(), continueAction: vi.fn(), decide: vi.fn(), refetch: vi.fn(), approvals: vi.fn(() => ({})), runError: undefined as Error | undefined, run: {
   id: 'r1', project_id: 'p1', title: '保存的示例', repo_url: 'source:s1', paper_ref: null,
   status: 'done', stage: 'report', mode: 'reproduce', readonly: true, pending_questions: [],
   verdict: 'reproduced', verification: { target_verified: true, kind: 'readme_example' },
@@ -15,6 +15,7 @@ vi.mock('@/api/repro', () => ({
   ACTIVE: ['pending', 'preparing', 'running'], useReproRun: () => ({ data: state.runError ? undefined : state.run, error: state.runError, refetch: state.refetch }),
   useAnswerRepro: () => ({}), useCancelRepro: () => ({}), useContinueRepro: () => ({ mutate: state.continueAction }),
   reproBundleUrl: () => '/bundle', reproLogUrl: () => '/log',
+  getReproRequestReceipt: state.receipt,
 }))
 vi.mock('@/api/kernel', () => ({
   useAnswerKernelApproval: () => ({
@@ -32,6 +33,30 @@ import { KernelApprovalDialog } from '@/features/kernel/KernelApprovalDialog'
 import { useApprovalDecisionUi } from '@/stores/approvalDecisionUiStore'
 
 beforeEach(() => useApprovalDecisionUi.setState(useApprovalDecisionUi.getInitialState()))
+
+it('reconciles a continuation receipt before retrying its immutable body', async () => {
+  const original = state.run
+  state.run = { ...original, readonly: false, allowed_actions: ['continue'] } as typeof original
+  state.receipt.mockResolvedValue({ receipt: null })
+  state.refetch.mockResolvedValue({ data: state.run })
+  try {
+    render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    fireEvent.change(screen.getByLabelText('继续指示'), { target: { value: '原始请求' } })
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    const submitted = state.continueAction.mock.lastCall?.[0]
+    expect(submitted.input.client_request_id).toBeTruthy()
+    act(() => state.continueAction.mock.lastCall?.[1].onError(new MOError(0, 'timeout', 'private')))
+    fireEvent.change(screen.getByLabelText('继续指示'), { target: { value: '新的草稿' } })
+    fireEvent.click(screen.getByRole('button', { name: '核对运行状态' }))
+    fireEvent.click(await screen.findByRole('button', { name: '重试原请求' }))
+    expect(state.receipt).toHaveBeenCalledWith('r1', submitted.input.client_request_id)
+    expect(state.continueAction.mock.lastCall?.[0]).toEqual(submitted)
+    act(() => state.continueAction.mock.lastCall?.[1].onSuccess({ ...state.run, request_receipt: {
+      request_id: submitted.input.client_request_id, action: 'continue', source_run_id: 'r1', run_id: 'r1', round: 1,
+    } }))
+    expect(screen.getByLabelText('继续指示')).toHaveValue('新的草稿')
+  } finally { state.run = original; state.continueAction.mockClear(); state.receipt.mockReset() }
+})
 
 it.each([0, 409])('keeps permission status %s locked when the dialog takes over from the workbench', async (status) => {
   const originalRun = state.run

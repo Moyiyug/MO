@@ -17,6 +17,7 @@ vi.mock('@/api/repro', () => ({
 }))
 
 import { ReproPlanPanel } from './ReproPlanPanel'
+vi.mock('./ReproDesignEditor', () => ({ ReproDesignEditor: () => <p>设计字段编辑器</p> }))
 
 const run = {
   id: 'r1', status: 'awaiting_approval', mode: 'reproduce',
@@ -66,6 +67,19 @@ it('offers explicit execution only after server approval', () => {
   fireEvent.click(screen.getByRole('button', { name: '开始执行' }))
   expect(execute).toHaveBeenCalledWith({ id: 'r1', input: { plan_version: 1, plan_hash: 'reviewed-hash' } })
   expect(approve).not.toHaveBeenCalled()
+})
+
+it('uses the explicit server action subset and exposes a real design editor', () => {
+  render(<ReproPlanPanel run={{ ...run, allowed_actions: ['revise_design'] }} />)
+  expect(screen.queryByRole('button', { name: '批准此计划' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '修订实验条件' }))
+  expect(screen.getByText('设计字段编辑器')).toBeTruthy()
+})
+
+it('ignores unknown action ids without granting legacy approvals', () => {
+  render(<ReproPlanPanel run={{ ...run, allowed_actions: ['future_action' as never] }} />)
+  expect(screen.queryByRole('button', { name: '批准此计划' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '修订实验条件' })).toBeNull()
 })
 
 it('keeps historical and blocked plans read only', () => {

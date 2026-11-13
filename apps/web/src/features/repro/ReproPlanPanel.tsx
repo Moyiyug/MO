@@ -7,6 +7,7 @@ import { routePaths } from '@/app/routePaths'
 import { ExperimentReviewPanel } from '@/components/ExperimentReviewPanel'
 
 import { commandSummary, fmtDuration, REPRO_ACTION_ERROR } from './reproView'
+import { ReproDesignEditor } from './ReproDesignEditor'
 
 const GPU_SUPPORT = {
   cpu_supported: '文档明确支持 CPU', gpu_required: '文档明确要求 GPU',
@@ -23,6 +24,7 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
   const revise = useReviseReproEnvironment()
   const recover = useRecoverRepro()
   const [refresh, setRefresh] = useState<{ error: unknown; phase: 'checking' | 'checked' | 'failed' }>()
+  const [editing, setEditing] = useState(false)
   const plan = run.plan
   if (!plan) return null
   const decision = { id: run.id, input: { plan_version: plan.version, plan_hash: plan.hash } }
@@ -34,6 +36,9 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
   const checked = refresh?.error === error && refresh?.phase === 'checked'
   const checking = refresh?.phase === 'checking'
   const conflictPending = conflict && !checked
+  const allowed = (action: NonNullable<ReproRun['allowed_actions']>[number], legacy: boolean) =>
+    run.allowed_actions ? run.allowed_actions.includes(action) : legacy
+  const canDesign = allowed('revise_design', false)
 
   async function checkPlan() {
     if (!onRefresh) return
@@ -78,7 +83,7 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
       <p className="repro-muted">批准后仍需点击开始执行。额外命令、依赖安装和资源下载按需单独请求许可。</p>
       {plan.blockers?.length ? <ul className="text-m3-error list-disc pl-5">{plan.blockers.map((b) => <li key={b}>{b}</li>)}</ul> : null}
       {designBlocksApproval || review?.status === 'needs_information' ? (
-        <p className="repro-muted">请先核对实验条件与来源。当前详情无法直接修改实验设计或补齐设计条件。</p>
+        <p className="repro-muted">{canDesign ? '请核对实验条件与来源，通过下方字段修订生成新计划。' : '请先核对实验条件与来源。当前详情无法直接修改实验设计或补齐设计条件。'}</p>
       ) : null}
       {plan.blockers?.length && !run.can_revise_environment && !run.can_recover ? (
         <p className="repro-muted">此计划当前没有可用的环境修订或恢复操作。请核对上述阻断条件。</p>
@@ -95,25 +100,28 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
       {plan.previous_run_id ? <Link className="text-m3-primary" to={routePaths.repro.run(plan.previous_run_id)}>查看上一尝试</Link> : null}
       {run.recovery_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.recovery_candidate_id)}>查看恢复尝试</Link> : null}
       {run.status === 'interrupted' ? <p role="status">运行已中断；历史证据仍可查看。未确认完成的命令不会自动重跑。</p> : null}
-      {!run.readonly && run.status === 'awaiting_approval' ? (
+      {allowed('approve_plan', !run.readonly && run.status === 'awaiting_approval') ? (
         <button className="m3-btn m3-btn--filled" disabled={approve.isPending || !!plan.blockers?.length || designBlocksApproval || conflictPending}
           onClick={() => approve.mutate(decision)}>批准此计划</button>
       ) : null}
-      {!run.readonly && run.status === 'approved' ? (
+      {allowed('execute', !run.readonly && run.status === 'approved') ? (
         <button className="m3-btn m3-btn--filled" disabled={execute.isPending || conflictPending}
           onClick={() => execute.mutate(decision)}>开始执行</button>
       ) : null}
-      {run.can_revise_environment ? (
+      {allowed('revise_environment', !!run.can_revise_environment) ? (
         <div className="space-y-2">
           <p className="repro-muted">工作区已有虚拟环境。可以基于它生成新版计划，重新批准后再执行；本次记录会保留。</p>
           <button className="m3-btn m3-btn--tonal" disabled={revise.isPending || conflictPending}
             onClick={() => revise.mutate(decision, { onSuccess: onRevised })}>使用工作区环境生成新版计划</button>
         </div>
       ) : null}
-      {run.can_recover ? (
+      {allowed('recover', !!run.can_recover) ? (
         <button className="m3-btn m3-btn--tonal" disabled={recover.isPending || conflictPending}
           onClick={() => recover.mutate(decision, { onSuccess: onRevised })}>生成恢复计划</button>
       ) : null}
+      {canDesign && !editing ? <button type="button" className="m3-btn m3-btn--tonal" onClick={() => setEditing(true)}>修订实验条件</button> : null}
+      {editing ? <ReproDesignEditor run={run} onRefresh={onRefresh} /> : null}
+      {run.revision_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.revision_candidate_id)}>查看设计修订尝试</Link> : null}
       {error ? <p role="alert" className="repro-err">
         {(error instanceof MOError && REPRO_ACTION_ERROR[error.errorCode]) ||
           (conflict ? '计划版本或运行状态已变化。请载入当前计划并重新核对。' : '操作未完成，请刷新计划核对状态后重试。')}

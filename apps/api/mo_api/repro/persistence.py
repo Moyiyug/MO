@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import func, or_, update
+from sqlalchemy.orm import defer
 from sqlmodel import Session, select
 
 from ..kernel.tools.schema import ToolError
@@ -217,7 +218,7 @@ def heartbeat(run_id: str, owner: str, checkpoint: str | None = None) -> bool:
         return changed == 1
 
 
-def recover_unstarted(run, prior_id: str) -> bool:
+def recover_unstarted(run, prior_id: str, *, request_id: str | None = None, input_hash: str | None = None) -> bool:
     """Fence off an expired claimant before creating a fresh, already approved attempt."""
     with Session(db.get_engine()) as session:
         changed = session.execute(
@@ -236,6 +237,9 @@ def recover_unstarted(run, prior_id: str) -> bool:
         previous.status = "interrupted"
         previous.finished_at = datetime.now(timezone.utc)
         _insert_attempt(session, run, reuse_workspace=bool(run.plan["environment"].get("workspace_venv")))
+        if request_id:
+            from .requests import _save
+            _save(session, prior_id, request_id, input_hash, run, 'continue')
         session.commit()
         return True
 
@@ -354,16 +358,16 @@ class HistoricalRun:
         }}
 
 
-def _legacy(session: Session, row: ReproRunTable, project: ReproProjectTable) -> dict:
+def _legacy(session: Session, row: ReproRunTable, project: ReproProjectTable, *, summary_only: bool = False) -> dict:
     try:
         meta = json.loads(row.summary) if row.summary else {}
         if not isinstance(meta, dict):
             meta = {}
     except ValueError:
         meta = {}
-    steps = session.exec(select(ReproStepTable).where(ReproStepTable.run_id == row.id)
+    steps = [] if summary_only else session.exec(select(ReproStepTable).where(ReproStepTable.run_id == row.id)
                          .order_by(ReproStepTable.seq)).all()
-    artifacts = session.exec(select(ReproArtifactTable).where(ReproArtifactTable.run_id == row.id)).all()
+    artifacts = [] if summary_only else session.exec(select(ReproArtifactTable).where(ReproArtifactTable.run_id == row.id)).all()
     return scrub({
         **meta, "id": row.id, "project_id": project.id, "title": project.title,
         "repo_url": project.repo_url, "paper_ref": project.paper_ref, "status": row.status,
@@ -379,8 +383,8 @@ def _legacy(session: Session, row: ReproRunTable, project: ReproProjectTable) ->
     })
 
 
-def _historical(session: Session, row, project, checkpoint) -> HistoricalRun:
-    snapshot = dict(checkpoint.snapshot) if checkpoint else _legacy(session, row, project)
+def _historical(session: Session, row, project, checkpoint, *, summary_only: bool = False) -> HistoricalRun:
+    snapshot = dict(checkpoint.snapshot) if checkpoint else _legacy(session, row, project, summary_only=summary_only)
     status = row.status
     if status in ACTIVE:
         if checkpoint is None or not checkpoint.heartbeat or checkpoint.heartbeat < time.time() - LEASE_SECONDS:
@@ -389,10 +393,13 @@ def _historical(session: Session, row, project, checkpoint) -> HistoricalRun:
     execution_policy = snapshot.pop("_execution_policy", {})
     policy_supported = _supports_execution_policy(execution_policy)
     readonly = not policy_supported or status not in {"awaiting_approval", "approved"}
+    readonly = readonly or bool(checkpoint and checkpoint.checkpoint in RETIRED_CHECKPOINTS)
     recoverable = bool(policy_supported and status == "interrupted" and checkpoint and checkpoint.checkpoint == "claimed"
                        and snapshot.get("plan"))
     snapshot.update(status=status, readonly=readonly, attempt=row.attempt, recoverable=recoverable,
                     can_revise_environment=False, timer_running=False)
+    if checkpoint and checkpoint.checkpoint == 'superseded' and (checkpoint.owner or '').startswith('revision:'):
+        snapshot['revision_candidate_id'] = checkpoint.owner.removeprefix('revision:')
     snapshot["can_recover"] = bool(policy_supported and snapshot.get("plan") and status in RECOVERY_STATES
                                    and not snapshot.get("superseded_by") and not snapshot.get("recovery_candidate_id")
                                    and (checkpoint is not None and checkpoint.checkpoint != "recovered"))
@@ -405,7 +412,7 @@ def _historical(session: Session, row, project, checkpoint) -> HistoricalRun:
     if workspace_attempt > 1 and workspace is not None:
         workspace = workspace.parent / f"repro-{project.id}-{workspace_attempt}"
     return HistoricalRun(snapshot, workspace, checkpoint.checkpoint if checkpoint else "legacy",
-                         list(checkpoint.reports) if checkpoint else [], workspace_attempt, execution_policy)
+                         list(checkpoint.reports) if checkpoint and not summary_only else [], workspace_attempt, execution_policy)
 
 
 def _query():
@@ -420,7 +427,8 @@ def get(run_id: str) -> HistoricalRun | None:
         return _historical(session, *row) if row else None
 
 
-def list_runs(limit: int = 50) -> list[dict]:
+def list_runs(limit: int | None = None) -> list[dict]:
     with Session(db.get_engine()) as session:
-        rows = session.exec(_query().order_by(ReproRunTable.started_at.desc()).limit(limit))
-        return [_historical(session, *row).to_dict() for row in rows]
+        rows = session.exec(_query().options(defer(ReproCheckpointTable.reports))
+                            .order_by(ReproRunTable.started_at.desc(), ReproRunTable.id.desc()).limit(limit))
+        return [_historical(session, *row, summary_only=True).to_dict() for row in rows]

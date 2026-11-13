@@ -8,6 +8,11 @@ export type ReproStatus =
   | 'pending' | 'preparing' | 'running' | 'needs_user' | 'blocked' | 'done' | 'failed' | 'cancelled' | 'stale'
   | 'awaiting_approval' | 'approved' | 'interrupted'
 
+export type ReproAction = 'approve_plan' | 'execute' | 'revise_design' | 'revise_environment' | 'recover' | 'answer' | 'continue' | 'cancel'
+export interface ReproRequestReceipt {
+  request_id: string; action: 'continue' | 'revise_design'; source_run_id: string; run_id: string; round: number | null
+}
+
 export interface ReproSourcePreview {
   preview_id: string; display_name: string; manifest_hash: string; total_bytes: number
   entry_count?: number; excluded_count?: number; commit?: string | null
@@ -121,6 +126,9 @@ export interface ReproComparisonRow {
 export type ReproTargetMetric = Pick<ReproComparisonRow, 'metric' | 'paper' | 'ours' | 'unit' | 'evidence' | 'within_tol'>
 export interface ReproRun {
   id: string
+  allowed_actions?: ReproAction[]
+  required_inputs?: { action: ReproAction; field: string; reason: string }[]
+  request_receipt?: ReproRequestReceipt
   project_id: string
   title: string
   repo_url: string
@@ -151,6 +159,7 @@ export interface ReproRun {
   recoverable?: boolean
   can_recover?: boolean
   recovery_candidate_id?: string
+  revision_candidate_id?: string
   recovery_state?: ReproRecoveryState | null
   can_revise_environment?: boolean
   plan?: ReproPlan | null
@@ -180,10 +189,19 @@ export const reproKeys = {
 
 export const ACTIVE: ReproStatus[] = ['pending', 'preparing', 'running']
 
-export function useReproRuns() {
+export interface ReproHistoryQuery { limit?: number; cursor?: string; q?: string; status?: ReproStatus }
+export interface ReproHistoryPage {
+  workspace_root_configured: boolean
+  workspace_root?: { configured: string | null; effective: string | null; fallback: boolean; note: string | null }
+  items: ReproRun[]
+  next_cursor?: string | null
+}
+export function useReproRuns(input: ReproHistoryQuery = {}) {
+  const params = new URLSearchParams()
+  Object.entries(input).forEach(([key, value]) => { if (value !== undefined && value !== '') params.set(key, String(value)) })
   return useQuery({
-    queryKey: reproKeys.list(),
-    queryFn: () => api<{ workspace_root_configured: boolean; workspace_root?: { configured: string | null; effective: string | null; fallback: boolean; note: string | null }; items: ReproRun[] }>('/repro/runs'),
+    queryKey: params.size ? [...reproKeys.list(), input] : reproKeys.list(),
+    queryFn: () => api<ReproHistoryPage>(`/repro/runs${params.size ? `?${params}` : ''}`),
     refetchInterval: (q) => (q.state.data?.items.some((r) => ACTIVE.includes(r.status)) ? 3_000 : false),
   })
 }
@@ -238,7 +256,12 @@ export function useAnswerRepro() {
 }
 
 export function useContinueRepro() {
-  return useRunAction<string>((id) => `/repro/runs/${encodeURIComponent(id)}/continue`, (text) => ({ text }))
+  return useRunAction<string | { text: string; client_request_id: string }>((id) => `/repro/runs/${encodeURIComponent(id)}/continue`,
+    (input) => typeof input === 'string' ? { text: input } : input)
+}
+
+export function getReproRequestReceipt(id: string, requestId: string) {
+  return api<{ receipt: ReproRequestReceipt | null }>(`/repro/runs/${encodeURIComponent(id)}/requests/${encodeURIComponent(requestId)}`)
 }
 
 export function useCancelRepro() {
@@ -246,6 +269,10 @@ export function useCancelRepro() {
 }
 
 export interface ReproPlanDecision { plan_version: number; plan_hash: string }
+export interface ReproDesignRevision extends ReproPlanDecision { request_id: string; experiment_design: ExperimentDesign }
+export function useReviseReproDesign() {
+  return useRunAction<ReproDesignRevision>((id) => `/repro/runs/${encodeURIComponent(id)}/plan/revise-design`, (input) => input)
+}
 export function useApproveReproPlan() {
   return useRunAction<ReproPlanDecision>((id) => `/repro/runs/${encodeURIComponent(id)}/plan/approve`, (input) => input)
 }

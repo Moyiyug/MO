@@ -1011,6 +1011,8 @@ class ReproService:
     def approve(self, run_id: str, version: int, plan_hash: str) -> ReproRun:
         run = self._planned_run(run_id, version, plan_hash)
         self._verify_experiment_review(run)
+        if run.plan.get('blockers'):
+            raise ReproError('PLAN_BLOCKED', '计划仍有未解决的环境条件，请先核对阻断项。')
         if run.status == "approved":
             return run
         if not persistence.transition(run_id, "awaiting_approval", "approved", plan_hash):
@@ -1019,11 +1021,73 @@ class ReproService:
         self.runs[run.id] = run
         return run
 
+    def request_receipt(self, run_id: str, request_id: str, input_hash: str | None = None) -> dict | None:
+        from . import requests
+        try:
+            return requests.receipt(run_id, request_id, input_hash)
+        except requests.RequestConflict as exc:
+            raise ReproError('REQUEST_CONFLICT', str(exc)) from exc
+
+    async def revise_design(self, run_id: str, version: int, plan_hash: str,
+                            design: ExperimentDesign, request_id: str):
+        from . import requests
+        value = design.model_dump(mode='json')
+        fingerprint = persistence.canonical_hash(dict(action='revise_design', plan_version=version,
+                                                     plan_hash=plan_hash, experiment_design=value))
+        if accepted := self.request_receipt(run_id, request_id, fingerprint):
+            return self.get(accepted['run_id'])
+        previous = persistence.get(run_id)
+        self._require_compatible_history(previous)
+        if previous is None:
+            raise ReproError('RUN_NOT_FOUND', '没有这个复现运行')
+        data, plan = previous.snapshot, previous.snapshot.get('plan')
+        if (not plan or plan['version'] != version or plan['hash'] != plan_hash
+                or persistence.canonical_hash({k: v for k, v in plan.items() if k != 'hash'}) != plan_hash):
+            raise ReproError('PLAN_MISMATCH', '计划已变更，请重新核对。')
+        if data['status'] not in requests.DESIGN_STATES or previous.checkpoint in persistence.RETIRED_CHECKPOINTS or previous.workspace is None:
+            raise ReproError('RUN_BUSY', '此尝试当前不能修订设计，请核对运行状态。')
+        if workspace_root() is None or previous.workspace.parent != workspace_root():
+            raise ReproError('WORKSPACE_ENV_UNAVAILABLE', '原工作区与当前配置不匹配。')
+        active = self.runs.get(run_id)
+        if active is not None and active.task is not None and not active.task.done():
+            raise ReproError('RUN_BUSY', '本轮正在收尾，请稍后修订。')
+        if persistence.scrub(value) != value:
+            raise ReproError('BAD_EXPERIMENT_DESIGN', '请移除实验条件中的凭据或敏感参数。')
+        source_store = self.sources()
+        source = await asyncio.to_thread(source_store.verify_snapshot, plan['source_id'])
+        if source['manifest_hash'] != plan['source_manifest_hash']:
+            raise ReproError('SOURCE_CHANGED', '来源已变化，请重新导入。')
+        body = {k: v for k, v in plan.items() if k != 'hash'}
+        body.update(version=version + 1, previous_run_id=run_id, previous_plan_hash=plan_hash)
+        await asyncio.to_thread(bind_experiment_design, body, source, design, source_store=source_store)
+        draft = self._restore_planned(previous)
+        draft.id, draft.started = uuid.uuid4().hex[:12], _now()
+        draft.status, draft.checkpoint = 'awaiting_approval', 'created'
+        draft.execution_policy = {}
+        reuse_workspace = bool(plan['environment'].get('workspace_venv'))
+        if reuse_workspace and (not self._approved_source_intact(draft) or not self._approved_environment_intact(draft)):
+            raise ReproError('WORKSPACE_ENV_UNAVAILABLE', '已审阅的工作区来源或环境发生变化，请先生成恢复计划。')
+        body['recovery'] = self._recovery_context(data, '实验条件已重新检查，新计划等待重新批准。', reuse_workspace=reuse_workspace)
+        draft.plan = {**body, 'hash': persistence.canonical_hash(body)}
+        try:
+            accepted = requests.revise_design(previous, draft, request_id, fingerprint, reuse_workspace=reuse_workspace)
+        except requests.RequestConflict as exc:
+            raise ReproError('REQUEST_CONFLICT', str(exc)) from exc
+        if accepted is None:
+            raise ReproError('RUN_BUSY', '无法确认独占执行权，当前尝试不能修订。')
+        if accepted['run_id'] == draft.id:
+            self.runs.pop(run_id, None)
+            self.runs[draft.id] = draft
+            return draft
+        return self.get(accepted['run_id'])
+
     async def execute(self, run_id: str, version: int, plan_hash: str, *, provider=None, limits=None, store=None) -> ReproRun:
         run = self._planned_run(run_id, version, plan_hash)
         if run.status != "approved":
             raise ReproError("PLAN_NOT_APPROVED", "请先批准此计划")
         await asyncio.to_thread(self._verify_experiment_review, run)
+        if run.plan.get('blockers'):
+            raise ReproError('PLAN_BLOCKED', '计划仍有未解决的环境条件，请先核对阻断项。')
         owner = uuid.uuid4().hex
         if not persistence.transition(run_id, "approved", "preparing", plan_hash, owner=owner):
             raise ReproError("RUN_BUSY", "此计划已开始执行")
@@ -1667,9 +1731,14 @@ class ReproService:
         self._start_round(run, "\n".join(lines), claimed=claimed)
         return run
 
-    async def continue_(self, run_id: str, text: str = "") -> ReproRun:
+    async def continue_(self, run_id: str, text: str = "", client_request_id: str | None = None) -> ReproRun:
         from .execution_policy import is_blocking_scale
         from .recovery import is_install_recovery_card
+        from . import requests
+
+        fingerprint = persistence.canonical_hash({'action': 'continue', 'text': text})
+        if client_request_id and (accepted := self.request_receipt(run_id, client_request_id, fingerprint)):
+            return self.get(accepted['run_id'])
 
         run = self.get(run_id)
         self._require_compatible_history(run)
@@ -1682,9 +1751,11 @@ class ReproService:
                 restored.id = uuid.uuid4().hex[:12]
                 restored.status, restored.checkpoint, restored.started = "approved", "approved", _now()
                 restored.note_event("recovered", f"从未启动工具的尝试 {run_id} 重新准备")
-                if persistence.recover_unstarted(restored, run_id):
+                if persistence.recover_unstarted(restored, run_id, request_id=client_request_id, input_hash=fingerprint):
                     self.runs[restored.id] = restored
                     return restored
+                if client_request_id and (accepted := self.request_receipt(run_id, client_request_id, fingerprint)):
+                    return self.get(accepted['run_id'])
             raise ReproError("RECOVERY_UNSAFE", "无法确认上次执行是否完整，历史记录为只读。请新建计划。")
         if run.plan and run.session is None:
             raise ReproError("PLAN_NOT_APPROVED", "请通过计划审批和执行入口启动")
@@ -1700,8 +1771,23 @@ class ReproService:
             raise ReproError("RUN_DONE", "已完成；如需继续请写下补充说明")
         if run.task and not run.task.done():
             raise ReproError("RUN_BUSY", "本轮正在收尾，请稍后再继续")
+        if run.session is None:
+            raise ReproError('RUN_STALE', '当前会话无法续跑，请新建计划。')
         claimed = bool(run.plan)
-        if claimed:
+        if client_request_id:
+            owner = uuid.uuid4().hex
+            try:
+                acceptance = requests.claim_round(run, client_request_id, fingerprint, owner)
+            except requests.RequestConflict as exc:
+                raise ReproError('REQUEST_CONFLICT', str(exc)) from exc
+            if acceptance is None:
+                raise ReproError('RUN_BUSY', '无法取得此轮执行权，请核对请求状态。')
+            accepted, is_new = acceptance
+            if not is_new:
+                return self.get(accepted['run_id'])
+            run.status, run.lease_owner, run.checkpoint = 'running', owner, 'tools_started'
+            claimed = True
+        elif claimed:
             self._claim_round(run)
         for q in run.pending_questions():
             q["answer"], q["answer_display"] = "skip", "用户未回答，直接继续"
@@ -1742,12 +1828,12 @@ class ReproService:
         for run in self.runs.values():
             # A different process may have acted on a plan with no live session here.
             saved = items.get(run.id, {})
-            if (saved.get("recovery_candidate_id") or saved.get("superseded_by") or saved.get("status") == "interrupted"
+            if (saved.get("recovery_candidate_id") or saved.get('revision_candidate_id') or saved.get("superseded_by") or saved.get("status") == "interrupted"
                     or saved.get("error_code") == persistence.EXECUTION_POLICY_UNSUPPORTED):
                 continue
             if not run.plan or run.session is not None or run.task is not None or run.id not in items:
                 items[run.id] = run.to_dict()
-        return sorted(items.values(), key=lambda row: row["started"], reverse=True)
+        return sorted(items.values(), key=lambda row: (row["started"], row['id']), reverse=True)
 
     # ---- db -------------------------------------------------------------------------
     def _db_create(self, run: ReproRun) -> None:
