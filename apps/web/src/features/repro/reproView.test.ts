@@ -5,6 +5,13 @@ import type { ReproQuestion, ReproTimelineItem } from '@/api/repro'
 import { argSummary, buildLog, callError, callOutcome, collapseSteps, initialAnswer, stageStates, stepError, stepsByStage } from './reproView'
 
 describe('repro view helpers', () => {
+  it('retains every repeated step and its own observed value', () => {
+    const first = { id: 'early', seq: 1, stage: 'experiment', kind: 'command', command: 'python compare.py', status: 'verified' as const, started: 0, metrics: { recall: 80 } }
+    const second = { ...first, id: 'late', seq: 2, metrics: { recall: 90 } }
+    const groups = collapseSteps([first, second])
+    expect(groups).toHaveLength(1)
+    expect(groups[0].steps).toEqual([first, second])
+  })
   it('folds reasoning and tool calls, keeps final text open', () => {
     const tl: ReproTimelineItem[] = [
       { type: 'stage', stage: 'plan', stage_zh: '读懂仓库', note: '', ts: 1 },

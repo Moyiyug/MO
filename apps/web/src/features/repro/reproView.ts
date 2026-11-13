@@ -39,6 +39,7 @@ export const TOOL_ZH: Record<string, string> = {
 }
 
 export type StageState = 'done' | 'failed' | 'warn' | 'active' | 'todo' | 'skipped'
+export const logLineId = (step: string, stream: string, line: number) => `repro-step-${step}-${stream}-line-${line}`
 
 const COMMAND_STAGES: string[] = ['setup', 'smoke', 'experiment']
 
@@ -119,16 +120,18 @@ export function stepError(step: ReproStep): string {
 }
 
 /** Collapse consecutive steps with the same command and the same outcome/error into one row with a count. */
-export type StepGroup = { step: ReproStep; count: number; error: string }
+export type StepGroup = { step: ReproStep; steps: ReproStep[]; count: number; error: string }
 export function collapseSteps(steps: ReproStep[] = []): StepGroup[] {
   const out: StepGroup[] = []
   for (const st of steps) {
     const error = stepError(st)
     const last = out[out.length - 1]
-    if (last && last.step.command.trim() === st.command.trim() && last.step.status === st.status && last.error === error) {
+    if (last && last.step.command.trim() === st.command.trim() && last.step.stage === st.stage && last.step.cwd === st.cwd
+      && JSON.stringify(last.step.argv) === JSON.stringify(st.argv) && last.step.status === st.status && last.error === error) {
       last.count += 1
       last.step = st
-    } else out.push({ step: st, count: 1, error })
+      last.steps.push(st)
+    } else out.push({ step: st, steps: [st], count: 1, error })
   }
   return out
 }

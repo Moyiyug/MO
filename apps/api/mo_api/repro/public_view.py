@@ -122,9 +122,27 @@ def _tool_result(raw: str) -> str:
     return json.dumps(shown, ensure_ascii=False)
 
 
+def public_approval_detail(detail: dict) -> dict:
+    """Persist only reviewable action properties, never raw arguments or environment values."""
+    shown = {key: public_text(detail[key]) for key in
+             ("command", "cwd", "effect", "url", "path", "purpose", "scope")
+             if isinstance(detail.get(key), str)}
+    if isinstance(detail.get("argv"), list) and all(isinstance(value, str) for value in detail["argv"]):
+        shown["argv"] = _command_args(detail["argv"])
+    if isinstance(detail.get("network"), list):
+        shown["network"] = [public_text(value) for value in detail["network"] if isinstance(value, str)]
+    # Network/write requests carry their object inside args. Preserve only these known properties.
+    if isinstance(detail.get("args"), dict):
+        shown.update({key: public_text(detail["args"][key]) for key in ("url", "path")
+                      if isinstance(detail["args"].get(key), str)})
+    return shown
+
+
 def _timeline_event(event: dict) -> dict:
     view = _safe_strings({key: value for key, value in event.items() if key != "reasoning"},
                          ("note", "reason", "text"))
+    if event.get("type") == "approval" and isinstance(event.get("detail"), dict):
+        view["detail"] = public_approval_detail(event["detail"])
     if "tool_calls" in view:
         view["tool_calls"] = [{"id": call["id"], "name": call["name"], "args": _tool_args(call.get("args") or "")}
                               for call in view["tool_calls"]]

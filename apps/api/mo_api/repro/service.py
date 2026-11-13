@@ -1532,8 +1532,11 @@ class ReproService:
             run.timeline.append({"type": "tool", "call_id": cid, "name": run._call_names.get(cid),
                                  "result": _short(msg.get("content") or "", 4000), "ts": ev.ts})
         elif t == "approval/asked":
+            from .public_view import public_approval_detail
+
             run.timeline.append({"type": "approval", "approval_id": p.get("approval_id"), "reason": p.get("reason"),
-                                 "tool": p.get("tool"), "ts": ev.ts})
+                                 "tool": p.get("tool"), "call_id": p.get("call_id"), "kind": p.get("kind"),
+                                 "detail": public_approval_detail(p.get("detail") or {}), "ts": ev.ts})
         elif t == "approval/decided" and p.get("approval_id"):
             run.timeline.append({"type": "approval_decided", "approval_id": p.get("approval_id"),
                                  "outcome": p.get("outcome"), "ts": ev.ts})

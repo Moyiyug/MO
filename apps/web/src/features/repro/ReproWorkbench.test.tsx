@@ -15,6 +15,7 @@ vi.mock('@/api/repro', () => ({
   ACTIVE: ['pending', 'preparing', 'running'], useReproRun: () => ({ data: state.runError ? undefined : state.run, error: state.runError, refetch: state.refetch }),
   useAnswerRepro: () => ({}), useCancelRepro: () => ({}), useContinueRepro: () => ({ mutate: state.continueAction }),
   reproBundleUrl: () => '/bundle', reproLogUrl: () => '/log',
+  useReproLog: () => ({}),
   getReproRequestReceipt: state.receipt,
 }))
 vi.mock('@/api/kernel', () => ({
@@ -33,6 +34,28 @@ import { KernelApprovalDialog } from '@/features/kernel/KernelApprovalDialog'
 import { useApprovalDecisionUi } from '@/stores/approvalDecisionUiStore'
 
 beforeEach(() => useApprovalDecisionUi.setState(useApprovalDecisionUi.getInitialState()))
+
+it('opens an old repeated step from a direct hash below sticky navigation', async () => {
+  const original = state.run
+  const step = { id: 'early', seq: 1, stage: 'experiment', status: 'verified', verified: true, command: 'python compare.py', started: 0 }
+  state.run = { ...original, steps: [step, { ...step, id: 'late', seq: 2 }] } as unknown as typeof original
+  try {
+    const view = render(<MemoryRouter initialEntries={['/repro/r1#repro-step-early']}><main><ReproWorkbench runId="r1" /></main></MemoryRouter>)
+    const main = view.container.querySelector('main')!
+    const nav = view.container.querySelector('.repro-workbench-navigation')!
+    const early = document.getElementById('repro-step-early')!
+    vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+    vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue({ height: 140 } as DOMRect)
+    vi.spyOn(early, 'getBoundingClientRect').mockImplementation(() => ({ top: 400 - main.scrollTop } as DOMRect))
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '运行记录' })).toHaveAttribute('aria-selected', 'true')
+      expect(early).toBeVisible()
+      expect(early).toHaveFocus()
+      expect(early.getBoundingClientRect().top).toBe(156)
+    })
+    expect(early.closest('details')).toHaveAttribute('open')
+  } finally { state.run = original; vi.restoreAllMocks() }
+})
 
 it.each(['current', 'multi'])('reveals the safe %s decision below sticky navigation without changing ordinary tab restoration', async (kind) => {
   const original = state.run

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { ExperimentDesign, ExperimentReview } from '@/types/experimentDesign'
 
-import { api, getApiBaseUrl } from './client'
+import { api, getApiBaseUrl, MOError } from './client'
 
 export type ReproStatus =
   | 'pending' | 'preparing' | 'running' | 'needs_user' | 'blocked' | 'done' | 'failed' | 'cancelled' | 'stale'
@@ -82,7 +82,7 @@ export interface ReproStep {
   checks?: Record<string, boolean>
   metrics?: Record<string, number>
   observations?: ReproObservation[]
-  logs?: Record<'stdout' | 'stderr', ReproLogRef>
+  logs?: Partial<Record<'stdout' | 'stderr', ReproLogRef>>
   target_checks?: Record<string, boolean>
   cwd?: string
   argv?: string[] | null
@@ -116,7 +116,7 @@ export type ReproTimelineItem =
   | { type: 'note'; kind: string; text: string; ts: number }
   | { type: 'assistant'; text: string; reasoning?: string; tool_calls?: { id: string; name: string; args: string }[]; ts: number }
   | { type: 'tool'; call_id: string; name: string | null; result: string; ts: number }
-  | { type: 'approval'; approval_id: string; reason: string; tool: string; ts: number }
+  | { type: 'approval'; approval_id: string; reason: string; tool: string; ts: number; call_id?: string | null; kind?: string; detail?: { command?: string; argv?: string[]; cwd?: string; effect?: string; scope?: string; url?: string; path?: string; purpose?: string; network?: string[] } }
   | { type: 'approval_decided'; approval_id: string; outcome: string; ts: number }
 
 export interface ReproComparisonRow {
@@ -292,6 +292,18 @@ export function reproBundleUrl(id: string) {
 }
 export function reproLogUrl(id: string, step: string, stream = 'stdout') {
   return `${getApiBaseUrl()}/repro/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(step)}/logs/${encodeURIComponent(stream)}`
+}
+
+/** Text evidence uses the same controlled endpoint and Query cache as run details. */
+export function useReproLog(id: string, step: string, stream: 'stdout' | 'stderr', enabled: boolean) {
+  return useQuery({
+    queryKey: [...reproKeys.run(id), 'log', step, stream], enabled, retry: false, staleTime: Infinity,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(reproLogUrl(id, step, stream), { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) })
+      if (!response.ok) throw new MOError(response.status, response.status === 404 ? 'EVIDENCE_UNAVAILABLE' : 'LOG_READ_FAILED', '日志读取失败')
+      return response.text()
+    },
+  })
 }
 
 export interface RootRepairResult { ok: boolean; root: string; message: string; backup?: string | null; rolled_back?: boolean; steps?: { step: string; cmd: string; exit: number | null; output: string }[] }
