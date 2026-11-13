@@ -10,8 +10,8 @@ const fitView = vi.fn()
 
 vi.mock('@xyflow/react', () => ({
   ReactFlowProvider: ({ children }: { children: ReactNode }) => children,
-  ReactFlow: ({ nodes }: { nodes: Array<{ id: string }> }) =>
-    createElement('div', { 'data-testid': 'workflow-graph' }, nodes.map((node) => node.id).join(',')),
+  ReactFlow: ({ nodes }: { nodes: Array<{ id: string; data: { statusUnconfirmed?: boolean } }> }) =>
+    createElement('div', { 'data-testid': 'workflow-graph' }, nodes.map((node) => `${node.id}:${Boolean(node.data.statusUnconfirmed)}`).join(',')),
   Background: () => null,
   Controls: () => null,
   useNodesState: (initial: unknown[]) => [initial, vi.fn(), vi.fn()],
@@ -58,5 +58,10 @@ describe('WorkflowFlowchart', () => {
     const view = render(<WorkflowFlowchart steps={[]} nodeStatuses={{}} onSelectStep={vi.fn()} />)
     expect(view.getByTestId('flow-empty')).toBeInTheDocument()
     expect(view.queryByTestId('workflow-graph')).toBeNull()
+  })
+
+  it('passes unconfirmed terminal state to the graph nodes without inventing completion', () => {
+    const view = render(<WorkflowFlowchart steps={steps} nodeStatuses={{ repo_ingest: 'pending' }} unconfirmedNodeIds={['repo_ingest']} onSelectStep={vi.fn()} />)
+    expect(view.getByTestId('workflow-graph')).toHaveTextContent('repo_ingest:true')
   })
 })

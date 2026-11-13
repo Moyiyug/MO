@@ -34,14 +34,16 @@ describe('buildTimelineItems', () => {
     expect(items[0].toolLabel).toBe('读取仓库资料')
   })
 
-  it('marks leftover running and pending steps completed after execution finishes', () => {
+  it('ends stale waiting and running states without inventing successful steps', () => {
     const items = buildTimelineItems(
-      [step('a', 'na'), step('b', 'nb')],
-      { na: 'running' },
+      [step('a', 'na'), step('b', 'nb'), step('c', 'nc'), step('d', 'nd')],
+      { na: 'running', nc: 'waiting_user', nd: 'completed' },
       {},
       true,
     )
-    expect(items.map((item) => item.status)).toEqual(['completed', 'completed'])
+    expect(items.map((item) => item.status)).toEqual(['pending', 'pending', 'pending', 'completed'])
+    expect(items.slice(0, 3).every((item) => item.statusUnconfirmed)).toBe(true)
+    expect(currentTimelineNodeId(items)).toBeNull()
   })
 })
 

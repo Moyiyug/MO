@@ -40,7 +40,7 @@ function StepNodeComponent({ data }: NodeProps<Node<StepNodeData>>) {
     >
       <Handle type="target" position={Position.Left} className="mo-op-handle" />
       <div className="mo-op-tab">
-        <span>{NODE_TAB_LABEL[displayStatus]}</span>
+        <span>{data.statusUnconfirmed ? '状态未确认' : NODE_TAB_LABEL[displayStatus]}</span>
         {isHighRisk ? (
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-label="高风险步骤" />
         ) : null}

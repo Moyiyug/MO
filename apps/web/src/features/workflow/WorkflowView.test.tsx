@@ -235,6 +235,31 @@ describe('WorkflowView', () => {
     expect(approve).toHaveBeenCalledTimes(1)
   })
 
+  it('lets the authoritative blocker supersede an older running event', () => {
+    renderView()
+    act(() => eventHandler?.({ ...waitingEvent, status: 'running' }))
+    expect(screen.getByRole('button', { name: '批准并继续' })).toBeEnabled()
+    expect(screen.getByRole('list', { name: '执行步骤' }).querySelector('li')).toHaveAttribute('data-status', 'waiting_user')
+  })
+
+  it('reconciles stale waiting after a terminal GET without making it successful', async () => {
+    renderView({ ...task, status: 'REPORT_DRAFT', blocking: null })
+    act(() => eventHandler?.({ ...waitingEvent, seq: 1 }))
+    act(() => eventHandler?.({ ...waitingEvent, node: 'report_writer', status: 'completed', seq: 3 }))
+    act(() => eventHandler?.({ ...waitingEvent, status: 'completed', seq: 2 }))
+    const row = screen.getByRole('list', { name: '执行步骤' }).querySelector('li')!
+    expect(row).not.toHaveAttribute('data-current')
+    expect(row).toHaveAttribute('data-status', 'pending')
+    expect(within(row).getByText('状态未确认')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '批准并继续' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('步骤状态')).toHaveTextContent('已完成 0 / 1 步')
+    expect(useWorkflowStore.getState().lastSeq).toBe(3)
+    await userEvent.click(within(row).getByRole('button', { name: '详情' }))
+    const detail = await screen.findByRole('dialog', { name: '读取仓库资料' })
+    expect(within(detail).getByText('状态未确认')).toBeVisible()
+    expect(within(detail).queryByText('Approve repository access')).not.toBeInTheDocument()
+  })
+
   it('shows one step title and a concrete action without repeating generic permission messages', () => {
     renderView({ ...task, blocking: { ...task.blocking!, reason: '执行测试命令需要单独许可', required_action: 'approve_step' } })
     act(() => eventHandler?.({ ...waitingEvent, input_summary: '需要批准本次验证步骤', next_action: 'approve_step' }))

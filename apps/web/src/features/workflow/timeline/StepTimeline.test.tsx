@@ -23,6 +23,20 @@ function item(overrides: Partial<TimelineItem> = {}): TimelineItem {
 }
 
 describe('StepTimeline', () => {
+  it('explains terminal unknown state once above the list while retaining each badge and distinct evidence', () => {
+    render(<StepTimeline items={[
+      item({ nodeId: 'a', stepId: 'a', status: 'pending', statusUnconfirmed: true, summary: '已读取目录', logs: ['本次日志'] }),
+      item({ nodeId: 'b', stepId: 'b', status: 'pending', statusUnconfirmed: true, summary: '正在核对依赖' }),
+    ]} currentNodeId={null} onOpenDetail={vi.fn()} />)
+    const explanation = screen.getByText('执行已结束，标为“状态未确认”的步骤尚未收到最终状态。')
+    expect(explanation.closest('li')).toBeNull()
+    expect(screen.getAllByText('状态未确认')).toHaveLength(2)
+    expect(screen.queryByText('执行已结束，未收到此步骤的最终状态。')).not.toBeInTheDocument()
+    expect(screen.getByText('已读取目录')).toBeVisible()
+    expect(screen.getByText('正在核对依赖')).toBeVisible()
+    expect(screen.getByText('本次日志').closest('details')).not.toHaveAttribute('open')
+  })
+
   it('explains approval actions in ordinary text while retaining technical logs', () => {
     render(<StepTimeline items={[item({ status: 'waiting_user', nextAction: 'approve_step', logs: ['next_action=approve_step'] })]} currentNodeId="n1" onOpenDetail={vi.fn()} />)
     expect(screen.getByText('请审阅上方的授权对象，再决定是否继续。')).toBeVisible()

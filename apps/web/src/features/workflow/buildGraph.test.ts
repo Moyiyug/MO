@@ -39,6 +39,15 @@ describe('mergeGraphNodes', () => {
     expect(merged[1]).toBe(prev[1])
   })
 
+  it('updates an already visible pending node when its terminal status becomes unconfirmed', () => {
+    const terminal = buildStepGraph(steps).nodes
+    terminal[0].data.statusUnconfirmed = true
+    const merged = mergeGraphNodes(prev, terminal)
+    expect(merged[0].data.statusUnconfirmed).toBe(true)
+    expect(merged[0].data.displayStatus).toBe('pending')
+    expect(merged[0].position).toEqual({ x: 5, y: 7 })
+  })
+
   it('appends a node that was not in the previous graph', () => {
     const extra = buildStepGraph([...steps, step('s3', 'n3')]).nodes
     const merged = mergeGraphNodes(prev, extra)

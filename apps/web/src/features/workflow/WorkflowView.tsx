@@ -127,26 +127,28 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
     }
   }, [applyEvent, planId, queryClient, shouldSubscribe, taskId, refetchTask])
 
-  const stepBlock = task?.blocking?.kind === 'step_approval' ? task.blocking : null
+  const stepBlock = task?.status === 'EXECUTING' && task.blocking?.kind === 'step_approval' ? task.blocking : null
   const waitingStep = stepBlock
     ? plan?.proposed_steps.find((step) => stepBlock.node
       ? step.node_id === stepBlock.node
       : nodeStatuses[step.node_id] === 'waiting_user')
     : undefined
   const workflowStatuses = useMemo(() => {
-    if (!waitingStep || nodeStatuses[waitingStep.node_id]) return nodeStatuses
+    if (!waitingStep) return nodeStatuses
     return { ...nodeStatuses, [waitingStep.node_id]: 'waiting_user' as const }
   }, [nodeStatuses, waitingStep])
   const failedStep = plan?.proposed_steps.find(
     (step) => nodeStatuses[step.node_id] === 'failed',
   )
-  const selectedEvent = selectedStep ? getNodeEvent(selectedStep.node_id) : undefined
-  const executionFinished = Boolean(task && ['REPORT_DRAFT', 'REVIEW_REQUIRED', 'DONE'].includes(task.status))
+  const executionFinished = Boolean(task && ['REPORT_DRAFT', 'REVIEW_REQUIRED', 'DONE', 'FAILED'].includes(task.status))
+  const rawSelectedEvent = selectedStep ? getNodeEvent(selectedStep.node_id) : undefined
+  const selectedEvent = rawSelectedEvent && executionFinished ? { ...rawSelectedEvent, next_action: null } : rawSelectedEvent
   const items = useMemo(
     () => (plan ? buildTimelineItems(plan.proposed_steps, workflowStatuses, eventsByNode, executionFinished) : []),
     [eventsByNode, executionFinished, plan, workflowStatuses],
   )
   const itemStatuses = useMemo(() => Object.fromEntries(items.map((item) => [item.nodeId, item.status])), [items])
+  const unconfirmedNodeIds = useMemo(() => items.filter((item) => item.statusUnconfirmed).map((item) => item.nodeId), [items])
   const currentItem = items.find((item) => item.nodeId === currentTimelineNodeId(items))
   const selectedStatus = selectedStep ? itemStatuses[selectedStep.node_id] ?? stepStatusToDisplayStatus(selectedStep) : undefined
   const counts = useMemo(() => {
@@ -214,7 +216,7 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
   const showReportProgress = !recoveryResumeReady && (reportProgress?.status === 'running' || Boolean(reportProgress?.recovery))
   const showReportPaused =
     reportProgress?.status === 'needs_review' && !reportProgress?.recovery
-  const reportWriterRunning = nodeStatuses.report_writer === 'running'
+  const reportWriterRunning = itemStatuses.report_writer === 'running'
   const approvalCopy = stepBlock && approvalCopyFor(stepBlock.reason_code ?? stepBlock.reason, stepBlock.reason)
   const approvalExplanation = waitingStep ? approvalExplanations([
     approvalCopy?.why,
@@ -348,6 +350,7 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
                   <WorkflowFlowchart
                     steps={plan.proposed_steps}
                     nodeStatuses={itemStatuses}
+                    unconfirmedNodeIds={unconfirmedNodeIds}
                     onSelectStep={openDrawer}
                   />
                 </section>
@@ -374,6 +377,7 @@ export function WorkflowView({ taskId }: WorkflowViewProps) {
               step={selectedStep}
               event={selectedEvent}
               status={selectedStatus}
+              statusUnconfirmed={selectedStep ? unconfirmedNodeIds.includes(selectedStep.node_id) : false}
               allowStepApproval={
                 task.blocking?.kind === 'step_approval' &&
                 (task.blocking.node == null || task.blocking.node === selectedStep?.node_id)

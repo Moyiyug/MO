@@ -22,10 +22,10 @@ const step = {
   status: 'approved',
 } as PlanStep
 
-function renderNode(displayStatus: NodeStatus, overrides: Partial<PlanStep> = {}) {
+function renderNode(displayStatus: NodeStatus, overrides: Partial<PlanStep> = {}, statusUnconfirmed = false) {
   const props = {
     id: 'repo_ingest',
-    data: { step: { ...step, ...overrides }, displayStatus, label: step.title },
+    data: { step: { ...step, ...overrides }, displayStatus, label: step.title, statusUnconfirmed },
   } as unknown as NodeProps<Node<StepNodeData>>
   return render(
     <ReactFlowProvider>
@@ -35,6 +35,12 @@ function renderNode(displayStatus: NodeStatus, overrides: Partial<PlanStep> = {}
 }
 
 describe('StepNode (P7 operation card)', () => {
+  it('labels a terminal step without a final event as unconfirmed rather than not started', () => {
+    renderNode('pending', {}, true)
+    expect(screen.getByText('状态未确认')).toBeVisible()
+    expect(screen.queryByText('待开始')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('node-elapsed')).not.toBeInTheDocument()
+  })
   it.each([
     ['pending', '待开始'],
     ['running', '运行中'],

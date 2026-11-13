@@ -15,12 +15,13 @@ from .validators import is_valid_github_repo_url
 STEP_REJECTED_REPLAN_REASON = "步骤授权已拒绝，未执行此操作；可重新规划并审阅新对象"
 
 _SENSITIVE = re.compile(r"(?i)(?:api[_-]?key|token|secret|password|authorization|bearer)\b|\b(?:sk-|gh[pousr]_)[A-Za-z0-9_-]{12,}|[A-Za-z]:[\\/]|(?<![\w:/.])/[A-Za-z0-9_.-]")
+_WINDOWS_HOST_PATH = re.compile(r"(?<![\w.\\])\\(?=\S)|(?<![\w:/.])//(?=\S)")
 
 
 def _public_text(value: str) -> str:
     # Diagnostic sanitizers truncate long strings and can mistake ./relative
     # paths for host paths. Commands need a full-string, reject-only check.
-    if _SENSITIVE.search(value) or re.search(r"https?://[^/\s]*@", value) or any(ord(c) < 32 for c in value):
+    if _SENSITIVE.search(value) or _WINDOWS_HOST_PATH.search(value) or re.search(r"https?://[^/\s]*@", value) or any(ord(c) < 32 for c in value):
         raise ValueError("approval text is not public")
     return value
 

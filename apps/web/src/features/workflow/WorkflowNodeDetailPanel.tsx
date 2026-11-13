@@ -13,6 +13,7 @@ export interface WorkflowNodeDetailPanelProps {
   step: PlanStep | null
   event?: NodeEvent
   status?: NodeStatus
+  statusUnconfirmed?: boolean
   onApprove?: (approved: boolean) => void
   approving?: boolean
   /** True only when this node has a step-approval interrupt. Report recovery uses another panel. */
@@ -23,6 +24,7 @@ export function WorkflowNodeDetailPanel({
   step,
   event,
   status,
+  statusUnconfirmed = false,
   onApprove,
   approving,
   allowStepApproval = false,
@@ -54,7 +56,10 @@ export function WorkflowNodeDetailPanel({
 
       <section className="space-y-2 m3-sheet-card">
         <p className="m3-sheet-label">当前状态</p>
-        <NodeStatusBadge status={currentStatus} />
+        {statusUnconfirmed ? <>
+          <span className="m3-badge">状态未确认</span>
+          <p className="text-sm text-muted-foreground">执行已结束，未收到此步骤的最终状态。</p>
+        </> : <NodeStatusBadge status={currentStatus} />}
         {elapsed !== null && (
           <p className="text-xs text-m3-primary" data-testid="drawer-elapsed">
             已运行 {formatElapsed(elapsed)}

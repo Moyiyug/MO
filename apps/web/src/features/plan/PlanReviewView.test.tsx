@@ -1,10 +1,11 @@
-import { act, screen } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepoCandidates } from '@/api/repoDiscovery'
-import { useEnsurePlanGeneration, usePlan, usePlanGeneration, useTask } from '@/api/tasks'
+import { useApprovePlan, useEnsurePlanGeneration, usePlan, usePlanGeneration, useTask } from '@/api/tasks'
+import { MOError } from '@/api/client'
 import { renderWithProviders } from '@/test/renderWithProviders'
 import { CTA_COPY } from '@/lib/uiCopy'
 import { usePlanDraftStore } from '@/stores/planDraftStore'
@@ -21,6 +22,7 @@ vi.mock('@/api/tasks', async (importOriginal) => {
     useTask: vi.fn(),
     usePlanGeneration: vi.fn(),
     useEnsurePlanGeneration: vi.fn(),
+    useApprovePlan: vi.fn(),
   }
 })
 
@@ -118,6 +120,7 @@ function mockQueries(task: TaskResponse, plan: Plan) {
 
 const ensureMutate = vi.fn()
 const ensureMutateAsync = vi.fn()
+const approveMutate = vi.fn()
 
 function mockEnsure() {
   vi.mocked(useEnsurePlanGeneration).mockReturnValue({
@@ -187,6 +190,8 @@ describe('PlanReviewView', () => {
     usePlanDraftStore.getState().reset()
     ensureMutate.mockReset()
     ensureMutateAsync.mockReset()
+    approveMutate.mockReset()
+    vi.mocked(useApprovePlan).mockReturnValue({ mutateAsync: approveMutate, isPending: false } as never)
     vi.useRealTimers()
   })
 
@@ -273,5 +278,47 @@ describe('PlanReviewView', () => {
     await user.click(screen.getByRole('button', { name: CTA_COPY.approve }))
     expect(await screen.findByRole('dialog', { name: '确认批准计划？' })).toBeInTheDocument()
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  })
+
+  it.each([false, true])('keeps the base draft until explicit adoption after a newer read (conflict=%s)', async (conflict) => {
+    const old = makePlan('plan-old', [{ ...requiredQuestion, answer: '全部' }])
+    const task = makeTask('WAITING_USER_APPROVAL')
+    const view = renderPlan(task, old)
+    act(() => {
+      usePlanDraftStore.getState().setRubricWeight('reproducibility', .55)
+      usePlanDraftStore.getState().toggleStep('step-1')
+      usePlanDraftStore.getState().setClarificationAnswer('q1', '只看核心')
+    })
+    if (conflict) {
+      approveMutate.mockRejectedValueOnce(new MOError(409, 'CONFLICT', 'changed'))
+      await userEvent.click(screen.getByRole('button', { name: CTA_COPY.approve }))
+      await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '批准计划' }))
+      expect(await screen.findByText('版本冲突')).toBeVisible()
+      expect(screen.getByRole('button', { name: '核对状态' })).toBeEnabled()
+      expect(screen.queryByRole('button', { name: '载入新计划并替换草稿' })).not.toBeInTheDocument()
+      expect(approveMutate).toHaveBeenCalledWith({ taskId: 'task-1', payload: { expected_plan_id: old.id, rubric_weights: expect.objectContaining({ reproducibility: .55 }), disabled_step_ids: ['step-1'] } })
+    }
+    const newer = { ...makePlan('plan-new', [{ ...requiredQuestion, answer: '全部' }]), task_summary: '更新后的计划', report_rubric: { weights: { ...DEFAULT_RUBRIC_WEIGHTS, reproducibility: .2 } } }
+    mockQueries(task, newer)
+    view.rerender(<MemoryRouter><PlanReviewView taskId="task-1" /></MemoryRouter>)
+    expect(usePlanDraftStore.getState().initializedForPlanId).toBe(old.id)
+    expect(usePlanDraftStore.getState().rubricWeights.reproducibility).toBe(.55)
+    expect(usePlanDraftStore.getState().disabledStepIds.has('step-1')).toBe(true)
+    expect(usePlanDraftStore.getState().clarificationAnswers.q1).toBe('只看核心')
+    await userEvent.click(screen.getByText('计划步骤（共 1 步）'))
+    expect(screen.getByRole('checkbox', { name: '启用步骤：读取仓库' })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: CTA_COPY.approve })).toBeDisabled()
+    expect(view.container.querySelectorAll('[data-feedback]')).toHaveLength(1)
+    const adoption = screen.getByRole('button', { name: '载入新计划并替换草稿' })
+    expect(adoption.closest('[data-feedback]')).toContainElement(screen.getByRole('button', { name: '核对状态' }))
+    expect(screen.queryByText('计划已可审阅。批准后可前往工作流开始执行。')).not.toBeInTheDocument()
+    if (conflict) expect(screen.getByText('版本冲突')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: '载入新计划并替换草稿' }))
+    expect(screen.getByText('更新后的计划')).toBeVisible()
+    expect(usePlanDraftStore.getState().initializedForPlanId).toBe(newer.id)
+    expect(usePlanDraftStore.getState().rubricWeights.reproducibility).toBe(.2)
+    expect(usePlanDraftStore.getState().disabledStepIds.size).toBe(0)
+    expect(usePlanDraftStore.getState().clarificationAnswers.q1).toBe('全部')
+    expect(approveMutate).toHaveBeenCalledTimes(conflict ? 1 : 0)
   })
 })

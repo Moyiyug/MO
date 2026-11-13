@@ -44,9 +44,9 @@ export function PlanStepList({ steps, disabledStepIds, editable, onToggle }: Pla
                   <Badge variant="outline">{RISK_LEVEL_COPY[step.risk_level]?.label ?? step.risk_level}</Badge>
                 </div>
               </div>
-              {editable && step.user_editable && (
+              {step.user_editable && (
                 <label className="m3-plan-step-toggle flex items-center gap-2 text-sm">
-                  <input type="checkbox" aria-label={`启用步骤：${step.title}`} checked={enabled} onChange={() => onToggle(step.id)} />
+                  <input type="checkbox" aria-label={`启用步骤：${step.title}`} checked={enabled} disabled={!editable} onChange={() => onToggle(step.id)} />
                   启用
                 </label>
               )}

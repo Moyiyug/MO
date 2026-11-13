@@ -9,6 +9,7 @@ export type StepNodeData = {
   step: PlanStep
   /** M3 静态计划态 — 不伪造 running/completed */
   displayStatus: NodeStatus
+  statusUnconfirmed?: boolean
   label: string
 } & Record<string, unknown>
 
@@ -158,6 +159,7 @@ export function mergeGraphNodes(prev: Node<StepNodeData>[], next: Node<StepNodeD
     if (!old) return node
     const sameData =
       old.data.displayStatus === node.data.displayStatus &&
+      old.data.statusUnconfirmed === node.data.statusUnconfirmed &&
       old.data.label === node.data.label &&
       old.data.step === node.data.step
     return sameData ? old : { ...old, data: node.data }

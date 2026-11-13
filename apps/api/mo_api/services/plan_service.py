@@ -347,6 +347,9 @@ class PlanService:
 
         plan = Plan.model_validate(latest_row.plan_data)
 
+        if edits.expected_plan_id is not None and edits.expected_plan_id != plan.id:
+            raise PlanConflictError("计划版本已变化，请读取最新计划后重新审阅")
+
         if edits.rubric_weights:
             plan.report_rubric.weights = edits.rubric_weights
 
@@ -377,10 +380,18 @@ class PlanService:
         config = {"configurable": {"thread_id": latest_row.thread_id}}
         self.graph.invoke(Command(resume={"approved": True}), config)
 
-        plan = self.plan_repo.update_plan_data(
-            plan.id, plan.model_dump(mode="json"), approved=True
-        )
-        assert plan is not None
+        bound_approval = edits.expected_plan_id is not None
+        if bound_approval:
+            # The plan graph only leaves its approval gate (then END); it never
+            # executes research. Recheck identity/state atomically after resume.
+            if not self.plan_repo.approve_if_latest(plan):
+                self.session.rollback()
+                raise PlanConflictError("计划版本已变化或状态已更新，请读取最新计划后重新审阅")
+        else:
+            plan = self.plan_repo.update_plan_data(
+                plan.id, plan.model_dump(mode="json"), approved=True
+            )
+            assert plan is not None
 
         pending = PendingInterruptRepository(self.session).get_active(task_id)
         is_execution_replan = (
@@ -388,7 +399,7 @@ class PlanService:
         )
         if is_execution_replan:
             PendingInterruptRepository(self.session).mark_resume_pending(
-                pending.id
+                pending.id, commit=not bound_approval
             )
             from ..services.report_context import source_fingerprint
             from ..storage.tables import ExecutionBoundaryTable
@@ -408,7 +419,12 @@ class PlanService:
                     input_fingerprint=fingerprint,
                 )
             )
+            if not bound_approval:
+                self.session.commit()
+
+        if bound_approval:
             self.session.commit()
+            return plan, TaskStatus.PLAN_APPROVED
 
         updated_task = self._transition_task(
             task_id,

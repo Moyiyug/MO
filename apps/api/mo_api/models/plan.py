@@ -100,6 +100,8 @@ class ClarificationsRequest(BaseModel):
 
 
 class ApprovePlanRequest(BaseModel):
+    # Omitted only by legacy clients. New review UIs bind every approval.
+    expected_plan_id: str | None = Field(default=None, min_length=1)
     rubric_weights: dict[str, float] | None = None
     disabled_step_ids: list[str] = Field(default_factory=list)
 

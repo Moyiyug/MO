@@ -54,7 +54,7 @@ function TimelineRow({
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-2">
           <span className="m3-tl-title">第 {item.index} 步 · {item.title}</span>
-          <span className="m3-badge m3-tl-tool">{NODE_STATUS_COPY[item.status].label}</span>
+          <span className="m3-badge m3-tl-tool">{item.statusUnconfirmed ? '状态未确认' : NODE_STATUS_COPY[item.status].label}</span>
           {item.status === 'running' ? <span data-testid="timeline-elapsed">{formatElapsed(elapsed ?? 0)}</span> : null}
           <button type="button" className="mo-tl-detail" onClick={() => onOpenDetail(item.nodeId)}>
             详情
@@ -82,16 +82,19 @@ function TimelineRow({
 
 export function StepTimeline({ items, currentNodeId, renderApproval, onOpenDetail }: StepTimelineProps) {
   return (
-    <ol className="mo-timeline" aria-label="执行步骤">
-      {items.map((item) => (
-        <TimelineRow
-          key={item.stepId}
-          item={item}
-          current={item.nodeId === currentNodeId}
-          renderApproval={renderApproval}
-          onOpenDetail={onOpenDetail}
-        />
-      ))}
-    </ol>
+    <>
+      {items.some((item) => item.statusUnconfirmed) && <p className="m3-control-text text-m3-muted">执行已结束，标为“状态未确认”的步骤尚未收到最终状态。</p>}
+      <ol className="mo-timeline" aria-label="执行步骤">
+        {items.map((item) => (
+          <TimelineRow
+            key={item.stepId}
+            item={item}
+            current={item.nodeId === currentNodeId}
+            renderApproval={renderApproval}
+            onOpenDetail={onOpenDetail}
+          />
+        ))}
+      </ol>
+    </>
   )
 }

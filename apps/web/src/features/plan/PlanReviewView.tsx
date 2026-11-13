@@ -107,16 +107,21 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
     disabledStepIds,
     clarificationAnswers,
     initFromPlan,
+    basePlan,
+    adoptPlan,
     setRubricWeight,
     toggleStep,
     setClarificationAnswer,
   } = usePlanDraftStore()
 
   const task = taskQuery.data
-  const plan = planQuery.data
+  const serverPlan = planQuery.data
+  const draftBase = basePlan?.task_id === taskId ? basePlan : null
+  const plan = draftBase && draftBase.id !== serverPlan?.id ? draftBase : serverPlan
+  const newerPlan = serverPlan && plan && serverPlan.id !== plan.id ? serverPlan : null
   const issue = decisionIssue?.planId === plan?.id &&
     (decisionIssue?.state !== 'waiting' || task?.status === 'WAITING_USER_APPROVAL') ? decisionIssue : null
-  const decisionLocked = Boolean(issue && issue.state !== 'submit-error') || taskQuery.isError || planQuery.isError
+  const decisionLocked = Boolean(newerPlan || (issue && issue.state !== 'submit-error')) || taskQuery.isError || planQuery.isError
   const decisionPending = approvePlan.isPending || submitClarifications.isPending || selectCandidates.isPending || generatePlan.isPending || replan.isPending
   const planNotFound =
     !plan && planQuery.isError && (planQuery.error as { status?: number } | null)?.status === 404
@@ -149,20 +154,20 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       void candidatesQuery.refetch()
     }
   }, [candidatesQuery, plan, task, taskQuery])
-  const candidates = candidatesQuery.data?.candidates ?? plan?.repo_candidates ?? []
+  const candidates = newerPlan ? plan?.repo_candidates ?? [] : candidatesQuery.data?.candidates ?? plan?.repo_candidates ?? []
 
   useEffect(() => {
-    if (!plan) return
-    initFromPlan(plan)
-  }, [initFromPlan, plan])
+    if (!serverPlan) return
+    initFromPlan(serverPlan)
+  }, [initFromPlan, serverPlan])
 
   const selectedRepoUrls = useMemo(() => {
     if (!plan) return []
     if (repoSelection?.planId === plan.id) return repoSelection.urls
-    return (candidatesQuery.data?.candidates ?? plan.repo_candidates)
+    return (newerPlan ? plan.repo_candidates : candidatesQuery.data?.candidates ?? plan.repo_candidates)
       .filter((candidate) => candidate.selected)
       .map((candidate) => candidate.repo_url)
-  }, [candidatesQuery.data, plan, repoSelection])
+  }, [candidatesQuery.data, newerPlan, plan, repoSelection])
 
   // Questions where the user chose 不知道 → 采用默认值 (sent with source=default).
   const [defaultedIds, setDefaultedIds] = useState<string[]>([])
@@ -235,9 +240,10 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       taskQuery.refetch(), planQuery.refetch(), candidatesQuery.refetch(),
     ])
     if (!latestTask.isSuccess || !latestPlan.isSuccess) return
+    if (latestPlan.data.id !== plan?.id) return
     const taskChanged = latestTask.data.status !== task?.status ||
       latestTask.data.repo_urls.join('\n') !== task?.repo_urls.join('\n')
-    if (taskChanged || latestPlan.data.id !== plan?.id ||
+    if (taskChanged ||
       (issue?.state === 'conflict' && latestCandidates.isSuccess)) {
       setDecisionIssue(null)
     }
@@ -311,6 +317,7 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
       await approvePlan.mutateAsync({
         taskId,
         payload: {
+          expected_plan_id: plan.id,
           rubric_weights: rubricWeights,
           disabled_step_ids: Array.from(disabledStepIds),
         },
@@ -570,9 +577,24 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
             onToggleStep={toggleStep}
             blocker={readiness?.blocker ?? null}
             primary={primaryAction}
-            current={(issue || currentDecision || readiness?.primaryAction === 'approve_plan' || task.status === 'PLAN_APPROVED') ? (
+            current={(newerPlan || issue || currentDecision || readiness?.primaryAction === 'approve_plan' || task.status === 'PLAN_APPROVED') ? (
               <>
-                {issue && (issue.state !== 'waiting' || task.status === 'WAITING_USER_APPROVAL') && <ActionFeedback
+                {newerPlan && <ActionFeedback
+                  state={issue?.state ?? 'stale'}
+                  title={issue ? (issue.state === 'waiting' ? '批准已提交，发现新版本计划' : undefined) : '发现新版本计划'}
+                  description={`${issue ? '已读取新版本计划。' : ''}原计划的权重、步骤和答案草稿已保留；载入会替换草稿，旧版暂不能提交。`}
+                  action={<div className="m3-fixed-task-actions">
+                    <Button variant="outline" onClick={() => {
+                      adoptPlan(newerPlan)
+                      setDecisionIssue(null)
+                      setReviewingPlanId(null)
+                      setRepoSelection(null)
+                      setDefaultedIds([])
+                    }}>载入新计划并替换草稿</Button>
+                    <Button variant="ghost" onClick={() => void checkDecision()}>核对状态</Button>
+                  </div>}
+                />}
+                {!newerPlan && issue && (issue.state !== 'waiting' || task.status === 'WAITING_USER_APPROVAL') && <ActionFeedback
                   state={issue.state}
                   title={issue.state === 'waiting' ? '批准已提交，等待服务端确认' : undefined}
                   description={issue.state === 'unknown'
@@ -586,8 +608,8 @@ export function PlanReviewView({ taskId }: PlanReviewViewProps) {
                   {currentDecision.id === 'clarifications' && <h3>澄清研究范围</h3>}
                   {renderTodo(currentDecision)}
                 </div>}
-                {readiness?.primaryAction === 'approve_plan' && <p>计划已可审阅。批准后可前往工作流开始执行。</p>}
-                {task.status === 'PLAN_APPROVED' && task.blocking?.kind !== 'report_recovery' && <p>计划已批准，可以进入工作流开始执行。</p>}
+                {!decisionLocked && readiness?.primaryAction === 'approve_plan' && <p>计划已可审阅。批准后可前往工作流开始执行。</p>}
+                {!newerPlan && task.status === 'PLAN_APPROVED' && task.blocking?.kind !== 'report_recovery' && <p>计划已批准，可以进入工作流开始执行。</p>}
               </>
             ) : null}
             sideFooter={

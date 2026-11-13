@@ -60,6 +60,20 @@ async def test_clarifications_then_approval(client, created_task_id) -> None:
     assert approve.json()["status"] == "PLAN_APPROVED"
 
 
+async def test_plan_api_rejects_a_stale_review_id_and_accepts_the_current_one(client, created_task_id) -> None:
+    await client.post(f"/api/tasks/{created_task_id}/plan")
+    clar = await client.post(f"/api/tasks/{created_task_id}/clarifications", json={"answers": [{"question_id": "comparison_focus", "answer": "可复现性"}]})
+    plan_id = clar.json()["id"]
+    rejected = await client.post(f"/api/tasks/{created_task_id}/approve-plan", json={"expected_plan_id": "superseded-plan"})
+    assert rejected.status_code == 409
+    assert "计划版本已变化" in rejected.json()["detail"]
+    assert (await client.get(f"/api/tasks/{created_task_id}")).json()["status"] == "WAITING_USER_APPROVAL"
+    accepted = await client.post(f"/api/tasks/{created_task_id}/approve-plan", json={"expected_plan_id": plan_id})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["plan"]["id"] == plan_id
+    assert (await client.get(f"/api/tasks/{created_task_id}")).json()["status"] == "PLAN_APPROVED"
+
+
 async def test_invalid_clarification_question_keeps_waiting_for_clarification(
     client, created_task_id
 ) -> None:
@@ -222,7 +236,7 @@ async def test_executing_replan_pauses_and_resumes_from_checkpoint(
         assert pending is not None
         assert pending.kind is InterruptKind.REPLAN
 
-    reapproved = await client.post(f"/api/tasks/{task_id}/approve-plan", json={})
+    reapproved = await client.post(f"/api/tasks/{task_id}/approve-plan", json={"expected_plan_id": replan.json()["id"]})
     assert reapproved.status_code == 200, reapproved.text
     assert reapproved.json()["status"] == TaskStatus.PLAN_APPROVED.value
     approved_task = (await client.get(f"/api/tasks/{task_id}")).json()

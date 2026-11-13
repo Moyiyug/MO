@@ -271,6 +271,33 @@ class PlanRepository:
             .order_by(PlanTable.version.desc())
         ).first()
 
+    def approve_if_latest(self, plan: Plan) -> bool:
+        """Claim the reviewed plan and task in one write transaction; caller commits.
+
+        The conditional write acquires SQLite's writer lock before changing the
+        plan, so a concurrent replacement cannot pass between check and write.
+        """
+        latest_id = (
+            select(PlanTable.id).where(PlanTable.task_id == plan.task_id)
+            .order_by(PlanTable.version.desc()).limit(1).scalar_subquery()
+        )
+        claimed = self.session.execute(
+            update(TaskTable).where(
+                TaskTable.id == plan.task_id,
+                TaskTable.status == TaskStatus.WAITING_USER_APPROVAL.value,
+                latest_id == plan.id,
+            ).values(status=TaskStatus.PLAN_APPROVED.value)
+            .execution_options(synchronize_session=False)
+        )
+        if claimed.rowcount != 1:
+            return False
+        self.session.execute(
+            update(PlanTable).where(PlanTable.id == plan.id)
+            .values(plan_data=plan.model_dump(mode="json"), approved=True)
+            .execution_options(synchronize_session=False)
+        )
+        return True
+
     def update_plan_data(self, plan_id: str, plan_data: dict, *, approved: bool) -> Plan | None:
         row = self.session.get(PlanTable, plan_id)
         if row is None:
@@ -570,15 +597,18 @@ class PendingInterruptRepository:
             self.session.refresh(row)
         return _row_to_pending_interrupt(row)
 
-    def mark_resume_pending(self, interrupt_id: str) -> PendingInterrupt:
+    def mark_resume_pending(self, interrupt_id: str, *, commit: bool = True) -> PendingInterrupt:
         row = self.session.get(PendingInterruptTable, interrupt_id)
         if row is None:
             raise PendingInterruptNotFound(interrupt_id)
         if row.status != InterruptStatus.RESOLVED.value:
             row.status = InterruptStatus.RESUME_PENDING.value
             self.session.add(row)
-            self.session.commit()
-            self.session.refresh(row)
+            if commit:
+                self.session.commit()
+                self.session.refresh(row)
+            else:
+                self.session.flush()
         return _row_to_pending_interrupt(row)
 
     def decide_step(

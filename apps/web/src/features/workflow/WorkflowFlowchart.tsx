@@ -26,16 +26,18 @@ const nodeTypes = { stepNode: StepNode }
 interface WorkflowFlowchartProps {
   steps: PlanStep[]
   nodeStatuses: Record<string, NodeStatus>
+  unconfirmedNodeIds?: string[]
   onSelectStep: (step: PlanStep) => void
 }
 
-function FlowCanvas({ steps, nodeStatuses, onSelectStep }: WorkflowFlowchartProps) {
+function FlowCanvas({ steps, nodeStatuses, unconfirmedNodeIds, onSelectStep }: WorkflowFlowchartProps) {
   const { prefersReducedMotion } = useMotionSafe()
   const graph = useMemo(() => {
     const model = buildStepGraph(steps, nodeStatuses)
+    model.nodes.forEach((node) => { node.data.statusUnconfirmed = Boolean(unconfirmedNodeIds?.includes(node.id)) })
     if (prefersReducedMotion) model.edges.forEach((edge) => { edge.animated = false })
     return model
-  }, [nodeStatuses, prefersReducedMotion, steps])
+  }, [nodeStatuses, prefersReducedMotion, steps, unconfirmedNodeIds])
   const [nodes, setNodes, onNodesChange] = useNodesState(graph.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(graph.edges)
   const { fitView } = useReactFlow()

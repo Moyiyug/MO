@@ -8,7 +8,9 @@ interface PlanDraftState {
   disabledStepIds: Set<string>
   clarificationAnswers: Record<string, string>
   initializedForPlanId: string | null
+  basePlan: Plan | null
   initFromPlan: (plan: Plan) => void
+  adoptPlan: (plan: Plan) => void
   setRubricWeight: (key: string, value: number) => void
   toggleStep: (stepId: string) => void
   setClarificationAnswer: (questionId: string, answer: string) => void
@@ -20,15 +22,19 @@ export const usePlanDraftStore = create<PlanDraftState>((set, get) => ({
   disabledStepIds: new Set<string>(),
   clarificationAnswers: {},
   initializedForPlanId: null,
+  basePlan: null,
 
   initFromPlan: (plan: Plan) => {
-    if (get().initializedForPlanId === plan.id) return
-    const previous = get().clarificationAnswers
+    // The snapshot is the editing base, not another live server cache.
+    // A newer query result must not overwrite work until explicitly adopted.
+    if (get().basePlan?.task_id === plan.task_id) return
+    get().adoptPlan(plan)
+  },
+
+  adoptPlan: (plan: Plan) => {
     const answers: Record<string, string> = {}
     for (const q of plan.clarifying_questions) {
-      // 服务端答案优先；新计划沿用同一问题上用户已填但未提交成功的草稿。
       if (q.answer) answers[q.id] = q.answer
-      else if (previous[q.id]) answers[q.id] = previous[q.id]
     }
     set({
       rubricWeights: { ...plan.report_rubric.weights },
@@ -39,6 +45,7 @@ export const usePlanDraftStore = create<PlanDraftState>((set, get) => ({
       ),
       clarificationAnswers: answers,
       initializedForPlanId: plan.id,
+      basePlan: structuredClone(plan),
     })
   },
 
@@ -72,6 +79,7 @@ export const usePlanDraftStore = create<PlanDraftState>((set, get) => ({
       disabledStepIds: new Set(),
       clarificationAnswers: {},
       initializedForPlanId: null,
+      basePlan: null,
     }),
 }))
 

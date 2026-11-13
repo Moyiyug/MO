@@ -74,6 +74,7 @@ export interface ClarificationsRequest {
 }
 
 export interface ApprovePlanRequest {
+  expected_plan_id?: string
   rubric_weights?: Record<string, number> | null
   disabled_step_ids?: string[]
 }

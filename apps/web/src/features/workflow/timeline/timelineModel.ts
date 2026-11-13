@@ -3,7 +3,7 @@ import type { NodeStatus } from '@/types/enums'
 import type { NodeEvent } from '@/types/events'
 import type { PlanStep } from '@/types/plan'
 
-import { orderedStepsByDependency } from '../buildGraph'
+import { orderedStepsByDependency, stepStatusToDisplayStatus } from '../buildGraph'
 
 export interface TimelineItem {
   nodeId: string
@@ -12,6 +12,7 @@ export interface TimelineItem {
   title: string
   toolLabel: string
   status: NodeStatus
+  statusUnconfirmed?: boolean
   summary: string | null
   logs: string[]
   errorMessage: string | null
@@ -41,8 +42,12 @@ export function buildTimelineItems(
 ): TimelineItem[] {
   return orderedStepsByDependency(steps).map((step, index) => {
     const event = events[step.node_id]
-    let status: NodeStatus = statuses[step.node_id] ?? (step.status === 'skipped' ? 'skipped' : 'pending')
-    if (executionFinished && (status === 'pending' || status === 'running')) status = 'completed'
+    let status: NodeStatus = statuses[step.node_id] ?? stepStatusToDisplayStatus(step)
+    let statusUnconfirmed = false
+    if (executionFinished && ['pending', 'running', 'waiting_user'].includes(status)) {
+      status = stepStatusToDisplayStatus(step)
+      statusUnconfirmed = status === 'pending'
+    }
     return {
       nodeId: step.node_id,
       stepId: step.id,
@@ -50,10 +55,11 @@ export function buildTimelineItems(
       title: step.title,
       toolLabel: STEP_TOOL_COPY[step.tool]?.label ?? step.tool,
       status,
+      statusUnconfirmed,
       summary: nonempty(event?.output_summary) ?? nonempty(event?.input_summary),
       logs: friendlyLogs(event?.logs),
       errorMessage: event?.error_message ?? null,
-      nextAction: event?.next_action ?? null,
+      nextAction: executionFinished ? null : event?.next_action ?? null,
       highRisk: step.risk_level === 'high' || step.requires_approval,
     }
   })

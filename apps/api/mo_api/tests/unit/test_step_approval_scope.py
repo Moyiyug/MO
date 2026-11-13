@@ -52,7 +52,7 @@ def test_scope_survives_refresh_without_reconstructing_cards(engine, service):
     assert read(engine).model_dump(mode="json") == first
 
 
-@pytest.mark.parametrize("command", ["python --token=top-secret", "python C:\\Users\\private\\run.py", "python /home/private/run.py", "python --password top-secret", "python --key sk-123456789012345678901234"])
+@pytest.mark.parametrize("command", ["python --token=top-secret", "python C:\\Users\\private\\run.py", "python /home/private/run.py", "python --password top-secret", "python --key sk-123456789012345678901234", r"python \\fileserver\private-share\check.py", r'python "\\fileserver\private share\check.py"', r"python \\?\C:\private\check.py", r"python \\.\pipe\private", r"python \private\check.py", r"python --config=\private\config.json"])
 def test_sensitive_object_is_unavailable_not_truncated(engine, service, command):
     service._persist_step_interrupt("scope-task", "sandbox_runner", snapshot(command))
     block = read(engine).model_dump(mode="json")
@@ -61,12 +61,18 @@ def test_sensitive_object_is_unavailable_not_truncated(engine, service, command)
     assert command not in str(block)
 
 
-@pytest.mark.parametrize("command", ["python ./demo.py", "python ../example/main.py"])
+@pytest.mark.parametrize("command", ["python ./demo.py", "python ../example/main.py", r"python .\demo.py", r"python ..\example\main.py"])
 def test_relative_repository_commands_remain_reviewable(command):
     from mo_api.models.step_approval import capture_step_scope
     scope = capture_step_scope({"action": "smoke_test", "targets": [{"repo_url": "https://github.com/o/r/tree/main", "command": command}]})
     assert scope is not None
     assert scope.targets[0].command == command
+
+
+@pytest.mark.parametrize("command", ["python //fileserver/private-share/check.py", "python //./pipe/private"])
+def test_forward_slash_windows_network_paths_are_unavailable(command):
+    from mo_api.models.step_approval import capture_step_scope
+    assert capture_step_scope(snapshot(command).tasks[0].interrupts[0].value) is None
 
 
 @pytest.mark.parametrize("stored", [[], {"version": 99}, {"version": 1, "action": "arbitrary_raw_payload"}])
