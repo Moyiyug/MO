@@ -188,11 +188,11 @@ export function useDeleteSource() {
   })
 }
 
-export function useNotebookNotes(notebookId: string | undefined) {
+export function useNotebookNotes(notebookId: string | undefined, enabled = true) {
   return useQuery({
     queryKey: notebookKeys.notes(notebookId ?? ''),
     queryFn: () => api<NotebookNote[]>(`${nb(notebookId!)}/notes`),
-    enabled: Boolean(notebookId),
+    enabled: Boolean(notebookId) && enabled,
     refetchOnMount: 'always',
     // Studio outputs generate in the background: poll while any is still generating.
     refetchInterval: (query) =>
@@ -545,11 +545,11 @@ export function exportNotesPath(notebookId: string, format: 'md' | 'docx'): stri
 }
 
 /** Per-concept mastery for a notebook, shared by flashcards, quiz and guided learning. */
-export function useConceptMastery(notebookId: string | undefined) {
+export function useConceptMastery(notebookId: string | undefined, enabled = true) {
   return useQuery({
     queryKey: notebookKeys.mastery(notebookId ?? ''),
     queryFn: () => api<ConceptMastery[]>(`${nb(notebookId!)}/mastery`),
-    enabled: Boolean(notebookId),
+    enabled: Boolean(notebookId) && enabled,
     staleTime: 30_000,
   })
 }

@@ -99,10 +99,17 @@ function stageText(note: NotebookNote): string {
 }
 
 export function StudioPanel(props: StudioPanelProps) {
+  return <StudioWorkspace key={props.notebookId} {...props} />
+}
+
+function StudioWorkspace(props: StudioPanelProps) {
   const { notebookId, notes, openNoteId, setOpenNoteId, generation } = props
   const [drafts, setDrafts] = useState<Record<string, ContentDraft>>({})
   const [customization, setCustomization] = useState<Customization>({ active: null, drafts: {} })
   const [conversions, setConversions] = useState<Record<string, Conversion>>({})
+  // Only visited learning views stay mounted: their mutation observers own pending
+  // and unconfirmed writes. This temporary state ends with the notebook workspace.
+  const [visitedLearning, setVisitedLearning] = useState<string[]>([])
   const convert = useNoteToSource()
   const converting = useRef(false)
   const save = useUpdateNote()
@@ -116,8 +123,12 @@ export function StudioPanel(props: StudioPanelProps) {
     })
   }
   const open = notes.find((note) => note.id === openNoteId) ?? null
-  const openKind = open?.kind
-  if (open) {
+  if (open && (open.kind === 'quiz' || open.kind === 'glossary') && !visitedLearning.includes(open.id)) {
+    setVisitedLearning([...visitedLearning, open.id])
+  }
+  const viewers = notes.filter(note => note.id === open?.id || visitedLearning.includes(note.id))
+  const renderViewer = (open: NotebookNote) => {
+    const openKind = open.kind
     const recorded = conversions[open.id]
     const snapshot = props.sourceSnapshot
     const conversion = recorded?.state === 'done' && snapshot && snapshot.updatedAt > recorded.previousRead && !snapshot.ids.includes(recorded.sourceId)
@@ -126,6 +137,7 @@ export function StudioPanel(props: StudioPanelProps) {
     return <NoteViewer
       key={open.id}
       {...props}
+      active={open.id === openNoteId}
       note={open}
       draft={drafts[open.id]}
       setDraft={(next) => setDraft(open.id, next)}
@@ -179,7 +191,10 @@ export function StudioPanel(props: StudioPanelProps) {
         ? () => generation.run(openKind, { focus: open.meta?.focus, intent: open.meta?.intent ?? undefined }) : undefined}
     />
   }
-  return <StudioHome {...props} drafts={drafts} customization={customization} setCustomization={setCustomization} />
+  return <>
+    {!open ? <StudioHome {...props} drafts={drafts} customization={customization} setCustomization={setCustomization} /> : null}
+    {viewers.map(renderViewer)}
+  </>
 }
 
 function GenerationFeedback({ generation, onRetry }: { generation: StudioGeneration; onRetry?: () => void }) {
@@ -544,7 +559,9 @@ function NoteViewer({
   setDraft,
   saveContent,
   savingAnother,
+  active,
 }: StudioPanelProps & {
+  active: boolean
   note: NotebookNote
   onBack: () => void
   onRemoved: () => void
@@ -598,8 +615,9 @@ function NoteViewer({
     else discard()
   }
   return (
-    <section aria-label={`笔记：${note.title}`} className={`mo-nb-col mo-nb-studio mo-nb-note-open tone-${kindInfo?.tone ?? 'note'}`}>
-      <header className="mo-nb-col-head mo-note-head">
+    <section aria-label={`笔记：${note.title}`} className={`mo-nb-col mo-nb-studio mo-nb-note-open tone-${kindInfo?.tone ?? 'note'}`}
+      hidden={!active} inert={!active} style={!active ? { display: 'none' } : undefined}>
+      {active ? <header className="mo-nb-col-head mo-note-head">
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="返回 Studio" onClick={onBack}>
           <ArrowLeft aria-hidden="true" />
         </button>
@@ -651,8 +669,8 @@ function NoteViewer({
             </button>
           )}
         />
-      </header>
-      {note.status === 'ready' ? (
+      </header> : null}
+      {active && note.status === 'ready' ? (
         <div className="mo-note-toolbar">
           <Button type="button" size="sm" variant="outline" disabled={dirty || saving || conversionBusy || conversion === 'done' || conversion === 'unknown'} onClick={onConvert}>
             {conversion === 'done' ? <Check aria-hidden="true" /> : <Repeat2 aria-hidden="true" />}
@@ -709,12 +727,12 @@ function NoteViewer({
           </div>
         ) : null}
         {note.status === 'ready' && note.kind === 'quiz' && note.meta?.quiz?.length ? (
-          <QuizView note={note} chunks={chunks} onOpenRef={onOpenRef} />
+          <QuizView note={note} chunks={chunks} onOpenRef={onOpenRef} active={active} />
         ) : null}
         {note.status === 'ready' && note.kind === 'glossary' ? (
           <>
             <div className="mo-print-hide">
-              <GlossaryView note={note} chunks={chunks} onOpenRef={onOpenRef} onEvidence={onEvidence} />
+              <GlossaryView note={note} chunks={chunks} onOpenRef={onOpenRef} onEvidence={onEvidence} active={active} />
             </div>
             {/* Printing a deck makes no sense: print/PDF gets the full table instead. */}
             <div className="mo-print-only">
@@ -775,7 +793,7 @@ function NoteViewer({
           />
         ) : null}
       </div>
-      <Dialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+      <Dialog open={active && confirmDiscard} onOpenChange={setConfirmDiscard}>
         <DialogContent returnFocusRef={cancelTrigger}>
           <DialogHeader>
             <DialogTitle>丢弃未保存的修改？</DialogTitle>

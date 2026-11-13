@@ -58,6 +58,7 @@ function renderChangingPanel(initial: ProposalView) {
   )
   const rendered = render(element(initial))
   return {
+    onAsk,
     view: (view: ProposalView, viewing?: ProposalView['stage']) => rendered.rerender(element(view, viewing)),
     cache: () => qc.getQueryData<ProposalView>(proposalKeys.detail(initial.conversation_id)),
   }
@@ -66,6 +67,38 @@ function renderChangingPanel(initial: ProposalView) {
 afterEach(() => { vi.restoreAllMocks(); resetStageKickoffsForTests() })
 
 describe('ProposalPanel', () => {
+  it.each([false, true])('locks an unknown advance (force=%s) through failed and pending reads', async (force) => {
+    const initial = base({ gate: { ok: !force, reason: '待补充' } })
+    let finishRead: (response: Response) => void = () => {}
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new TypeError('lost response'))
+      .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
+    const panel = renderChangingPanel(initial)
+    const advance = () => screen.getByRole('button', { name: force ? '跳过，继续' : '下一阶段' })
+    fireEvent.click(advance())
+    await screen.findByText('暂时无法确认操作结果。请先查看当前开题进度。')
+    expect(advance()).toBeDisabled()
+    fireEvent.click(advance())
+    expect(fetch).toHaveBeenCalledTimes(1)
+    panel.view({ ...initial, stage: 'landscape' }, 'intake')
+    expect(screen.getByRole('button', { name: '回到这一步修改' })).toBeDisabled()
+    panel.view({ ...initial, stage: 'landscape' })
+    expect(panel.onAsk).not.toHaveBeenCalled()
+    panel.view(initial)
+    fireEvent.click(screen.getByRole('button', { name: '核对当前进度' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '核对当前进度' })).toBeEnabled())
+    expect(advance()).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '核对当前进度' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(advance()).toBeDisabled()
+    const next = base({ stage: 'landscape' })
+    finishRead(new Response(JSON.stringify(next)))
+    await waitFor(() => expect(panel.cache()).toEqual(next))
+    panel.view(next)
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  })
+
   it('keeps all contract fields across earlier stage views and explicit conflict reload failures', async () => {
     const initial = base({ stage: 'contract', contract: { ...base().contract, research_question: '已保存' } })
     const current = { ...initial, contract: { ...initial.contract, research_question: '远端更新' } }

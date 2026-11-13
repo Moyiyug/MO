@@ -101,7 +101,11 @@ export interface NotebookLayoutProps {
   onCompact?: () => void
 }
 
-export function NotebookLayout({
+export function NotebookLayout(props: NotebookLayoutProps) {
+  return <NotebookWorkspace key={props.conversationId} {...props} />
+}
+
+function NotebookWorkspace({
   conversationId,
   conversation,
   destination = conversationDestination(conversation.kind),
@@ -128,6 +132,8 @@ export function NotebookLayout({
   const patchSettings = usePatchNotebookSettings(conversationId)
   const runBlocked = useNotebookRunBlocked(conversationId)
   const guidedOn = Boolean(settings.data?.guided)
+  const [visitedGuided, setVisitedGuided] = useState(false)
+  if (guidedOn && !visitedGuided) setVisitedGuided(true)
   const setGuided = (on: boolean) => {
     if (!settings.data || on === guidedOn || runBlocked) return
     patchSettings.mutate({ guided: on, expected_revision: settings.data.revision })
@@ -507,8 +513,10 @@ export function NotebookLayout({
               } : undefined}
             />
           ),
-          main: guidedOn ? (
+          main: <>
+          {visitedGuided || guidedOn ? (
             <GuidedLearningView
+              active={guidedOn}
               notebookId={conversationId}
               chunks={chunks}
               enabledSources={enabled.length}
@@ -541,7 +549,8 @@ export function NotebookLayout({
                 })
               }}
             />
-          ) : (
+          ) : null}
+          {!guidedOn ? (
           <section className="mo-nb-chat" aria-label="对话">
             <header className="mo-nb-col-head mo-nb-chat-head">
               <h2>{isProposal ? '讨论' : '对话'}</h2>
@@ -634,7 +643,8 @@ export function NotebookLayout({
               })}
             </div>
           </section>
-          ),
+          ) : null}
+          </>,
           right: isProposal ? (
             proposal.data ? (
               <ProposalPanel key={conversationId} view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived || runBlocked}

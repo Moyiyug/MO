@@ -1,12 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useState } from 'react'
 
 import { MessageTimeline } from '@/features/agent/components/MessageTimeline'
 import type { ConversationMessage } from '@/types/agent'
-import type { QuizItem } from '@/types/notebook'
+import type { NotebookNote, QuizItem } from '@/types/notebook'
+import { notebookKeys } from '@/api/notebooks'
+import { StudioPanel } from './StudioPanel'
+import { useStudioGeneration } from './useStudioGeneration'
+import { glossaryReviewRequest } from './glossary'
 
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { maskTaskIds, notebookTitle, relativeTime, taskStatusLabel } from './notebookText'
@@ -305,5 +310,128 @@ describe('notebook answer redaction', () => {
     expect(out).not.toContain('/workspace')
     expect(out).not.toContain('sk-abcdefghijk')
     expect(redactAgentMarkdown('/etc/passwd', 'fallback')).toBe('fallback')
+  })
+})
+
+describe('workspace learning ownership', () => {
+  afterEach(() => { vi.unstubAllGlobals(); glossaryReviewRequest.noteId = null })
+  const quiz: QuizItem[] = ['q1', 'q2'].map(id => ({ id, type: 'choice', question: id, concept: 'same', code: null, code_ref: null, options: [`${id}甲`, `${id}乙`], answer: `${id}甲`, explanation: '', refs: [] }))
+  const makeNote = (id: string, kind: 'quiz' | 'glossary', notebook_id = 'nb-1'): NotebookNote => ({
+    id, notebook_id, title: id, content: '', kind, origin: 'studio', status: 'ready', source_message_id: null, evidence_ids: [], created_at: '', updated_at: '',
+    meta: kind === 'quiz' ? { quiz } : { glossary: [{ id: 'g1', term: 'same', explanation: '解释', location: '', refs: [] }, { id: 'g2', term: 'other', explanation: '另一个', location: '', refs: [] }] },
+  }) as NotebookNote
+  function setup(initial = 'quiz') {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    function Workspace({ id, changed = false }: { id: string; changed?: boolean }) {
+      const [open, setOpen] = useState<string | null>(initial)
+      const notes = [makeNote('quiz', 'quiz', id), makeNote('glossary', 'glossary', id)]
+      if (changed) notes[0] = { ...notes[0], meta: { quiz: [{ ...quiz[0], question: 'replacement', answer: 'q1乙' }] } }
+      const generation = useStudioGeneration(id, notes, 1, false, true)
+      return <StudioPanel notebookId={id} notes={notes} generation={generation} enabledSources={1} chunks={chunks}
+        onAsk={vi.fn()} onOpenRef={vi.fn()} onEvidence={vi.fn()} onResearch={vi.fn()} onOpenSettings={vi.fn()}
+        openNoteId={open} setOpenNoteId={setOpen} />
+    }
+    const element = (id = 'nb-1', changed = false) => <QueryClientProvider client={client}><Workspace id={id} changed={changed} /></QueryClientProvider>
+    const view = render(element())
+    return { client, change: (id: string, changed = false) => view.rerender(element(id, changed)) }
+  }
+  async function reopen(name: string) {
+    fireEvent.click(screen.getByRole('button', { name: '返回 Studio' }))
+    expect(screen.queryByRole('radio')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}`) }))
+  }
+  it('honors a new guided review request when reopening a retained glossary', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify([
+      { concept_key: 'same', status: 'mastered' }, { concept_key: 'other', status: 'review' },
+    ]))))
+    setup('glossary')
+    await waitFor(() => expect(screen.getByRole('button', { name: '记住了' })).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(screen.getByRole('radio', { name: '列表' }))
+    fireEvent.click(screen.getByRole('button', { name: '返回 Studio' }))
+    glossaryReviewRequest.noteId = 'glossary'
+    fireEvent.click(screen.getByRole('button', { name: /^glossary/ }))
+    expect(await screen.findByText('复习模式')).toBeVisible()
+    expect(screen.getByTestId('flashcard')).toHaveTextContent('other')
+  })
+  it('finishes a hidden glossary write without stealing focus or starting another read', async () => {
+    let finish: (response: Response) => void = () => {}
+    const request = vi.fn((_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => init?.method
+      ? new Promise(resolve => { finish = resolve }) : Promise.resolve(new Response('[]')))
+    vi.stubGlobal('fetch', request)
+    setup('glossary')
+    await waitFor(() => expect(screen.getByRole('button', { name: '记住了' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: '记住了' }))
+    await waitFor(() => expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: '返回 Studio' }))
+    const visibleControl = screen.getByRole('button', { name: '生成学习指南' })
+    visibleControl.focus()
+    const reads = request.mock.calls.length
+    await act(async () => finish(new Response(JSON.stringify({ concept_key: 'same', status: 'mastered', attempts: 1 }))))
+    expect(visibleControl).toHaveFocus()
+    expect(screen.queryByRole('button', { name: '记住了' })).toBeNull()
+    expect(request).toHaveBeenCalledTimes(reads)
+  })
+  it('keeps pending quiz ownership and local-only recovery through Studio and another note', async () => {
+    const failures: ((reason: Error) => void)[] = []
+    const request = vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => init?.method
+      ? new Promise((_resolve, reject) => failures.push(reject))
+      : Promise.resolve(new Response(JSON.stringify(String(input).endsWith('/notes') ? [makeNote('quiz', 'quiz')] : []))))
+    vi.stubGlobal('fetch', request)
+    const view = setup()
+    await waitFor(() => expect(view.client.getQueryData(notebookKeys.mastery('nb-1'))).toEqual([]))
+    fireEvent.click(screen.getByRole('radio', { name: 'q1甲' }))
+    await waitFor(() => expect(failures).toHaveLength(2))
+    await reopen('quiz')
+    expect(screen.getByRole('radio', { name: 'q2甲' })).toHaveAttribute('aria-disabled', 'true')
+    await act(async () => failures.forEach(reject => reject(new TypeError('lost'))))
+    fireEvent.click(await screen.findByRole('button', { name: '核对答题进度' }))
+    fireEvent.click(await screen.findByRole('button', { name: '保留本地答案并继续' }))
+    fireEvent.click(screen.getByRole('button', { name: '核对掌握记录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '按已读状态继续' }))
+    await reopen('glossary')
+    await reopen('quiz')
+    expect(screen.getByText(/答对了/)).toBeVisible()
+    expect(screen.getByText('前一次答题进度仍无法确认')).toBeVisible()
+    fireEvent.click(screen.getByRole('radio', { name: 'q2甲' }))
+    expect(screen.getAllByText(/答对了/)).toHaveLength(2)
+    expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(2)
+  })
+  it('keeps pending and unknown glossary concepts protected while unrelated concepts remain usable', async () => {
+    let fail: (reason: Error) => void = () => {}
+    const request = vi.fn((_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => init?.method
+      ? new Promise((_resolve, reject) => { fail = reject }) : Promise.resolve(new Response('[]')))
+    vi.stubGlobal('fetch', request)
+    setup('glossary')
+    await waitFor(() => expect(screen.getByRole('button', { name: '记住了' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: '记住了' }))
+    await waitFor(() => expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(1))
+    await reopen('glossary')
+    expect(screen.getByRole('button', { name: '记住了' })).toBeDisabled()
+    await act(async () => fail(new TypeError('lost')))
+    fireEvent.click(await screen.findByRole('button', { name: '核对掌握记录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '按已读状态继续' }))
+    await reopen('quiz')
+    await reopen('glossary')
+    expect(screen.getByRole('button', { name: '记住了' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '下一张' }))
+    expect(screen.getByRole('button', { name: '记住了' })).toBeEnabled()
+    expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(1)
+  })
+  it('isolates quiz answers from replacement content and another notebook without clearing uncertainty', async () => {
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method) throw new TypeError('lost')
+      return new Response(JSON.stringify(String(input).endsWith('/notes') ? [makeNote('quiz', 'quiz')] : []))
+    })
+    vi.stubGlobal('fetch', request)
+    const view = setup()
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('radio', { name: 'q1甲' }))
+    await screen.findByRole('button', { name: '核对答题进度' })
+    view.change('nb-1', true)
+    expect(screen.queryByText(/答对了|答错了/)).toBeNull()
+    expect(screen.getByRole('radio', { name: 'q1甲' })).toHaveAttribute('aria-disabled', 'true')
+    view.change('nb-2')
+    expect(screen.queryByText('答题进度待核对')).toBeNull()
+    expect(screen.getByRole('radio', { name: 'q1甲' })).toHaveAttribute('aria-checked', 'false')
   })
 })

@@ -15,26 +15,38 @@ import type { ChunkIndex } from './useChunkIndex'
 import { isCorrect } from './quizScore'
 
 export interface QuizViewProps {
+  active?: boolean
   note: NotebookNote
   chunks: ChunkIndex
   onOpenRef: (ref: string) => void
 }
 
-export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
+export function QuizView({ note, chunks, onOpenRef, active = true }: QuizViewProps) {
   const quiz = useMemo(() => note.meta?.quiz ?? [], [note.meta?.quiz])
   const saved = note.meta?.progress?.answers ?? {}
   const [answers, setAnswers] = useState<Record<string, string>>(saved)
   const [revealed, setRevealed] = useState<Record<string, boolean>>(() => Object.fromEntries(Object.keys(saved).map((k) => [k, true])))
   const [wrongOnly, setWrongOnly] = useState(false)
   const [round, setRound] = useState(0)
+  const contentIdentity = JSON.stringify(quiz)
+  const [answerIdentity, setAnswerIdentity] = useState(contentIdentity)
+  if (answerIdentity !== contentIdentity) {
+    // Progress has no content revision. Never carry old local answers onto a
+    // replacement question; keep the write observers and uncertainty below.
+    setAnswerIdentity(contentIdentity)
+    setAnswers({})
+    setRevealed({})
+    setWrongOnly(false)
+    setRound(value => value + 1)
+  }
   const [progressRead, setProgressRead] = useState<'idle' | 'unmatched' | 'error'>('idle')
   const [masteryRead, setMasteryRead] = useState<'idle' | 'refreshed' | 'error'>('idle')
   const [pendingReset, setPendingReset] = useState(false)
   const [localOnly, setLocalOnly] = useState(false)
   const [unconfirmedConcepts, setUnconfirmedConcepts] = useState<string[]>([])
   const [skippedMastery, setSkippedMastery] = useState(false)
-  const notes = useNotebookNotes(note.notebook_id)
-  const masteryQuery = useConceptMastery(note.notebook_id)
+  const notes = useNotebookNotes(note.notebook_id, active)
+  const masteryQuery = useConceptMastery(note.notebook_id, active)
   const save = useSaveNoteProgress()
   const mastery = useRecordMastery()
   const progressUnknown = save.isError && notebookWriteUnconfirmed(save.error)
@@ -99,7 +111,7 @@ export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
   const visible = wrongOnly ? quiz.filter((item) => wrongIds.has(item.id)) : quiz
 
   const submit = (item: QuizItem, value: string) => {
-    if (blocked || save.isError || revealed[item.id]) return
+    if (!active || blocked || save.isError || revealed[item.id]) return
     const next = { ...answers, [item.id]: value }
     setAnswers(next)
     setRevealed((current) => ({ ...current, [item.id]: true }))

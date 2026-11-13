@@ -135,14 +135,23 @@ export function ProposalProgress({ view, viewing, busy, onAsk, onReturnCurrent }
   onReturnCurrent?: () => void
 }) {
   const action = useRunProposal(view.conversation_id)
-  const pending = busy || action.pending
   const [mapOpen, setMapOpen] = useState(false)
   const mapTrigger = useRef<HTMLElement | null>(null)
   const [error, setError] = useState<'unknown' | 'failed' | null>(null)
   const readCurrent = useReadCurrentProposal(view.conversation_id)
   const [checking, setChecking] = useState(false)
+  // A successful read can update the query before the parent renders its new stage.
+  // Keep the old stage inert throughout that handoff as well as unknown/read states.
+  const [confirmedStage, setConfirmedStage] = useState<ProposalStage | null>(null)
+  const [attemptedStage, setAttemptedStage] = useState<ProposalStage | null>(null)
+  if (confirmedStage !== null && confirmedStage === view.stage) setConfirmedStage(null)
+  const pending = busy || action.pending || error === 'unknown' || checking ||
+    (confirmedStage !== null && confirmedStage !== view.stage)
   const run = async (input: ProposalAction) => {
+    if (pending) return undefined
     setError(null)
+    setAttemptedStage(view.stage)
+    setConfirmedStage(null)
     try {
       const next = await action.execute(input)
       if (!next && input.type !== 'checkpoint') setError('unknown')
@@ -180,9 +189,11 @@ export function ProposalProgress({ view, viewing, busy, onAsk, onReturnCurrent }
       {error ? <ActionFeedback state={error === 'unknown' ? 'unknown' : 'submit-error'} description={
         error === 'unknown' ? '暂时无法确认操作结果。请先查看当前开题进度。' : '操作没有成功，请核对后重试。'
       } action={error === 'unknown' ? <button type="button" className="m3-btn m3-btn--outlined" disabled={checking} onClick={async () => {
+        if (checking) return
         setChecking(true)
         try {
-          await readCurrent()
+          const current = await readCurrent()
+          setConfirmedStage(current.stage)
           setError(null)
         } catch {
           // The cached progress and the unresolved result remain visible.
@@ -190,6 +201,7 @@ export function ProposalProgress({ view, viewing, busy, onAsk, onReturnCurrent }
           setChecking(false)
         }
       }}>核对当前进度</button> : null} /> : null}
+      {error === 'unknown' && attemptedStage ? <p className="text-sm text-m3-on-surface-variant">待核对的操作来自{view.stages.find(stage => stage.id === attemptedStage)?.label}阶段。</p> : null}
       {isCurrent ? <GuidedOfferCard view={view} busy={pending} mainAction={!frontier}
         onResolve={decision => void run({ type: 'guidedOffer', decision })} /> : null}
       {!isCurrent ? (

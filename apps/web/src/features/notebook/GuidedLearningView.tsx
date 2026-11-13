@@ -38,6 +38,8 @@ import { codeOnFirstMention } from './notebookText'
 import type { ChunkIndex } from './useChunkIndex'
 
 export interface GuidedLearningViewProps {
+  /** Retain drafts and mutation ownership, but stop reads and hide controls in chat mode. */
+  active?: boolean
   notebookId: string
   chunks: ChunkIndex
   enabledSources: number
@@ -75,18 +77,19 @@ type Act = (name: GuidedActionName, text?: string) => Promise<'accepted' | 'reje
 
 /** 引导学习: a dedicated tutoring view (route rail + lesson + check card), driven by the server phase machine. */
 export function GuidedLearningView(props: GuidedLearningViewProps) {
-  const { notebookId } = props
-  const guided = useGuided(notebookId)
+  const { notebookId, active = true } = props
+  const guided = useGuided(notebookId, active)
   const action = useGuidedAction()
   const runBlocked = useNotebookRunBlocked(notebookId)
   const client = useQueryClient()
   const session = guided.data?.session ?? null
   const wasBusy = useRef<string | null>(null)
   useEffect(() => {
+    if (!active) return
     // When a background job finishes, mastery (flashcards) may have changed.
     if (wasBusy.current && !session?.busy) void client.invalidateQueries({ queryKey: notebookKeys.mastery(notebookId) })
     wasBusy.current = session?.busy ?? null
-  }, [session?.busy, client, notebookId])
+  }, [session?.busy, client, notebookId, active])
 
   const [uncertain, setUncertain] = useState<GuidedAttempt | null>(null)
   const [lastAttempt, setLastAttempt] = useState<GuidedAttempt | null>(null)
@@ -100,7 +103,7 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
     setReadStatus(result.isError ? 'error' : 'read')
   }
   const act: Act = async (name, text) => {
-    if (pending || !session || session.busy || (name === 'restart' && runBlocked)) return 'rejected'
+    if (!active || pending || !session || session.busy || (name === 'restart' && runBlocked)) return 'rejected'
     let before = session
     if (uncertain && readStatus === 'continued') {
       setCheckingBeforeWrite(true)
@@ -136,15 +139,15 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
   let body: ReactNode
   if (guided.isLoading) body = <div className="mo-guided-center"><Skeleton shape="lesson" className="w-full max-w-xl" /></div>
   else if (!session) body = guided.data ? <StartScreen {...props} state={guided.data} runBlocked={runBlocked || pending} reload={guided.refetch} /> : null
-  else if (session.phase === 'planning' || (session.phase === 'failed' && !session.steps.length)) body = <Planning session={session} onRetry={() => void act('retry')} pending={pending} />
+  else if (session.phase === 'planning' || (session.phase === 'failed' && !session.steps.length)) body = active ? <Planning session={session} onRetry={() => void act('retry')} pending={pending} /> : null
   else if (session.phase === 'ready') body = <RoutePreview session={session} onBegin={() => void act('begin')} pending={pending} />
   else if (session.phase === 'done') body = <Completion session={session} {...props} onRestart={() => void act('restart')} restartBlocked={pending || runBlocked || Boolean(session.busy)} />
   else body = <Learning key={session.id} session={session} {...props} act={act} pending={pending}
     recordedAnswer={lastAttempt?.name === 'answer' && guidedActionOutcome(lastAttempt, session) === 'recorded'} />
 
   return (
-    <section className="mo-nb-chat mo-guided" aria-label="引导学习">
-      <header className="mo-nb-col-head mo-guided-head">
+    <section className="mo-nb-chat mo-guided" aria-label="引导学习" hidden={!active} inert={!active} style={!active ? { display: 'none' } : undefined}>
+      {active ? <header className="mo-nb-col-head mo-guided-head">
         <h2 className="sr-only">引导学习</h2>
         {props.modeSwitch ?? <h2 aria-hidden="true">引导学习</h2>}
         {props.lensSwitch}
@@ -164,7 +167,7 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
             </button>
           )}
         />
-      </header>
+      </header> : null}
       {guided.isError ? (
         <ActionFeedback state={session ? 'stale' : 'read-error'} description="无法读取学习路线。"
           action={<button type="button" className="ui-btn ui-btn--secondary" onClick={() => void guided.refetch()}>重新读取</button>} />
@@ -455,7 +458,7 @@ function Learning({ session, chunks, onOpenRef, act, pending, recordedAnswer }: 
           </div>
         ) : null}
         {session.check && ['checking', 'answered', 'revealed'].includes(session.phase) ? (
-          <CheckCard key={session.current_step} session={session} md={md} onOpenRef={onOpenRef} act={act} pending={pending} />
+          <CheckCard key={`${session.current_step}:${JSON.stringify(session.check)}`} session={session} md={md} onOpenRef={onOpenRef} act={act} pending={pending} />
         ) : null}
     </div>
   )

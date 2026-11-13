@@ -15,6 +15,7 @@ import { notebookWriteUnconfirmed } from './notebookWrites'
 import { chunkLocation, type ChunkIndex } from './useChunkIndex'
 
 export interface GlossaryViewProps {
+  active?: boolean
   note: NotebookNote
   chunks: ChunkIndex
   onOpenRef: (ref: string) => void
@@ -24,14 +25,11 @@ export interface GlossaryViewProps {
 type Mode = 'cards' | 'list'
 
 /** Studio 术语表: flip-style memory cards with mastery tracking, plus a wrapping list view. */
-export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryViewProps) {
+export function GlossaryView({ note, chunks, onOpenRef, onEvidence, active = true }: GlossaryViewProps) {
   const glossary = useMemo(() => glossaryOf(note.content, note.meta?.glossary), [note.content, note.meta?.glossary])
   const [mode, setMode] = useState<Mode>('cards')
-  const [autoReview] = useState(() => glossaryReviewRequest.noteId === note.id)
-  useEffect(() => {
-    if (autoReview) glossaryReviewRequest.noteId = null
-  }, [autoReview])
-  const server = useConceptMastery(note.notebook_id)
+  if (active && glossaryReviewRequest.noteId === note.id && mode !== 'cards') setMode('cards')
+  const server = useConceptMastery(note.notebook_id, active)
   const record = useRecordMastery()
   const reset = useResetMastery()
   const [readResult, setReadResult] = useState<'idle' | 'unmatched' | 'error'>('idle')
@@ -49,7 +47,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
   const failed = reset.isError ? reset : record
   const unknown = failed.isError && notebookWriteUnconfirmed(failed.error)
   const pending = record.isPending || reset.isPending
-  const blocked = pending || unknown || !server.data
+  const blocked = !active || pending || unknown || !server.data
   const persist = async (item: GlossaryItem, value: Mastery) => {
     const key = conceptKey(item.term)
     if (blocked || unconfirmedConcepts.includes(key)) return false
@@ -146,7 +144,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
         />
       ) : null}
       {mode === 'cards' ? (
-        <FlashDeck autoReviewOnce={autoReview} items={glossary.items} mastery={mastery} masteryAvailable={Boolean(server.data)} blocked={blocked}
+        <FlashDeck key={JSON.stringify(glossary.items)} active={active} noteId={note.id} items={glossary.items} mastery={mastery} masteryAvailable={Boolean(server.data)} blocked={blocked}
           unconfirmedConcepts={unconfirmedConcepts} pending={pending} onMark={persist} onReset={resetAll} chunks={chunks} onOpenRef={onOpenRef} />
       ) : (
         <GlossaryList items={glossary.items} mastery={mastery} chunks={chunks} onOpenRef={onOpenRef} />
@@ -166,6 +164,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
 }
 
 function FlashDeck({
+  active,
   items,
   mastery,
   masteryAvailable,
@@ -176,9 +175,10 @@ function FlashDeck({
   onReset,
   chunks,
   onOpenRef,
-  autoReviewOnce = false,
+  noteId,
 }: {
-  autoReviewOnce?: boolean
+  active: boolean
+  noteId: string
   items: GlossaryItem[]
   mastery: Record<string, Mastery>
   masteryAvailable: boolean
@@ -198,7 +198,7 @@ function FlashDeck({
   const [flipped, setFlipped] = useState(false)
   const [direction, setDirection] = useState<'next' | 'prev'>('next')
   const deckRef = useRef<HTMLDivElement>(null)
-  const autoReview = useRef(autoReviewOnce)
+  const autoReview = useRef(glossaryReviewRequest.noteId === noteId)
   const byId = useMemo(() => Object.fromEntries(items.map((item) => [item.id, item])), [items])
   const deck = (review ?? order).map((id) => byId[id]).filter(Boolean)
   const unmastered = items.filter((item) => mastery[item.id] !== 'known')
@@ -208,19 +208,24 @@ function FlashDeck({
   const markBlocked = blocked || Boolean(card && unconfirmedConcepts.includes(conceptKey(card.term)))
 
   useEffect(() => {
-    deckRef.current?.focus({ preventScroll: true })
-  }, [])
+    if (active && !deckRef.current?.closest('[hidden], [inert]')) deckRef.current?.focus({ preventScroll: true })
+  }, [active])
   // Arriving from the guided-learning summary: start on the 再看看 cards once mastery has loaded.
   const againIds = again.map((item) => item.id).join(',')
   useEffect(() => {
+    if (!active) return
+    if (glossaryReviewRequest.noteId === noteId) {
+      autoReview.current = true
+      glossaryReviewRequest.noteId = null
+    }
     if (!autoReview.current || !againIds || pending) return
     autoReview.current = false
     setReview(againIds.split(','))
-  }, [againIds, pending])
+  }, [againIds, pending, active, noteId])
 
   const go = (next: number) => {
     // Keep keys (Space / ← →) on the deck after clicking a button, so Space never re-presses 记住了.
-    deckRef.current?.focus({ preventScroll: true })
+    if (!deckRef.current?.closest('[hidden], [inert]')) deckRef.current?.focus({ preventScroll: true })
     const clamped = Math.max(0, Math.min(deck.length, next))
     if (clamped === index) return
     setDirection(clamped > index ? 'next' : 'prev')
@@ -276,7 +281,7 @@ function FlashDeck({
           <b>{done ? deck.length : index + 1}</b> / {deck.length}
         </span>
         {/* AUDIT D3: 洗牌 / 只看再看看 / 重置 live in one ⋯ menu */}
-        <Menu
+        {active ? <Menu
           label="卡片操作"
           className="mo-flash-menu"
           items={[
@@ -300,7 +305,7 @@ function FlashDeck({
               <MoreHorizontal aria-hidden="true" />
             </button>
           )}
-        />
+        /> : null}
       </div>
       <ol className="mo-flash-ticks" aria-label="卡片进度">
         {deck.map((item, i) => (

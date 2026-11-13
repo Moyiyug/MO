@@ -60,6 +60,84 @@ const posted = () =>
     .map(([url, init]) => [String(url), JSON.parse(String((init as RequestInit).body))] as const)
 
 describe('guided learning view', () => {
+  function workspace() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const element = (id: string) => <MemoryRouter><QueryClientProvider client={client}>
+      <NotebookLayout conversationId={id}
+        conversation={{ id, kind: 'notebook', title: '笔记本', status: 'idle', last_message_seq: 0, last_event_seq: 0, active_turn_id: null, created_at: '', updated_at: '', archived_at: null }}
+        messages={[]} streamConnection="offline" archived={false} activeTurn={false} evidenceTaskIds={{}}
+        onEvidence={vi.fn()} composer={() => null} timeline={() => null} />
+    </QueryClientProvider></MemoryRouter>
+    const view = render(element('nb-1'))
+    return {
+      client,
+      mode: async (guided: boolean) => {
+        act(() => { client.setQueryData(notebookKeys.settings('nb-1'), { guided, lens: 'balanced', revision: 2 }) })
+        await waitFor(() => expect(Boolean(screen.queryByRole('region', { name: '引导学习' }))).toBe(guided))
+      },
+      notebook: (id: string) => view.rerender(element(id)),
+      session: (session: GuidedSession) => act(() => { state = { ...state, session }; client.setQueryData(notebookKeys.guided('nb-1'), state) }),
+    }
+  }
+
+  it('retains goal and level across modes but isolates another notebook', async () => {
+    state = { session: null, weak_concepts: [], suggested_goal: '目标' }
+    fetchMock.mockImplementation(guidedFetch)
+    const view = workspace()
+    fireEvent.change(await screen.findByRole('textbox', { name: '学习目标' }), { target: { value: '未发送的目标' } })
+    fireEvent.click(screen.getByRole('radio', { name: /能改代码/ }))
+    fireEvent.click(screen.getByRole('button', { name: /关注：/ }))
+    expect(screen.getByRole('dialog', { name: '选择关注视角' })).toBeVisible()
+    await view.mode(false)
+    expect(screen.queryByRole('textbox', { name: '学习目标' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '选择关注视角' })).toBeNull()
+    await view.mode(true)
+    expect(await screen.findByRole('textbox', { name: '学习目标' })).toHaveValue('未发送的目标')
+    expect(screen.getByRole('radio', { name: /能改代码/ })).toBeChecked()
+    view.notebook('nb-2')
+    expect(await screen.findByRole('textbox', { name: '学习目标' })).toHaveValue('')
+    expect(posted()).toHaveLength(0)
+  })
+
+  it('retains pending and unknown answers across modes without unlocking replay', async () => {
+    let reject: (error: Error) => void = () => {}
+    fetchMock.mockImplementation((input, init) => init?.method === 'POST'
+      ? new Promise((_resolve, fail) => { reject = fail }) : guidedFetch(input, init))
+    const view = workspace()
+    const answer = () => screen.getByPlaceholderText('用一两句话回答；也可以问别的问题，或输入「直接告诉我」')
+    await screen.findByRole('region', { name: '检查题' })
+    fireEvent.change(answer(), { target: { value: '待核对答案' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+    await waitFor(() => expect(posted()).toHaveLength(1))
+    await view.mode(false)
+    await view.mode(true)
+    expect(answer()).toHaveValue('待核对答案')
+    expect(screen.getByRole('button', { name: '提交' })).toBeDisabled()
+    await act(async () => reject(new TypeError('lost response')))
+    await screen.findByRole('button', { name: '核对路线状态' })
+    await view.mode(false)
+    await view.mode(true)
+    expect(screen.getByRole('button', { name: '提交' })).toBeDisabled()
+    expect(answer()).toHaveValue('待核对答案')
+    expect(posted()).toHaveLength(1)
+  })
+
+  it('does not apply an answer draft to a replacement question, step or session', async () => {
+    fetchMock.mockImplementation(guidedFetch)
+    const view = workspace()
+    await screen.findByRole('region', { name: '检查题' })
+    const answer = () => screen.getByPlaceholderText('用一两句话回答；也可以问别的问题，或输入「直接告诉我」')
+    for (const next of [
+      { ...checking, check: { ...checking.check!, question: '替换的问题' } },
+      { ...checking, current_step: 2 },
+      { ...checking, id: 'gs2' },
+    ]) {
+      fireEvent.change(answer(), { target: { value: '上一题草稿' } })
+      view.session(next)
+      await waitFor(() => expect(answer()).toHaveValue(''))
+    }
+  })
+
   beforeEach(() => vi.stubGlobal('fetch', fetchMock))
   afterEach(() => {
     useAgentUiStore.getState().closeSourcePreview()
