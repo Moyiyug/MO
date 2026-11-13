@@ -29,7 +29,7 @@ import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 import type { GuidedActionName, GuidedCode, GuidedLevel, GuidedSession, GuidedState, GuidedStep } from '@/types/notebook'
 
 import { InlineCode } from './InlineCode'
-import { guidedActionRecorded, guidedErrorText, type GuidedAttempt } from './guidedActionResult'
+import { guidedActionOutcome, guidedErrorText, recordedAnswerErrorCopy, repeatsGuidedAction, type GuidedAttempt } from './guidedActionResult'
 import { lensOption } from './lens'
 import { notebookWriteUnconfirmed } from './notebookWrites'
 import { GUIDED_LENS_NOTE } from './settingsWrite'
@@ -89,9 +89,11 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
   }, [session?.busy, client, notebookId])
 
   const [uncertain, setUncertain] = useState<GuidedAttempt | null>(null)
+  const [lastAttempt, setLastAttempt] = useState<GuidedAttempt | null>(null)
   const [readStatus, setReadStatus] = useState<'idle' | 'read' | 'error' | 'continued'>('idle')
   const [checkingBeforeWrite, setCheckingBeforeWrite] = useState(false)
-  const unknown = Boolean(uncertain && !guidedActionRecorded(uncertain, session))
+  const unresolved = Boolean(uncertain && guidedActionOutcome(uncertain, session) === 'unknown')
+  const unknown = unresolved && readStatus !== 'continued'
   const pending = action.isPending || unknown || checkingBeforeWrite
   async function verifyAction() {
     const result = await guided.refetch()
@@ -100,23 +102,33 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
   const act: Act = async (name, text) => {
     if (pending || !session || session.busy || (name === 'restart' && runBlocked)) return 'rejected'
     let before = session
-    if (readStatus === 'continued') {
+    if (uncertain && readStatus === 'continued') {
       setCheckingBeforeWrite(true)
       const result = await guided.refetch()
       setCheckingBeforeWrite(false)
       const current = result.data?.session
-      if (result.isError || !current || current.busy || current.id !== session.id ||
+      if (result.isError || !result.data) return 'rejected'
+      const outcome = guidedActionOutcome(uncertain, result.data.session)
+      if (outcome !== 'unknown') {
+        setUncertain(null)
+        setReadStatus('idle')
+        if (outcome === 'recorded' && repeatsGuidedAction(uncertain, { before: session, name, text })) return 'accepted'
+        if (outcome === 'failed') return 'rejected'
+      }
+      if (!current || current.busy || current.id !== session.id ||
         current.phase !== session.phase || current.current_step !== session.current_step) return 'rejected'
       before = current
     }
     setUncertain(null)
     setReadStatus('idle')
+    const attempt = { before, name, text }
+    setLastAttempt(attempt)
     try {
       const result = await action.mutateAsync({ notebookId, action: name, text })
-      return result.session?.error && !result.session.busy ? 'rejected' : 'accepted'
+      return guidedActionOutcome(attempt, result.session) === 'failed' ? 'rejected' : 'accepted'
     } catch (error) {
       if (!notebookWriteUnconfirmed(error)) return 'rejected'
-      setUncertain({ before, name, text })
+      setUncertain(attempt)
       return 'unknown'
     }
   }
@@ -127,7 +139,8 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
   else if (session.phase === 'planning' || (session.phase === 'failed' && !session.steps.length)) body = <Planning session={session} onRetry={() => void act('retry')} pending={pending} />
   else if (session.phase === 'ready') body = <RoutePreview session={session} onBegin={() => void act('begin')} pending={pending} />
   else if (session.phase === 'done') body = <Completion session={session} {...props} onRestart={() => void act('restart')} restartBlocked={pending || runBlocked || Boolean(session.busy)} />
-  else body = <Learning key={session.id} session={session} {...props} act={act} pending={pending} />
+  else body = <Learning key={session.id} session={session} {...props} act={act} pending={pending}
+    recordedAnswer={lastAttempt?.name === 'answer' && guidedActionOutcome(lastAttempt, session) === 'recorded'} />
 
   return (
     <section className="mo-nb-chat mo-guided" aria-label="引导学习">
@@ -162,14 +175,11 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
           action={<div className="flex flex-wrap gap-2">
             <button type="button" className="ui-btn ui-btn--secondary" disabled={guided.isFetching} onClick={() => void verifyAction()}>核对路线状态</button>
             {readStatus === 'read' && !session?.busy ? (
-              <button type="button" className="ui-btn ui-btn--secondary" disabled={guided.isFetching} onClick={() => {
-                setUncertain(null)
-                setReadStatus('continued')
-              }}>保留输入并继续</button>
+              <button type="button" className="ui-btn ui-btn--secondary" disabled={guided.isFetching} onClick={() => setReadStatus('continued')}>保留输入并继续</button>
             ) : null}
           </div>} />
       ) : null}
-      {readStatus === 'continued' ? <ActionFeedback state="unknown" description="前一次操作仍无法确认。可以继续按当前路线操作。" /> : null}
+      {readStatus === 'continued' && unresolved ? <ActionFeedback state="unknown" description="前一次操作仍无法确认。可以继续按当前路线操作。" /> : null}
       {action.isError && !notebookWriteUnconfirmed(action.error) ? (
         <ActionFeedback state="submit-error" description={guidedErrorText(action.error, '操作失败，请重试。')} />
       ) : null}
@@ -386,7 +396,12 @@ function CodeBlock({ code, note, onOpenRef }: { code: GuidedCode; note?: string;
   )
 }
 
-function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningViewProps & { session: GuidedSession; act: Act; pending: boolean }) {
+function Learning({ session, chunks, onOpenRef, act, pending, recordedAnswer }: GuidedLearningViewProps & {
+  session: GuidedSession
+  act: Act
+  pending: boolean
+  recordedAnswer: boolean
+}) {
   const step = session.steps[session.current_step]
   const lesson = session.lesson
   const md = (content: string, className = '') => <NotebookMarkdown content={content} chunks={chunks} onSourceRef={onOpenRef} className={`mo-msg-prose ${className}`} />
@@ -413,7 +428,8 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
             <ActionFeedback state="submit-error" description={session.error ?? '这一步生成失败。'} />
             <button type="button" className="ui-btn ui-btn--primary" disabled={pending || Boolean(session.busy)} onClick={() => void act('retry')}><RotateCcw aria-hidden="true" />重试这一步</button>
           </div>
-        ) : session.error && !session.busy ? <ActionFeedback state="submit-error" description={session.error} /> : null}
+        ) : session.error && !session.busy ? <ActionFeedback state="submit-error"
+          description={recordedAnswer ? recordedAnswerErrorCopy(session.error) : session.error} /> : null}
         {!lesson && session.busy === 'teach' ? <LessonSkeleton /> : null}
         {lesson && texts ? (
           <article key={session.current_step} className="mo-guided-lesson" aria-label="讲解">
@@ -475,10 +491,11 @@ function CheckCard({
   const open = session.phase === 'checking'
   const last = session.steps.length - 1 === session.current_step
   if (submitted && !session.busy) {
-    if (guidedActionRecorded(submitted.attempt, session)) {
+    const outcome = guidedActionOutcome(submitted.attempt, session)
+    if (outcome === 'recorded') {
       if (draft === submitted.draft) setDraft('')
       setSubmitted(null)
-    }
+    } else if (outcome === 'failed') setSubmitted(null)
   }
   const submit = async () => {
     const text = draft.trim()

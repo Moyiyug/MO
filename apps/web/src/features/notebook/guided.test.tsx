@@ -196,6 +196,56 @@ describe('guided learning view', () => {
     expect(posted()).toHaveLength(1)
   })
 
+  it.each(['same answer', 'edited answer', 'hint'] as const)('rechecks a delayed result before a new write (%s)', async (scenario) => {
+    const hint = scenario === 'hint'
+    const answer = '第一次提交的答案'
+    const nextAnswer = scenario === 'edited answer' ? '新的答案' : answer
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === 'POST' && posted().length === 1) throw new TypeError('lost response')
+      return guidedFetch(input, init)
+    })
+    renderView()
+    const field = await screen.findByLabelText('你的回答')
+    const send = () => userEvent.click(screen.getByRole('button', { name: hint ? /提示 2\/3/ : '提交' }))
+    if (!hint) fireEvent.change(field, { target: { value: answer } })
+    await send()
+    await userEvent.click(await screen.findByRole('button', { name: '核对路线状态' }))
+    await userEvent.click(await screen.findByRole('button', { name: '保留输入并继续' }))
+    state = { ...state, session: {
+      ...checking, updated_at: '2026-10-21T00:00:00Z',
+      ...(hint ? { hint_level: 2, hints: [...checking.hints, { t: 4, level: 2, text: '迟到的提示', refs: [] }] }
+        : { feedback: [...checking.feedback, { ...checking.feedback[0], t: 4, answer, text: '原答案已判分' }] }),
+    } }
+    if (!hint) fireEvent.change(field, { target: { value: nextAnswer } })
+    await send()
+    await screen.findByText(hint ? '迟到的提示' : '原答案已判分')
+    await waitFor(() => expect(field).not.toHaveAttribute('readonly'))
+    expect(posted()).toHaveLength(scenario === 'edited answer' ? 2 : 1)
+    if (scenario === 'edited answer') expect(posted()[1][1].text).toBe(nextAnswer)
+  })
+
+  it.each([false, true])('resolves an asynchronous grade failure with or without recorded feedback (%s)', async (recorded) => {
+    const answer = '已发出的原答案'
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method !== 'POST') return guidedFetch(input, init)
+      state = { ...state, session: {
+        ...checking, updated_at: '2026-10-21T00:00:00Z', error: '批改失败，请再提交一次。',
+        feedback: recorded ? [...checking.feedback, { ...checking.feedback[0], t: 4, answer, text: '原答案已记录' }] : checking.feedback,
+      } }
+      throw new TypeError('lost response')
+    })
+    renderView()
+    const field = await screen.findByLabelText('你的回答')
+    fireEvent.change(field, { target: { value: answer } })
+    await userEvent.click(screen.getByRole('button', { name: '提交' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(recorded ? '后续' : '批改失败')
+    await waitFor(() => expect(field).not.toHaveAttribute('readonly'))
+    expect(screen.queryByRole('button', { name: '核对路线状态' })).toBeNull()
+    expect(field).toHaveValue(recorded ? '' : answer)
+    if (recorded) expect(screen.getByText('原答案已记录')).toBeVisible()
+    expect(posted()).toHaveLength(1)
+  })
+
   it.each([false, true])('keeps upstream error details out of guided feedback (active route: %s)', async (active) => {
     state = { ...state, session: active ? checking : null }
     fetchMock.mockImplementation(async (input, init) => init?.method === 'POST'

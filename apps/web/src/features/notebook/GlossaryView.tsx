@@ -146,7 +146,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
         />
       ) : null}
       {mode === 'cards' ? (
-        <FlashDeck autoReviewOnce={autoReview} items={glossary.items} mastery={mastery} blocked={blocked}
+        <FlashDeck autoReviewOnce={autoReview} items={glossary.items} mastery={mastery} masteryAvailable={Boolean(server.data)} blocked={blocked}
           unconfirmedConcepts={unconfirmedConcepts} pending={pending} onMark={persist} onReset={resetAll} chunks={chunks} onOpenRef={onOpenRef} />
       ) : (
         <GlossaryList items={glossary.items} mastery={mastery} chunks={chunks} onOpenRef={onOpenRef} />
@@ -168,6 +168,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
 function FlashDeck({
   items,
   mastery,
+  masteryAvailable,
   blocked,
   unconfirmedConcepts,
   pending,
@@ -180,6 +181,7 @@ function FlashDeck({
   autoReviewOnce?: boolean
   items: GlossaryItem[]
   mastery: Record<string, Mastery>
+  masteryAvailable: boolean
   blocked: boolean
   unconfirmedConcepts: string[]
   pending: boolean
@@ -330,13 +332,15 @@ function FlashDeck({
       ) : (
         <div className="mo-flash-done" role="status">
           <p className="mo-flash-done-title">这一轮看完了</p>
-          <p>
-            记住 <b className="text-[var(--mo-success)]">{deck.filter((item) => mastery[item.id] === 'known').length}</b> 张 ·
-            再看看 <b className="text-[var(--mo-warning)]">{deck.filter((item) => mastery[item.id] === 'again').length}</b> 张
-          </p>
+          {masteryAvailable ? (
+            <p>
+              记住 <b className="text-m3-on-ok">{deck.filter((item) => mastery[item.id] === 'known').length}</b> 张 ·
+              再看看 <b className="text-m3-on-warn">{deck.filter((item) => mastery[item.id] === 'again').length}</b> 张
+            </p>
+          ) : null}
           <div className="flex flex-wrap justify-center gap-2">
             <button type="button" className="ui-btn ui-btn--secondary" disabled={pending} onClick={restart}>从头再来</button>
-            {unmastered.length ? <button type="button" className="ui-btn ui-btn--primary" disabled={pending} onClick={() => startReview(unmastered)}>复习未记住（{unmastered.length}）</button> : null}
+            {masteryAvailable && unmastered.length ? <button type="button" className="ui-btn ui-btn--primary" disabled={pending} onClick={() => startReview(unmastered)}>复习未记住（{unmastered.length}）</button> : null}
           </div>
         </div>
       )}

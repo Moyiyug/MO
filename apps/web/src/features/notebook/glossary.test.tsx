@@ -132,6 +132,22 @@ describe('glossary flashcards', () => {
     expect(screen.queryByText('记住 0')).toBeNull()
   })
 
+  it('keeps deck completion available without implying mastery counts after a failed initial read', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('{}', { status: 503 }))
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <GlossaryView note={note()} chunks={chunks} onOpenRef={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('alert')
+    const user = userEvent.setup()
+    const next = screen.getByRole('button', { name: '下一张' })
+    for (let step = 0; step < 3; step += 1) await user.click(next)
+    const done = screen.getByText('这一轮看完了').parentElement!
+    expect(done).not.toHaveTextContent(/记住\s*0/)
+    expect(within(done).queryByRole('button', { name: /复习未记住/ })).toBeNull()
+  })
+
   it('keeps the current card when a mastery write is pending', async () => {
     let finish!: () => void
     fetchMock.mockImplementationOnce(async () => new Response('[]', { headers: { 'Content-Type': 'application/json' } }))
