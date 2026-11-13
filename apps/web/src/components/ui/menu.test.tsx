@@ -138,6 +138,17 @@ it('places confirmation focus on cancel and requires the explicit destructive ac
   expect(trigger).toHaveFocus()
 })
 
+it.each([false, true])('closes the regular menu without canceling Tab navigation (shift: %s)', (shiftKey) => {
+  setup()
+  const trigger = screen.getByRole('button', { name: '更多操作' })
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  const item = screen.getByRole('menuitem', { name: '重命名' })
+  expect(item).toHaveFocus()
+  expect(fireEvent.keyDown(item, { key: 'Tab', shiftKey })).toBe(true)
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  expect(trigger).toHaveFocus()
+})
+
 it.each([false, true])('closes the confirmation on tabbing out (shift: %s)', async (shift) => {
   const user = userEvent.setup()
   const remove = vi.fn()

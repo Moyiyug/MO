@@ -140,6 +140,10 @@ export function Menu({
       return
     }
     if (event.key === 'Tab') {
+      if (!confirming) {
+        close(true)
+        return
+      }
       const confirmButtons = event.currentTarget.querySelectorAll('.ui-menu-confirm button')
       const boundary = event.shiftKey ? confirmButtons[0] : confirmButtons[confirmButtons.length - 1]
       if (!boundary || event.target === boundary) {
