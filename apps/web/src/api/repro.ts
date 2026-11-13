@@ -297,9 +297,11 @@ export function reproLogUrl(id: string, step: string, stream = 'stdout') {
 export interface RootRepairResult { ok: boolean; root: string; message: string; backup?: string | null; rolled_back?: boolean; steps?: { step: string; cmd: string; exit: number | null; output: string }[] }
 
 /** dsh-style ACL repair of the configured workspace root (Windows). dry_run returns the exact commands. */
-export function useRootRepair() {
+export function useRootRepair(path: string) {
   const client = useQueryClient()
   return useMutation({
+    mutationKey: ['repro', 'root-repair', path],
+    gcTime: Infinity,
     retry: false,
     mutationFn: (input: { path: string; dry_run?: boolean; confirm?: boolean }) =>
       api<RootRepairResult & { plan?: string[] }>('/repro/workspace-root/repair', { method: 'POST', body: JSON.stringify(input) }),

@@ -1,3 +1,4 @@
+import { ArrowUpRight, Folder, GitBranch } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
@@ -17,11 +18,11 @@ const canResume = new Set(['pending', 'preparing', 'running', 'needs_user', 'awa
 const statuses = Object.entries(STATUS_ZH) as [ReproStatus, string][]
 
 function verification(run: ReproRun) {
-  if (run.verification?.target_verified) {
-    return run.verification.kind === 'test_suite' ? '目标测试已验证' : '示例已验证'
-  }
   if (run.verdict === 'partially_reproduced') return '部分验证'
   if (run.verdict === 'blocked') return '验收受阻'
+  if (run.verdict === 'reproduced') return '已复现'
+  if (run.verdict === 'not_reproduced') return '未复现'
+  if (run.verdict === 'diagnosed') return '已诊断'
   return '未验证'
 }
 
@@ -31,17 +32,22 @@ function RunHistoryDetails({ run }: { run: ReproRun }) {
   const timestamp = new Date((run.finished ?? run.started) * 1000)
   return (
     <>
-      <div className="repro-history-row-title">
-        <strong>{run.title}</strong>
-        <span className="m3-badge">{STATUS_ZH[run.status] ?? '状态未知'}</span>
-      </div>
+      <div className="repro-history-source">
+      <span className="repro-history-source-icon">{run.repo_url && !run.repo_url.startsWith('source:')
+        ? <GitBranch size={18} aria-hidden="true" /> : <Folder size={18} aria-hidden="true" />}</span>
+      <strong className="repro-history-row-title">{run.title}</strong>
       {run.repo_url && !run.repo_url.startsWith('source:') ? <span className="repro-history-detail">{run.repo_url}</span> : null}
       <span className="repro-history-goal">{goal?.length && goal.length > 180 ? `${goal.slice(0, 180)}…` : goal || '未记录目标'}</span>
+      </div>
       <span className="repro-history-metadata">
         <span>第 {run.attempt ?? 1} 次尝试</span>
         {Number.isFinite(timestamp.valueOf()) ? <span>{run.finished ? '结束' : '开始'} <time dateTime={timestamp.toISOString()}>{historyDate.format(timestamp)}</time></span> : null}
-        <span>{target?.kind === 'test_suite' ? '指定测试' : target ? 'README 示例' : '探索性验证'}</span>
+      </span>
+      <span className="repro-history-outcome">
+        <span className="m3-badge">{STATUS_ZH[run.status] ?? '状态未知'}</span>
         <span>{verification(run)}</span>
+        <small>{target?.kind === 'test_suite' || run.verification?.kind === 'test_suite' ? '指定测试' : target || run.verification?.kind === 'readme_example' ? 'README 示例' : '探索性验证'}
+          {run.verification?.target_verified ? ` · ${run.verification.kind === 'test_suite' ? '目标测试已验证' : '示例已验证'}` : ' · 固定目标未验证'}</small>
       </span>
     </>
   )
@@ -148,7 +154,7 @@ export function ReproHistory() {
               <Link to={routePaths.repro.run(run.id)} state={{ reproHistoryHref: href }} onClick={() => savePosition(run.id)}
                 className="repro-history-row" data-testid="repro-run-link" data-run-id={run.id}>
                 <RunHistoryDetails run={run} />
-                <span className="repro-history-open">{!run.readonly && canResume.has(run.status) ? '继续' : '查看'}</span>
+                <span className="repro-history-open">{!run.readonly && canResume.has(run.status) ? '继续' : '查看'}<ArrowUpRight size={16} aria-hidden="true" /></span>
               </Link>
             </li>)}
           </ul>

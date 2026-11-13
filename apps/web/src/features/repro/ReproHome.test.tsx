@@ -19,6 +19,7 @@ const history = Array.from({ length: 60 }, (_, index) => ({
 } as unknown as ReproRun))
 
 let failHistory = false
+let repairFallback: boolean | undefined
 let previewReply: (input: Record<string, unknown>) => Response | Promise<Response>
 let importReply: (input: Record<string, unknown>) => Response
 let createReply: () => Response | Promise<Response>
@@ -37,6 +38,7 @@ beforeEach(() => {
   listRequests.length = 0
   writes.length = 0
   failHistory = false
+  repairFallback = undefined
   previewReply = previewOf
   importReply = () => Response.json({ source_id: 's1' })
   createReply = () => Response.json({ id: 'created' })
@@ -46,6 +48,11 @@ beforeEach(() => {
     if (request?.method === 'POST') {
       const input = JSON.parse(String(request.body))
       writes.push({ path: address.pathname, input })
+      if (address.pathname.endsWith('/workspace-root/repair')) {
+        if (input.dry_run) return Response.json({ plan: ['backup', 'grant'] })
+        repairFallback = false
+        return Response.json({ ok: true })
+      }
       if (address.pathname.endsWith('/preview')) return previewReply(input)
       if (address.pathname.endsWith('/import')) return importReply(input)
       return createReply()
@@ -58,7 +65,9 @@ beforeEach(() => {
     const limit = Number(address.searchParams.get('limit') ?? 25)
     const items = history.filter((run) => (!q || run.title.includes(q)) && (!status || run.status === status))
     return Response.json({
-      workspace_root_configured: true, items: items.slice(offset, offset + limit),
+      workspace_root_configured: true,
+      ...(repairFallback === undefined ? {} : { workspace_root: { configured: 'D:/workspace', effective: repairFallback ? 'D:/fallback' : 'D:/workspace', fallback: repairFallback } }),
+      items: items.slice(offset, offset + limit),
       next_cursor: offset + limit < items.length ? String(offset + limit) : null,
     })
   })
@@ -102,7 +111,7 @@ it('requires explicit confirmation and imports only the matching host-directory 
   expect(writes).toHaveLength(0)
   click('预览来源')
   const confirmation = await screen.findByRole('button', { name: '确认此来源' })
-  expect(screen.getByTestId('repro-start')).toBeDisabled()
+  expect(screen.queryByTestId('repro-start')).not.toBeInTheDocument()
   expect(writes).toEqual([{ path: '/repro/sources/preview', input: { path: 'D:/实验 仓库' } }])
   fireEvent.click(confirmation)
   click('导入并生成计划')
@@ -126,7 +135,7 @@ it('discards a late preview even when the source text changes back', async () =>
   fireEvent.change(field, { target: { value: first } })
   await act(async () => { release(previewOf({ repo_url: first })) })
   expect(screen.queryByRole('button', { name: '确认此来源' })).not.toBeInTheDocument()
-  expect(screen.getByTestId('repro-start')).toBeDisabled()
+  expect(screen.queryByTestId('repro-start')).not.toBeInTheDocument()
   previewReply = previewOf
   click('预览来源')
   expect(await screen.findByRole('button', { name: '确认此来源' })).toBeEnabled()
@@ -140,9 +149,10 @@ it('requires a fresh preview and preserves goals when import rejects an expired 
   click('导入并生成计划')
   expect(await screen.findByText(/预览已过期/)).toBeInTheDocument()
   expect(screen.queryByText(/private\/token/)).not.toBeInTheDocument()
-  expect(screen.getByTestId('repro-start')).toBeDisabled()
+  expect(screen.queryByTestId('repro-start')).not.toBeInTheDocument()
+  await confirmSource()
   expect(screen.getByLabelText('本次目标（可选）')).toHaveValue('保持这个目标')
-  expect(writes.map(({ path }) => path)).toEqual(['/repro/sources/preview', '/repro/sources/import'])
+  expect(writes.map(({ path }) => path)).toEqual(['/repro/sources/preview', '/repro/sources/import', '/repro/sources/preview'])
 })
 
 it('retains inputs and uses the same imported snapshot for a corrected explicit retry after a known failure', async () => {
@@ -250,4 +260,110 @@ it('restores the selected row and scroll on return to a paged history', async ()
   const restored = await screen.findByText('第 45 次尝试')
   expect(restored.closest('a')).toHaveFocus()
   expect(main.scrollTop).toBe(530)
+})
+
+it('shows one reachable preparation step and preserves the goal across source changes', async () => {
+  renderHome()
+  expect(screen.getByRole('button', { name: '选择来源' })).toHaveAttribute('aria-current', 'step')
+  expect(screen.getByRole('button', { name: '确认文件' })).toBeDisabled()
+  expect(screen.queryByLabelText('本次目标（可选）')).not.toBeInTheDocument()
+  await confirmSource()
+  expect(screen.getByRole('button', { name: '目标与限制' })).toHaveAttribute('aria-current', 'step')
+  fireEvent.change(screen.getByLabelText('本次目标（可选）'), { target: { value: '保留目标' } })
+  click('返回确认文件')
+  expect(screen.getByRole('button', { name: '确认文件' })).toHaveAttribute('aria-current', 'step')
+  click('修改来源')
+  fireEvent.change(screen.getByLabelText('仓库地址'), { target: { value: 'https://github.com/example/new' } })
+  expect(screen.getByRole('button', { name: '目标与限制' })).toBeDisabled()
+  await confirmSource('https://github.com/example/new')
+  expect(screen.getByLabelText('本次目标（可选）')).toHaveValue('保留目标')
+})
+
+it('retains a late accepted plan link when creation completes away from the form', async () => {
+  let release!: (response: Response) => void
+  createReply = () => new Promise((resolve) => { release = resolve })
+  renderHome()
+  await confirmSource()
+  click('导入并生成计划')
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  fireEvent.click(screen.getByRole('link', { name: '历史记录' }))
+  await act(async () => { release(Response.json({ id: 'late-created' })) })
+  expect(screen.getByRole('region', { name: '历史记录' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('link', { name: '新建复现' }))
+  expect(await screen.findByRole('link', { name: '查看已生成的计划' })).toHaveAttribute('href', '/repro/late-created')
+  expect(writes.filter(({ path }) => path === '/repro/runs')).toHaveLength(1)
+})
+
+it('keeps the overall verdict separate from a passing fixed target', async () => {
+  const original = { ...history[0] }
+  Object.assign(history[0], { verdict: 'partially_reproduced', verification: { target_verified: true, kind: 'test_suite' } })
+  try {
+    renderHome('/repro?view=history')
+    const rows = await screen.findAllByTestId('repro-run-link')
+    expect(rows[0]).toHaveTextContent('部分验证')
+    expect(rows[0]).toHaveTextContent('目标测试已验证')
+  } finally { history[0] = original }
+})
+
+it('keeps repair completion visible when fresh configuration switches to the original directory', async () => {
+  repairFallback = true
+  renderHome()
+  fireEvent.click(await screen.findByTestId('repro-root-repair'))
+  fireEvent.click(await screen.findByTestId('repro-root-repair-go'))
+  expect(await screen.findByText('当前工作区已使用原目录。')).toBeInTheDocument()
+  expect(screen.getByTestId('repro-root-repair-result')).toHaveTextContent('已修复')
+  expect(screen.queryByTestId('repro-root-repair')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('link', { name: '历史记录' }))
+  fireEvent.click(screen.getByRole('link', { name: '新建复现' }))
+  expect(await screen.findByTestId('repro-root-repair-result')).toHaveTextContent('已修复')
+})
+
+it('keeps unknown submission feedback reachable while inspecting an earlier step', async () => {
+  createReply = () => Promise.reject(new TypeError('lost'))
+  renderHome()
+  await confirmSource()
+  click('导入并生成计划')
+  await screen.findByRole('button', { name: '核对历史记录' })
+  click('选择来源')
+  expect(screen.getByRole('button', { name: '核对历史记录' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '预览来源' })).toBeDisabled()
+})
+
+it('uses the summary edit controls to revisit reachable steps without losing the draft', async () => {
+  renderHome()
+  const summary = within(screen.getByRole('complementary', { name: '本次复现摘要' }))
+  expect(summary.getByRole('button', { name: '编辑目标与模式' })).toBeDisabled()
+  await confirmSource()
+  fireEvent.change(screen.getByLabelText('本次目标（可选）'), { target: { value: '摘要跳转仍保留的目标' } })
+  fireEvent.click(screen.getByRole('radio', { name: '只诊断不运行' }))
+  fireEvent.click(summary.getByRole('button', { name: '编辑来源' }))
+  expect(screen.getByLabelText('仓库地址')).toHaveValue('https://github.com/example/repo')
+  fireEvent.click(summary.getByRole('button', { name: '编辑目标与模式' }))
+  expect(screen.getByLabelText('本次目标（可选）')).toHaveValue('摘要跳转仍保留的目标')
+  expect(screen.getByRole('radio', { name: '只诊断不运行' })).toBeChecked()
+  expect(writes).toHaveLength(1)
+})
+
+it('keeps summary editing locked for an unknown creation result', async () => {
+  createReply = () => Promise.reject(new TypeError('lost'))
+  renderHome()
+  await confirmSource()
+  click('导入并生成计划')
+  await screen.findByRole('button', { name: '核对历史记录' })
+  const summary = within(screen.getByRole('complementary', { name: '本次复现摘要' }))
+  expect(summary.getByRole('button', { name: '编辑来源' })).toBeDisabled()
+  expect(summary.getByRole('button', { name: '编辑目标与模式' })).toBeDisabled()
+  expect(writes.filter(({ path }) => path === '/repro/runs')).toHaveLength(1)
+})
+
+it('keeps descriptive source cards as native named radios without starting a preview', () => {
+  renderHome()
+  const group = screen.getByRole('radiogroup', { name: '来源类型' })
+  const local = within(group).getByRole('radio', { name: '本机目录' })
+  expect(local).toHaveAttribute('name', 'repro-source-kind')
+  expect(local).toHaveAccessibleDescription('导入服务主机上的代码目录')
+  fireEvent.click(local.closest('label')!)
+  expect(local).toBeChecked()
+  expect(screen.getByLabelText('服务主机上的目录')).toBeInTheDocument()
+  expect(writes).toHaveLength(0)
 })

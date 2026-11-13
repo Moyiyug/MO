@@ -20,6 +20,7 @@ const newDraft = {
 }
 
 type Preparation = {
+  step: 1 | 2 | 3
   draft: typeof newDraft
   draftRevision: number
   sourceRevision: number
@@ -32,7 +33,7 @@ type Preparation = {
 }
 
 function initialPreparation(sourceRevision = 0, draftRevision = 0): Preparation {
-  return { draft: newDraft, sourceRevision, draftRevision, previewing: false, confirmed: false, phase: 'idle' }
+  return { step: 1, draft: newDraft, sourceRevision, draftRevision, previewing: false, confirmed: false, phase: 'idle' }
 }
 
 // These drafts and transient selections survive leaving the route within the app.
@@ -45,7 +46,7 @@ export function editReproDraft(patch: Partial<Preparation['draft']>) {
     if (draft.source === state.draft.source && draft.sourceKind === state.draft.sourceKind) return { draft, draftRevision }
     return {
       draft, draftRevision, sourceRevision: state.sourceRevision + 1, previewing: false,
-      confirmed: false, sourceId: undefined, feedback: undefined,
+      step: 1, confirmed: false, sourceId: undefined, feedback: undefined,
     }
   })
 }
@@ -65,7 +66,8 @@ function previewKey(sourceRevision: number) {
 
 export function useReproPreparationPreview() {
   const revision = useReproPreparation((state) => state.sourceRevision)
-  return useQuery<ReproSourcePreview>({ queryKey: previewKey(revision), queryFn: skipToken }).data
+  // The current-session draft can outlive a history visit; keep its immutable review binding.
+  return useQuery<ReproSourcePreview>({ queryKey: previewKey(revision), queryFn: skipToken, gcTime: Infinity }).data
 }
 
 export function useReproPreparationActions() {
@@ -84,7 +86,7 @@ export function useReproPreparationActions() {
       const response = await previewSource.mutateAsync(draft.sourceKind === 'local' ? { path: source } : { repo_url: source })
       if (useReproPreparation.getState().sourceRevision === revision) {
         client.setQueryData(previewKey(revision), response)
-        useReproPreparation.setState({ previewing: false })
+        useReproPreparation.setState({ previewing: false, step: 2 })
       }
     } catch {
       if (useReproPreparation.getState().sourceRevision === revision) {
@@ -110,7 +112,7 @@ export function useReproPreparationActions() {
         const expired = invalidatesPreview(error)
         useReproPreparation.setState({
           phase: 'idle',
-          ...(expired ? { sourceRevision: state.sourceRevision + 1, confirmed: false } : {}),
+          ...(expired ? { step: 1, sourceRevision: state.sourceRevision + 1, confirmed: false } : {}),
           feedback: { operation: 'import', text: expired
             ? '预览已过期或来源已变化。请重新预览并确认。'
             : '暂时无法导入来源。请核对工作区后重试。' },
@@ -133,7 +135,7 @@ export function useReproPreparationActions() {
       })
       const current = useReproPreparation.getState()
       if (current.draftRevision === state.draftRevision) {
-        useReproPreparation.setState(initialPreparation(state.sourceRevision + 1, state.draftRevision + 1), true)
+        useReproPreparation.setState({ ...initialPreparation(state.sourceRevision + 1, state.draftRevision + 1), createdId: run.id }, true)
         return run
       }
       useReproPreparation.setState({ phase: 'idle', createdId: run.id })
@@ -145,7 +147,7 @@ export function useReproPreparationActions() {
       const expired = invalidatesPreview(error)
       useReproPreparation.setState({
         phase: 'idle',
-        ...(expired ? { sourceRevision: state.sourceRevision + 1, confirmed: false, sourceId: undefined } : {}),
+        ...(expired ? { step: 1, sourceRevision: state.sourceRevision + 1, confirmed: false, sourceId: undefined } : {}),
         feedback: { operation: 'create', text: expired
           ? '导入的快照已不可用。请重新预览来源。'
           : error instanceof MOError && error.errorCode === 'BAD_VERIFICATION_TARGET'
