@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import type { ReadableOptions } from '@/components/common/markdown/readable'
-import { buildAgentCitationMap, linkSourceCitations, markInferences } from '@/features/agent/agentCitations'
+import { agentCitations } from '@/features/agent/agentCitations'
 import { redactAgentMarkdown } from '@/features/agent/toolPresentation'
 
 import { chunkLocation, type ChunkIndex } from './useChunkIndex'
@@ -24,29 +24,30 @@ const NO_EVIDENCE: string[] = []
 
 export function NotebookMarkdown({ content, evidenceIds = NO_EVIDENCE, chunks, onSourceRef, onEvidence, className, readable = true, pending = false }: NotebookMarkdownProps) {
   const prepared = useMemo(() => {
-    const ledger = buildAgentCitationMap(content, evidenceIds)
-    const sources = linkSourceCitations(ledger.markdown, { titleByPrefix: chunks.titleByPrefix, deletedByPrefix: chunks.deletedByPrefix, pageByRef: chunks.pageByRef })
-    const markdown = markInferences(redactAgentMarkdown(sources.markdown, '内容包含无法安全展示的技术信息。'))
-    const titles: Record<string, string> = { ...ledger.titles }
-    for (const [href, ref] of Object.entries(sources.refByHref)) {
-      const chunk = chunks.byRef[ref]
-      const location = chunkLocation(chunk?.meta)
-      titles[href] = `${ref} · ${chunk?.sourceTitle ?? sources.titles[href]}${location ? ` · ${location}` : ''}`
+    const citations = agentCitations(evidenceIds, chunks)
+    const titles = { ...citations.titles }
+    for (const [ref, title] of Object.entries(chunks.titleByPrefix)) {
+      titles[`#cite-src-${ref}`] = `${ref} · ${title}`
     }
-    return { markdown, titles, evidenceByHref: ledger.evidenceByHref, refByHref: sources.refByHref }
-  }, [content, evidenceIds, chunks])
+    for (const chunk of Object.values(chunks.byRef)) {
+      const location = chunkLocation(chunk.meta)
+      titles[`#cite-src-${chunk.ref}`] = `${chunk.ref} · ${chunk.sourceTitle}${location ? ` · ${location}` : ''}`
+    }
+    return { ...citations, titles }
+  }, [evidenceIds, chunks])
 
   return (
     <div className="mo-nb-md">
       <SafeMarkdown
-        markdown={prepared.markdown}
+        markdown={redactAgentMarkdown(content, '内容包含无法安全展示的技术信息。')}
         className={className}
         readable={readable}
         citationTitles={prepared.titles}
         citationsPending={pending}
+        decorate={prepared.decorate}
         onCitationClick={(href) => {
-          const ref = prepared.refByHref[href]
-          if (ref) {
+          const ref = /^#cite-src-(S\d{1,3}(?:\.\d{1,3})?)$/.exec(href)?.[1]
+          if (ref && chunks.titleByPrefix[ref.split('.')[0]]) {
             onSourceRef?.(ref)
             return
           }

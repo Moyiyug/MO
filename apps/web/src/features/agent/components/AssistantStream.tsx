@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { BrandLoader } from '@/components/ui/loading'
 
-import { markInferences } from '../agentCitations'
+import { agentCitations } from '../agentCitations'
 import { safeAgentMarkdown } from '../toolPresentation'
 
 export interface AssistantStreamProps {
@@ -11,15 +11,18 @@ export interface AssistantStreamProps {
   renderMarkdown?: (content: string) => ReactNode
 }
 
+const decorateDraft = agentCitations([]).decorate
+
 export function AssistantStream({ content, renderMarkdown }: AssistantStreamProps) {
   return (
     <div className="mo-agent-message-assistant mo-agent-message-stream">
       {renderMarkdown ? renderMarkdown(content) : (
         <SafeMarkdown
-          markdown={markInferences(safeAgentMarkdown(content, '回答包含无法安全展示的技术信息。'))}
+          markdown={safeAgentMarkdown(content, '回答包含无法安全展示的技术信息。')}
           className="mo-msg-prose"
           readable
           citationsPending
+          decorate={decorateDraft}
         />
       )}
       <div className="m3-stream-status" role="status">

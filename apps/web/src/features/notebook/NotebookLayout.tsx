@@ -29,7 +29,7 @@ import { AgentContextDrawer } from '@/features/agent/components/AgentContextDraw
 import type { AgentComposerProps } from '@/features/agent/components/AgentComposer'
 import type { MessageTimelineProps } from '@/features/agent/components/MessageTimeline'
 import { createIdempotencyKey } from '@/lib/idempotencyKey'
-import { useAgentUiStore } from '@/stores/agentUiStore'
+import { useAgentUiStore, type SourcePreviewTarget } from '@/stores/agentUiStore'
 import type { AgentToolChoice, Conversation, ConversationMessage } from '@/types/agent'
 import type { NotebookSource } from '@/types/notebook'
 
@@ -63,6 +63,7 @@ const ANSWER_READABLE = true
 type SkillId = 'report-critic' | 'literature-scout' | 'task-workflow' | 'notebook-qa'
 
 interface CitationOrigin {
+  target: SourcePreviewTarget
   panel: 'main' | 'right'
   selection: WorkspaceSelection
   trigger: HTMLElement
@@ -141,7 +142,8 @@ export function NotebookLayout({
   const gridRef = useRef<HTMLDivElement>(null)
   const panelButtons = useRef<Partial<Record<WorkspacePanel, HTMLButtonElement | null>>>({})
   const returnToChat = useRef<HTMLElement | null>(null)
-  const [citationOrigin, setCitationOrigin] = useState<CitationOrigin | null>(null)
+  const [origin, setCitationOrigin] = useState<CitationOrigin | null>(null)
+  const citationOrigin = origin?.target === sourcePreview ? origin : null
   const restoreCitation = useRef<CitationOrigin | null>(null)
   const resizeFocus = useRef<WorkspacePanel | null>(null)
   const [space, setSpace] = useState({ viewport: 0, available: 0 })
@@ -335,12 +337,13 @@ export function NotebookLayout({
       const chunk = chunks.byRef[ref]
       const sourceId = chunk?.sourceId ?? chunks.sourceIdByPrefix[ref.split('.')[0]]
       if (!sourceId) return
+      const target = { notebookId: conversationId, sourceId, highlightRef: ref.includes('.') ? ref : null }
       const trigger = document.activeElement
       const panel = trigger?.closest<HTMLElement>('[data-workspace-panel]')?.dataset.workspacePanel
       if (trigger instanceof HTMLElement && (panel === 'main' || panel === 'right')) {
         const scroll = trigger.closest<HTMLElement>('.mo-nb-chat-scroll, .mo-guided-main, .mo-guided-start, .mo-guided-preview, .mo-guided-summary, .mo-nb-col-body')
         setCitationOrigin({
-          panel, selection, trigger, scroll,
+          target, panel, selection, trigger, scroll,
           top: scroll?.scrollTop ?? 0,
           width: scroll?.clientWidth ?? 0,
           offset: scroll ? layoutTop(trigger) - layoutTop(scroll) - scroll.scrollTop : 0,
@@ -350,7 +353,7 @@ export function NotebookLayout({
         setCitationOrigin(null)
       }
       showPanel('left')
-      openSourcePreview({ notebookId: conversationId, sourceId, highlightRef: ref.includes('.') ? ref : null })
+      openSourcePreview(target)
     },
     [chunks, conversationId, openSourcePreview, selection, showPanel],
   )

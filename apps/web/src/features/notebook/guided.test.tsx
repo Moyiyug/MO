@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GuidedSession, GuidedState } from '@/types/notebook'
 
 import { notebookKeys } from '@/api/notebooks'
+import { useAgentUiStore } from '@/stores/agentUiStore'
 
 import { NotebookLayout } from './NotebookLayout'
 import { GuidedLearningView } from './GuidedLearningView'
@@ -37,13 +38,14 @@ const checking: GuidedSession = {
 }
 
 let state: GuidedState = { session: checking, weak_concepts: [], suggested_goal: '读懂主流程' }
-const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+async function guidedFetch(input: RequestInfo | URL, init?: RequestInit) {
   const path = String(input)
   const payload = path.endsWith('/settings') ? { guided: true, lens: 'balanced', revision: 1 }
     : /\/guided(?:\/|$)/.test(path) ? state
       : []
   return new Response(JSON.stringify(payload), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
-})
+}
+const fetchMock = vi.fn(guidedFetch)
 
 const renderView = (props: Partial<Parameters<typeof GuidedLearningView>[0]> = {}) =>
   render(
@@ -60,9 +62,49 @@ const posted = () =>
 describe('guided learning view', () => {
   beforeEach(() => vi.stubGlobal('fetch', fetchMock))
   afterEach(() => {
+    useAgentUiStore.getState().closeSourcePreview()
     vi.unstubAllGlobals()
-    fetchMock.mockClear()
+    fetchMock.mockReset()
     state = { session: checking, weak_concepts: [], suggested_goal: '读懂主流程' }
+  })
+
+  it('only returns to the reading origin for the preview opened by its citation', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const path = String(input)
+      const sources = [
+        { id: 's1', notebook_id: 'nb-1', ref: 'S1', kind: 'text', title: '引用来源', enabled: true, chunks: [{ id: 'chunk-1', ref: 'S1.2', text: '引文', meta: {} }] },
+        { id: 's2', notebook_id: 'nb-1', ref: 'S2', kind: 'text', title: '直接打开的来源', enabled: true, chunks: [] },
+      ]
+      const payload = path.endsWith('/sources') ? sources
+        : path.endsWith('/sources/s1') ? sources[0]
+          : path.endsWith('/sources/s2') ? sources[1] : undefined
+      if (!payload) return guidedFetch(input)
+      return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } })
+    })
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <NotebookLayout conversationId="nb-1"
+            conversation={{ id: 'nb-1', kind: 'notebook', title: '笔记本', status: 'idle', last_message_seq: 0, last_event_seq: 0, active_turn_id: null, created_at: '', updated_at: '', archived_at: null }}
+            messages={[]} streamConnection="offline" archived={false} activeTurn={false} evidenceTaskIds={{}}
+            onEvidence={vi.fn()} composer={() => null} timeline={() => null}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '打开 S1.2' }))
+    expect(screen.getByRole('button', { name: '返回引导学习' })).toBeVisible()
+
+    const panels = within(screen.getByRole('group', { name: '工作区面板' }))
+    await user.click(panels.getByRole('button', { name: '引导学习' }))
+    await user.click(panels.getByRole('button', { name: '来源' }))
+    expect(screen.getByRole('button', { name: '返回引导学习' })).toBeVisible()
+
+    act(() => useAgentUiStore.getState().openSourcePreview({ notebookId: 'nb-1', sourceId: 's2' }))
+    expect(await screen.findByRole('heading', { name: '直接打开的来源' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '返回来源列表' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '返回引导学习' })).toBeNull()
   })
 
   it('shows the route, a real code excerpt and the check with feedback/hint/aside in order', async () => {

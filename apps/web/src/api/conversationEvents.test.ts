@@ -399,6 +399,62 @@ describe('useConversationStream', () => {
     expect(result.current.completedMessageId).toBeUndefined()
   })
 
+  it('waits for detail revalidation before using a stale opening message sequence', async () => {
+    const queryClient = makeQueryClient()
+    const detailKey = conversationKeys.detail('conversation /?#')
+    queryClient.setQueryData<Pick<Conversation, 'last_message_seq'>>(detailKey, { last_message_seq: 3 })
+    let resolveDetail!: (detail: Pick<Conversation, 'last_message_seq'>) => void
+    const detailRequest = queryClient.fetchQuery({
+      queryKey: detailKey,
+      queryFn: () => new Promise<Pick<Conversation, 'last_message_seq'>>((resolve) => { resolveDetail = resolve }),
+      staleTime: 0,
+    })
+    const listKey = conversationKeys.messageList('conversation /?#')
+    queryClient.setQueryData(listKey, page([assistantMessage(4), assistantMessage(5)], null))
+    const { result } = renderHook(() => useConversationStream('conversation /?#'), {
+      wrapper: makeWrapper(queryClient),
+    })
+    const source = MockEventSource.instances[0]!
+    act(() => {
+      source.emit('assistant.delta', event(2, 'assistant.delta', { turn_id: 'turn-4', delta: 'historical reply' }))
+      source.emit('assistant.completed', event(3, 'assistant.completed', { message_id: 'message-4' }))
+    })
+    await flushPromises()
+    expect(result.current.draftByTurn).toEqual({})
+    expect(result.current.completedMessageId).toBeUndefined()
+
+    await act(async () => {
+      resolveDetail({ last_message_seq: 5 })
+      await detailRequest
+    })
+    act(() => {
+      source.emit('assistant.delta', event(4, 'assistant.delta', { turn_id: 'turn-5', delta: 'another historical reply' }))
+      source.emit('assistant.completed', event(5, 'assistant.completed', { message_id: 'message-5' }))
+    })
+    await flushPromises()
+    expect(result.current.completedMessageId).toBeUndefined()
+    expect(MockEventSource.instances).toHaveLength(1)
+  })
+
+  it('uses the first detail received after opening a cold event connection', async () => {
+    const queryClient = makeQueryClient()
+    const { result } = renderHook(() => useConversationStream('conversation /?#'), {
+      wrapper: makeWrapper(queryClient),
+    })
+    const source = MockEventSource.instances[0]!
+    const detailKey = conversationKeys.detail('conversation /?#')
+    act(() => {
+      queryClient.setQueryData<Pick<Conversation, 'last_message_seq'>>(detailKey, { last_message_seq: 4 })
+      source.emit('assistant.delta', event(2, 'assistant.delta', { turn_id: 'turn-5', delta: 'new reply' }))
+      queryClient.setQueryData<Pick<Conversation, 'last_message_seq'>>(detailKey, { last_message_seq: 5 })
+      queryClient.setQueryData(conversationKeys.messageList('conversation /?#'), page([assistantMessage(5)], null))
+      source.emit('assistant.completed', event(3, 'assistant.completed', { message_id: 'message-5' }))
+    })
+    await flushPromises()
+    expect(result.current.completedMessageId).toBe('message-5')
+    expect(MockEventSource.instances).toHaveLength(1)
+  })
+
   it('scans from offset zero when cached message pages are discontinuous', async () => {
     const queryClient = makeQueryClient()
     queryClient.setQueryData(

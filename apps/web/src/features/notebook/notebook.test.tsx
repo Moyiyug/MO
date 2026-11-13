@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
-import { linkSourceCitations } from '@/features/agent/agentCitations'
 import { MessageTimeline } from '@/features/agent/components/MessageTimeline'
 import type { ConversationMessage } from '@/types/agent'
 import type { QuizItem } from '@/types/notebook'
@@ -54,6 +53,34 @@ describe('notebook text helpers', () => {
 })
 
 describe('source citations', () => {
+  it('copies Markdown code literally while decorating the same markers in prose', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    const code = 'print("[S1.2] [E01] （待核实） 「推断」")'
+    const content = ['文字 [S1.2] 和 [E01]（待核实）。', '', '`[S1.2]（待核实）`', '', '```python', code, '```'].join('\n')
+    try {
+      render(<NotebookMarkdown content={content} chunks={chunks} evidenceIds={['evidence-1']} />)
+      expect(screen.getByRole('link', { name: /S1\.2/ })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /证据 1/ })).toBeInTheDocument()
+      expect(screen.getByText('（待核实）').tagName).toBe('STRONG')
+      expect(screen.getByText('[S1.2]（待核实）').tagName).toBe('CODE')
+      await user.click(screen.getByRole('button', { name: '复制代码' }))
+      expect(writeText).toHaveBeenCalledWith(code)
+    } finally {
+      writeText.mockRestore()
+    }
+  })
+
+  it('preserves opening indentation and still redacts sensitive lines before decoration', () => {
+    const content = '    print("[S1.2]")  \n\n正常说明 [S1.2]。\n\n```\npath = "/workspace/project/.env"\n```'
+    const { container } = render(<NotebookMarkdown content={content} chunks={chunks} />)
+    const [indented, sensitive] = container.querySelectorAll('pre > code')
+    expect(indented.textContent).toBe('print("[S1.2]")  \n')
+    expect(sensitive).toHaveTextContent('无法安全展示')
+    expect(container).not.toHaveTextContent('/workspace/project/.env')
+    expect(screen.getByRole('link', { name: /S1\.2/ })).toBeInTheDocument()
+  })
+
   it('uses the same answer presentation during streaming and keeps verification outside the live text', () => {
     const content = '## 小节\n\n一段 **说明** [S1.2]。\n\n- `word`\n- 再提 `word`'
     const { container } = render(
@@ -70,12 +97,9 @@ describe('source citations', () => {
   })
 
   it('expands citation lists and links only known sources', () => {
-    const out = linkSourceCitations('见 [S1.2, S1.3] 与 [S9.1]', { titleByPrefix: { S1: 'repo' } })
-    expect(out.markdown).toContain('[S1.2](#cite-src-S1.2)')
-    expect(out.markdown).toContain('[S1.3](#cite-src-S1.3)')
-    expect(out.markdown).toContain('[S9.1]')
-    expect(out.markdown).not.toContain('#cite-src-S9.1')
-    expect(out.refByHref['#cite-src-S1.2']).toBe('S1.2')
+    const { container } = render(<NotebookMarkdown content="见 [S1.2, S1.3] 与 [S9.1]" chunks={chunks} />)
+    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['#cite-src-S1.2', '#cite-src-S1.3'])
+    expect(container).toHaveTextContent('[S9.1]')
   })
 
   it('opens the cited chunk on click and does not preview it on hover', async () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -119,6 +119,28 @@ describe('readable markdown', () => {
       expect(copy).toHaveFocus()
       await user.keyboard('{Enter}')
       expect(writeText).toHaveBeenLastCalledWith('first and second')
+      expect(copy).toHaveTextContent('已复制')
+    } finally {
+      writeText.mockRestore()
+    }
+  })
+
+  it('keeps the newest copy result when clipboard writes settle out of order', async () => {
+    const user = userEvent.setup()
+    let rejectFirst!: (error: Error) => void
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectFirst = reject }))
+      .mockRejectedValueOnce(new Error('clipboard permission denied'))
+      .mockResolvedValueOnce(undefined)
+    try {
+      render(<SafeMarkdown markdown={'```\nexample\n```'} />)
+      const copy = screen.getByRole('button', { name: '复制代码' })
+      await user.click(copy)
+      await user.click(copy)
+      expect(await screen.findByText('复制失败，请选中代码手动复制。')).toBeVisible()
+      await user.click(copy)
+      expect(await screen.findByText('已复制')).toBeVisible()
+      await act(async () => rejectFirst(new Error('first attempt failed late')))
       expect(copy).toHaveTextContent('已复制')
     } finally {
       writeText.mockRestore()

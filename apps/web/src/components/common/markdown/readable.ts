@@ -45,7 +45,7 @@ export function textOf(node: HNode): string {
   return ''
 }
 
-function el(tagName: string, className: string | null, children: HNode[], properties: Record<string, unknown> = {}): HElement {
+export function el(tagName: string, className: string | null, children: HNode[], properties: Record<string, unknown> = {}): HElement {
   return { type: 'element', tagName, properties: className ? { ...properties, className: [className] } : properties, children }
 }
 
@@ -283,18 +283,21 @@ export interface ReadableOptions {
   disclosure?: DisclosureMode
 }
 
+interface TransformOptions extends ReadableOptions {
+  decorate?: (tree: HRoot) => void
+  plain?: boolean
+}
+
 /** rehype plugin (use after rehype-sanitize). */
-export function rehypeReadable(options: ReadableOptions = {}) {
+export function rehypeReadable(options: TransformOptions = {}) {
   return (tree: HRoot) => {
-    markBlockCode(tree)
-    citeGroups(tree)
-    codeOnce(tree)
+    options.decorate?.(tree)
+    if (!options.plain) {
+      markBlockCode(tree)
+      citeGroups(tree)
+      codeOnce(tree)
+    }
     citeAttach(tree)
     if (options.disclosure) disclosure(tree, options.disclosure)
   }
-}
-
-/** rehype plugin for plain (non-readable) markdown: only glue citation chips to their text. */
-export function rehypeCiteAttach() {
-  return (tree: HRoot) => citeAttach(tree)
 }

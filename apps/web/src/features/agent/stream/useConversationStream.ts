@@ -113,7 +113,16 @@ export function useConversationStream(
     if (!conversationId) return
     // The event connection replays history from zero. The detail snapshot marks replies
     // already persisted before this view opened, even when only the tail page is loaded.
-    const openingMessageSeq = queryClient.getQueryData<Conversation>(conversationKeys.detail(conversationId))?.last_message_seq
+    const detailKey = conversationKeys.detail(conversationId)
+    let openingMessageSeq: number | undefined
+    const establishOpeningWatermark = () => {
+      if (openingMessageSeq !== undefined) return
+      const detail = queryClient.getQueryState<Conversation>(detailKey)
+      // The route revalidates on mount even when it can render from cache.
+      if (detail?.status === 'success' && detail.fetchStatus === 'idle') {
+        openingMessageSeq = detail.data?.last_message_seq
+      }
+    }
 
     const reconcilePersistedDrafts = () => {
       if (disposed || pendingCompletedMessageIds.size === 0) return
@@ -211,7 +220,14 @@ export function useConversationStream(
     }
     const unsubscribeQueryCache = queryClient
       .getQueryCache()
-      .subscribe(reconcilePersistedDrafts)
+      .subscribe((event) => {
+        if (event.type === 'updated' && event.action.type === 'success'
+          && event.query.queryKey.length === detailKey.length
+          && detailKey.every((part, index) => part === event.query.queryKey[index])) {
+          establishOpeningWatermark()
+        }
+        reconcilePersistedDrafts()
+      })
 
     const clearReconnectTimer = () => {
       if (reconnectTimer !== undefined) {
@@ -230,12 +246,14 @@ export function useConversationStream(
         {
           onOpen: () => {
             if (disposed) return
+            establishOpeningWatermark()
             reconnectAttempt = 0
             dispatch({ type: 'connection.changed', connection: 'open' })
           },
           onEvent: (event) => {
             if (disposed) return
             if (event.seq <= lastSeqRef.current) return
+            establishOpeningWatermark()
             lastSeqRef.current = event.seq
             dispatch({ type: 'event.received', event })
 

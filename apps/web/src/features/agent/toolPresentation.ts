@@ -235,9 +235,8 @@ export function safeBusinessText(value: unknown, fallback: string): string {
 
 export function safeAgentMarkdown(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback
-  const normalized = value.trim()
-  if (!normalized || isSensitiveDisplayText(normalized)) return fallback
-  return normalized.slice(0, 50_000)
+  if (!value.trim() || isSensitiveDisplayText(value)) return fallback
+  return value.slice(0, 50_000)
 }
 
 const REDACTED_LINE = '〔此处包含无法安全展示的技术信息，已隐藏〕'
@@ -248,11 +247,12 @@ const REDACTED_LINE = '〔此处包含无法安全展示的技术信息，已隐
  */
 export function redactAgentMarkdown(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback
-  const normalized = value.trim().slice(0, 50_000)
-  if (!normalized) return fallback
-  if (!isSensitiveDisplayText(normalized)) return normalized
+  // Leading indentation and trailing whitespace can be part of a code block.
+  const markdown = value.slice(0, 50_000)
+  if (!markdown.trim()) return fallback
+  if (!isSensitiveDisplayText(markdown)) return markdown
   let kept = 0
-  const lines = normalized.split('\n').map((line) => {
+  const lines = markdown.split('\n').map((line) => {
     if (!line.trim()) return line
     if (isSensitiveDisplayText(line)) return REDACTED_LINE
     kept += 1

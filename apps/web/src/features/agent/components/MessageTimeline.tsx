@@ -15,7 +15,7 @@ import {
   toolCardFromPresentation,
   type ToolCardModel,
 } from '../presentationModels'
-import { buildAgentCitationMap, ledgerEvidenceIds, markInferences } from '../agentCitations'
+import { agentCitations, ledgerEvidenceIds } from '../agentCitations'
 import { safeAgentMarkdown } from '../toolPresentation'
 
 import { AssistantStream } from './AssistantStream'
@@ -547,15 +547,14 @@ function MessageCard({
   if (renderAssistantMarkdown) {
     body = renderAssistantMarkdown(message)
   } else {
-    const citations = buildAgentCitationMap(message.content, message.evidence_ids)
-    const markdown = markInferences(
-      safeAgentMarkdown(citations.markdown, '回答包含无法安全展示的技术信息。'),
-    )
+    const citations = agentCitations(message.evidence_ids)
+    const markdown = safeAgentMarkdown(message.content, '回答包含无法安全展示的技术信息。')
     body = (
       <SafeMarkdown
         markdown={markdown}
         className="mo-msg-prose"
         readable={ANSWER_READABLE}
+        decorate={citations.decorate}
         citationTitles={citations.titles}
         onCitationClick={(href) => {
           const evidenceId = citations.evidenceByHref[href]

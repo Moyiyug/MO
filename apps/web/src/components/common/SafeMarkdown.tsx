@@ -7,7 +7,7 @@ import { ExternalLink, GitBranch } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-import { rehypeCiteAttach, rehypeReadable, textOf, type HElement, type ReadableOptions } from './markdown/readable'
+import { rehypeReadable, textOf, type HElement, type HRoot, type ReadableOptions } from './markdown/readable'
 
 interface SafeMarkdownProps {
   markdown: string
@@ -15,6 +15,8 @@ interface SafeMarkdownProps {
   /** 行内引用：href（#cite-…）→ 悬停标题。命中时渲染为上标小号数字。 */
   citationTitles?: Record<string, string>
   citationsPending?: boolean
+  /** Optional app-owned decoration of the sanitized tree. */
+  decorate?: (tree: HRoot) => void
   /** 传入后，点击 #cite- 角标不再跳转，改为把 href 交给调用方。 */
   onCitationClick?: (href: string) => void
   /**
@@ -49,6 +51,7 @@ function hookPrintExpansion() {
 
 const CodeBox: NonNullable<Components['pre']> = ({ node, children, ...props }) => {
   const scroller = useRef<HTMLPreElement>(null)
+  const latestCopy = useRef(0)
   const [wrap, setWrap] = useState(false)
   const [overflows, setOverflows] = useState(false)
   const [copyResult, setCopyResult] = useState<{ text: string; status: 'copied' | 'failed' } | null>(null)
@@ -66,11 +69,12 @@ const CodeBox: NonNullable<Components['pre']> = ({ node, children, ...props }) =
   }, [text, wrap])
 
   async function copy() {
+    const attempt = ++latestCopy.current
     try {
       await navigator.clipboard.writeText(text)
-      setCopyResult({ text, status: 'copied' })
+      if (attempt === latestCopy.current) setCopyResult({ text, status: 'copied' })
     } catch {
-      setCopyResult({ text, status: 'failed' })
+      if (attempt === latestCopy.current) setCopyResult({ text, status: 'failed' })
     }
   }
 
@@ -219,7 +223,7 @@ const components: Components = {
   },
 }
 
-export function SafeMarkdown({ markdown, className, citationTitles, citationsPending = false, onCitationClick, readable }: SafeMarkdownProps) {
+export function SafeMarkdown({ markdown, className, citationTitles, citationsPending = false, onCitationClick, readable, decorate }: SafeMarkdownProps) {
   const readableOptions = readable ? (readable === true ? {} : readable) : null
   const folds = Boolean(readableOptions?.disclosure)
   useEffect(() => {
@@ -230,7 +234,7 @@ export function SafeMarkdown({ markdown, className, citationTitles, citationsPen
       <CitationContext.Provider value={{ citationTitles, citationsPending, onCitationClick }}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkCjkFriendly]}
-          rehypePlugins={readableOptions ? [rehypeSanitize, [rehypeReadable, readableOptions]] : [rehypeSanitize, rehypeCiteAttach]}
+          rehypePlugins={[rehypeSanitize, [rehypeReadable, { ...readableOptions, plain: !readableOptions, decorate }]]}
           components={components}
         >
           {markdown}

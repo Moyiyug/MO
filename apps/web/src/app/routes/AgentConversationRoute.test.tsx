@@ -48,6 +48,7 @@ describe('AgentConversationRoute', () => {
     render(<RouterProvider router={router} />)
 
     expect(await screen.findByText('conversation/1')).toBeInTheDocument()
+    expect(useConversation).toHaveBeenCalledWith('conversation/1', { refetchOnMount: 'always' })
     expect(AgentConversationView).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conversation/1' }),
       undefined,

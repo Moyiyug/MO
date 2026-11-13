@@ -17,7 +17,7 @@ export function ConversationRoute({ destination }: { destination: ConversationDe
   const { conversationId } = useParams()
   const location = useLocation()
   const validId = conversationId?.trim() ? conversationId : undefined
-  const conversation = useConversation(validId, { staleTime: 5_000 })
+  const conversation = useConversation(validId, { refetchOnMount: 'always' })
   const resolveDestination = useContext(ConversationNavigationContext)
   const resolved = conversation.data ? conversationDestination(conversation.data.kind) : undefined
   const status = conversation.isError && conversation.error instanceof MOError ? conversation.error.status : undefined
