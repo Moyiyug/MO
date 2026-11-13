@@ -325,6 +325,12 @@ function Chart({ path, selected, onSelect }: CallPathFlowchartProps) {
       nodesConnectable={false}
       nodesDraggable={false}
       elementsSelectable={false}
+      ariaLabelConfig={{
+        'controls.ariaLabel': '流程图视图操作',
+        'controls.zoomIn.ariaLabel': '放大流程图',
+        'controls.zoomOut.ariaLabel': '缩小流程图',
+        'controls.fitView.ariaLabel': '查看完整流程图',
+      }}
       onNodeClick={(_e, node) => {
         if (node.type === 'card') onSelect(node.id === selected ? null : node.id)
       }}

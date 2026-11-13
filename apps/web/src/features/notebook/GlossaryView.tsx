@@ -2,6 +2,8 @@ import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Eraser, LayoutGrid, Lis
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 
 import { useConceptMastery, useRecordMastery, useResetMastery } from '@/api/notebooks'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { Button } from '@/components/ui/button'
 import { Menu } from '@/components/ui/menu'
 import { Segmented } from '@/components/ui/segmented'
 import type { GlossaryItem, NotebookNote } from '@/types/notebook'
@@ -9,6 +11,7 @@ import type { GlossaryItem, NotebookNote } from '@/types/notebook'
 import { conceptKey, glossaryOf, glossaryReviewRequest, locationRef, shuffled, type Mastery } from './glossary'
 import { InlineCode } from './InlineCode'
 import { NotebookMarkdown } from './NotebookMarkdown'
+import { notebookWriteUnconfirmed } from './notebookWrites'
 import { chunkLocation, type ChunkIndex } from './useChunkIndex'
 
 export interface GlossaryViewProps {
@@ -28,28 +31,66 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
   useEffect(() => {
     if (autoReview) glossaryReviewRequest.noteId = null
   }, [autoReview])
-  // Mastery lives per notebook + normalized concept on the server (shared with quiz / guided
-  // learning); local marks show immediately while the write is in flight.
   const server = useConceptMastery(note.notebook_id)
   const record = useRecordMastery()
   const reset = useResetMastery()
-  const [local, setLocal] = useState<Record<string, Mastery | null>>({})
+  const [readResult, setReadResult] = useState<'idle' | 'unmatched' | 'error'>('idle')
+  const [masteryBaseline, setMasteryBaseline] = useState<number | null>(null)
   const mastery = useMemo(() => {
     const byKey = new Map((server.data ?? []).map((row) => [row.concept_key, row.status]))
     const out: Record<string, Mastery> = {}
     for (const item of glossary.items) {
-      const status = item.id in local ? local[item.id] : byKey.get(conceptKey(item.term)) === 'mastered' ? 'known' : byKey.has(conceptKey(item.term)) ? 'again' : null
+      const status = byKey.get(conceptKey(item.term)) === 'mastered' ? 'known' : byKey.has(conceptKey(item.term)) ? 'again' : null
       if (status) out[item.id] = status
     }
     return out
-  }, [server.data, local, glossary.items])
-  const persist = (item: GlossaryItem, value: Mastery) => {
-    setLocal((current) => ({ ...current, [item.id]: value }))
-    record.mutate({ notebookId: note.notebook_id, term: item.term, status: value === 'known' ? 'mastered' : 'review', source: 'flashcard', note_id: note.id })
+  }, [server.data, glossary.items])
+  const failed = reset.isError ? reset : record
+  const unknown = failed.isError && notebookWriteUnconfirmed(failed.error)
+  const pending = record.isPending || reset.isPending
+  const blocked = pending || unknown || !server.data
+  const persist = async (item: GlossaryItem, value: Mastery) => {
+    if (blocked) return false
+    const key = conceptKey(item.term)
+    setMasteryBaseline(server.data?.find((row) => row.concept_key === key)?.attempts ?? 0)
+    setReadResult('idle')
+    reset.reset()
+    try {
+      await record.mutateAsync({ notebookId: note.notebook_id, term: item.term, status: value === 'known' ? 'mastered' : 'review', source: 'flashcard', note_id: note.id })
+      return true
+    } catch {
+      return false
+    }
   }
-  const resetAll = () => {
-    setLocal(Object.fromEntries(glossary.items.map((item) => [item.id, null])))
-    reset.mutate({ notebookId: note.notebook_id, terms: glossary.items.map((item) => item.term) })
+  const resetAll = async () => {
+    if (blocked) return false
+    setReadResult('idle')
+    record.reset()
+    try {
+      await reset.mutateAsync({ notebookId: note.notebook_id, terms: glossary.items.map((item) => item.term) })
+      return true
+    } catch {
+      return false
+    }
+  }
+  async function reread() {
+    const result = await server.refetch()
+    if (result.isError) {
+      setReadResult('error')
+      return
+    }
+    const attempted = record.variables
+    const row = result.data?.find((item) => attempted && item.concept_key === conceptKey(attempted.term))
+    const resetTerms = reset.variables?.terms.map(conceptKey) ?? []
+    const matched = reset.isError ? !result.data?.some((item) => resetTerms.includes(item.concept_key))
+      : row && masteryBaseline != null && row.attempts > masteryBaseline && row.status === attempted?.status &&
+        row.last_source === 'flashcard' && row.last_note_id === note.id
+    if (matched) {
+      failed.reset()
+      setReadResult('idle')
+    } else {
+      setReadResult('unmatched')
+    }
   }
   const known = glossary.items.filter((item) => mastery[item.id] === 'known').length
   const again = glossary.items.filter((item) => mastery[item.id] === 'again').length
@@ -79,8 +120,23 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
           <span>未标 {glossary.items.length - known - again}</span>
         </p>
       </div>
+      {server.isLoading ? <ActionFeedback state="loading" title="正在读取掌握记录" /> : null}
+      {server.isError && !unknown ? (
+        <ActionFeedback state={server.data ? 'stale' : 'read-error'} description="掌握记录读取失败。"
+          action={<Button variant="outline" onClick={() => void server.refetch()}>重新读取</Button>} />
+      ) : null}
+      {pending ? <ActionFeedback state="pending" description="正在保存掌握记录。" /> : null}
+      {failed.isError ? (
+        <ActionFeedback state={unknown ? 'unknown' : 'submit-error'}
+          title={unknown ? '掌握记录待核对' : reset.isError ? '未能重置掌握记录' : '掌握记录未保存'}
+          description={readResult === 'error' ? '读取掌握记录失败。'
+            : readResult === 'unmatched' ? '已读取当前掌握记录，仍无法确认这次提交。'
+              : reset.isError ? '已记录的掌握情况仍可查看。' : '可以重新标记当前卡片。'}
+          action={unknown ? <Button variant="outline" disabled={server.isFetching} onClick={() => void reread()}>核对掌握记录</Button> : undefined}
+        />
+      ) : null}
       {mode === 'cards' ? (
-        <FlashDeck autoReviewOnce={autoReview} items={glossary.items} mastery={mastery} onMark={persist} onReset={resetAll} chunks={chunks} onOpenRef={onOpenRef} />
+        <FlashDeck autoReviewOnce={autoReview} items={glossary.items} mastery={mastery} blocked={blocked} pending={pending} onMark={persist} onReset={resetAll} chunks={chunks} onOpenRef={onOpenRef} />
       ) : (
         <GlossaryList items={glossary.items} mastery={mastery} chunks={chunks} onOpenRef={onOpenRef} />
       )}
@@ -101,6 +157,8 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
 function FlashDeck({
   items,
   mastery,
+  blocked,
+  pending,
   onMark,
   onReset,
   chunks,
@@ -110,8 +168,10 @@ function FlashDeck({
   autoReviewOnce?: boolean
   items: GlossaryItem[]
   mastery: Record<string, Mastery>
-  onMark: (item: GlossaryItem, value: Mastery) => void
-  onReset: () => void
+  blocked: boolean
+  pending: boolean
+  onMark: (item: GlossaryItem, value: Mastery) => Promise<boolean>
+  onReset: () => Promise<boolean>
   chunks: ChunkIndex
   onOpenRef: (ref: string) => void
 }) {
@@ -151,10 +211,9 @@ function FlashDeck({
     setFlipped(false)
     setIndex(clamped)
   }
-  const mark = (value: Mastery) => {
+  const mark = async (value: Mastery) => {
     if (!card) return
-    onMark(card, value)
-    go(index + 1)
+    if (await onMark(card, value)) go(index + 1)
   }
   const startReview = (pool: GlossaryItem[]) => {
     const ids = (isShuffled ? shuffled(pool) : pool).map((item) => item.id)
@@ -213,12 +272,9 @@ function FlashDeck({
               icon: <Eraser aria-hidden="true" />,
               danger: true,
               separatorBefore: true,
-              disabled: Object.keys(mastery).length === 0,
+              disabled: blocked || Object.keys(mastery).length === 0,
               confirm: { text: '清除这份术语卡片的掌握记录？', confirmLabel: '重置' },
-              onSelect: () => {
-                onReset()
-                restart()
-              },
+              onSelect: () => { void onReset().then((saved) => { if (saved) restart() }) },
             },
           ]}
           trigger={(props) => (
@@ -236,6 +292,7 @@ function FlashDeck({
               aria-label={`第 ${i + 1} 张${mastery[item.id] === 'known' ? '（记住了）' : mastery[item.id] === 'again' ? '（再看看）' : ''}`}
               aria-current={i === index ? 'step' : undefined}
               className={`${mastery[item.id] ? `is-${mastery[item.id]}` : ''}`}
+              disabled={pending}
               onClick={() => go(i)}
             />
           </li>
@@ -269,20 +326,20 @@ function FlashDeck({
       )}
 
       <div className="mo-flash-nav">
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon-md" aria-label="上一张" disabled={index === 0} onClick={() => go(index - 1)}>
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon-md" aria-label="上一张" disabled={pending || index === 0} onClick={() => go(index - 1)}>
           <ChevronLeft aria-hidden="true" />
         </button>
-        <button type="button" className="ui-btn ui-btn--secondary mo-flash-again" disabled={!card} aria-pressed={card ? mastery[card.id] === 'again' : false} onClick={() => mark('again')}>
+        <button type="button" className="ui-btn ui-btn--secondary mo-flash-again" disabled={!card || blocked} aria-pressed={card ? mastery[card.id] === 'again' : false} onClick={() => void mark('again')}>
           <RotateCcw aria-hidden="true" />再看看
         </button>
-        <button type="button" className="ui-btn ui-btn--primary mo-flash-known" disabled={!card} aria-pressed={card ? mastery[card.id] === 'known' : false} onClick={() => mark('known')}>
+        <button type="button" className="ui-btn ui-btn--primary mo-flash-known" disabled={!card || blocked} aria-pressed={card ? mastery[card.id] === 'known' : false} onClick={() => void mark('known')}>
           <Check aria-hidden="true" />记住了
         </button>
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon-md" aria-label="下一张" disabled={done} onClick={() => go(index + 1)}>
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon-md" aria-label="下一张" disabled={pending || done} onClick={() => go(index + 1)}>
           <ChevronRight aria-hidden="true" />
         </button>
       </div>
-      <p className="mo-flash-hint">点卡片或按空格翻面 · ← → 翻页{Object.keys(mastery).length ? ' · 掌握情况已保存到笔记本' : ''}</p>
+      <p className="mo-flash-hint">空格翻面 · ← → 翻页</p>
     </div>
   )
 }
@@ -313,7 +370,7 @@ function FlashCard({
   return (
     <div className={`mo-flash-stage from-${direction}`}>
       <div className={`mo-flash ${flipped ? 'is-flipped' : ''} ${status ? `is-${status}` : ''}`} onClick={onClick} data-testid="flashcard">
-        <section className="mo-flash-face mo-flash-front" aria-hidden={flipped} aria-label="正面">
+        <section className="mo-flash-face mo-flash-front" hidden={flipped} aria-label="正面">
           <header>
             {item.category ? <em className="mo-flash-tag">{item.category}</em> : <span />}
             <span className="mo-flash-no">No.{String(number).padStart(2, '0')}</span>
@@ -324,10 +381,9 @@ function FlashCard({
           </div>
           <footer>
             {status ? <span className={`mo-flash-status is-${status}`}>{status === 'known' ? '记住了' : '再看看'}</span> : null}
-            <span>翻面看解释</span>
           </footer>
         </section>
-        <section className="mo-flash-face mo-flash-back" aria-hidden={!flipped} aria-label="背面">
+        <section className="mo-flash-face mo-flash-back" hidden={!flipped} aria-label="背面">
           <header>
             <span className="mo-flash-back-term"><InlineCode text={item.term} /></span>
             {item.category ? <em className="mo-flash-tag">{item.category}</em> : null}
@@ -337,6 +393,9 @@ function FlashCard({
           {item.refs.length ? <RefChips refs={item.refs} chunks={chunks} onOpenRef={onOpenRef} tabbable={flipped} /> : null}
         </section>
       </div>
+      <button type="button" className="ui-btn ui-btn--ghost mo-flash-flip" aria-pressed={flipped} onClick={onFlip}>
+        {flipped ? '返回卡片正面' : '翻面看解释'}
+      </button>
     </div>
   )
 }
@@ -389,7 +448,7 @@ function GlossaryList({ items, mastery, chunks, onOpenRef }: { items: GlossaryIt
             <span className="mo-flash-no">{String(i + 1).padStart(2, '0')}</span>
             <span className="mo-gloss-term"><InlineCode text={item.term} /></span>
             {item.category ? <em className="mo-flash-tag">{item.category}</em> : null}
-            {mastery[item.id] ? <span className="sr-only">{mastery[item.id] === 'known' ? '记住了' : '再看看'}</span> : null}
+            {mastery[item.id] ? <span className="mo-flash-status">{mastery[item.id] === 'known' ? '记住了' : '再看看'}</span> : null}
           </p>
           <p className="mo-gloss-explain"><InlineCode text={item.explanation} /></p>
           {item.location ? <LocationLine item={item} chunks={chunks} onOpenRef={onOpenRef} /> : item.refs.length ? <RefChips refs={item.refs} chunks={chunks} onOpenRef={onOpenRef} /> : null}

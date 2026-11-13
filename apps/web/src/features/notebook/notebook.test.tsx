@@ -135,6 +135,32 @@ describe('code quiz scoring', () => {
 })
 
 describe('code quiz rendering', () => {
+  it('retains the local result and reports both rejected persistence requests', async () => {
+    const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method
+      ? new Response('{}', { status: 503 })
+      : new Response('[]', { headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', request)
+    try {
+      const quiz: QuizItem[] = [{
+        id: 'q1', type: 'choice', question: '选择范围', concept: '输入范围', code: null, code_ref: null,
+        options: ['范围甲'.repeat(32), '范围乙'], answer: '范围甲'.repeat(32), explanation: '', refs: [],
+      }]
+      const note = { id: 'n1', notebook_id: 'nb-1', meta: { quiz } } as unknown as Parameters<typeof QuizView>[0]['note']
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <QuizView note={note} chunks={chunks} onOpenRef={vi.fn()} />
+        </QueryClientProvider>,
+      )
+      await userEvent.click(screen.getByText('范围甲'.repeat(32)))
+      expect(await screen.findByText('答题进度未保存')).toBeInTheDocument()
+      expect(await screen.findByText('掌握记录未保存')).toBeInTheDocument()
+      expect(screen.getByText(/答对了/)).toBeInTheDocument()
+      expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('renders backticked identifiers as code, not literal backticks', () => {
     const quiz: QuizItem[] = [{
       id: 'q1', type: 'choice', question: '关于 `DetectMultiBackend.forward`，哪项正确？', code: null, code_ref: null,

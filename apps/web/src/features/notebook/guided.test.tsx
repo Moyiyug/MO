@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -110,6 +110,10 @@ describe('guided learning view', () => {
   it('shows the route, a real code excerpt and the check with feedback/hint/aside in order', async () => {
     const onOpenRef = vi.fn()
     renderView({ onOpenRef })
+    const disclosure = await screen.findByText(/完整学习路线/)
+    expect(disclosure.closest('details')).not.toHaveAttribute('open')
+    expect(screen.getByRole('heading', { name: '第 2/3 步 · 第2步标题' })).toBeVisible()
+    await userEvent.click(disclosure)
     const rail = await screen.findByRole('navigation', { name: '学习路线' })
     expect(within(rail).getByText('1/3')).toBeInTheDocument()
     expect(rail.querySelector('[aria-current="step"]')).toHaveTextContent('第2步标题')
@@ -134,6 +138,33 @@ describe('guided learning view', () => {
     await waitFor(() => expect(posted()).toHaveLength(3))
     expect(posted().map(([, body]) => body.action)).toEqual(['answer', 'skip', 'reveal'])
     expect(posted()[0]).toEqual(['/api/notebooks/nb-1/guided/action', { action: 'answer', text: '由 getRandomLevel 随机决定' }])
+  })
+
+  it('keeps an answer after a rejected write and ignores IME Enter', async () => {
+    fetchMock.mockImplementation(async (input, init) => init?.method === 'POST'
+      ? new Response('{}', { status: 503 })
+      : guidedFetch(input, init))
+    renderView()
+    const box = await screen.findByLabelText('你的回答')
+    fireEvent.change(box, { target: { value: '选字并保留这段回答' } })
+    fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 })
+    expect(posted()).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: '提交' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('提交失败')
+    expect(box).toHaveValue('选字并保留这段回答')
+    expect(screen.queryByRole('button', { name: '下一步' })).toBeNull()
+  })
+
+  it('keeps a long goal available through a separate disclosure', async () => {
+    const goal = '对照不同数据规模与搜索参数时的代码执行顺序和停止条件。'.repeat(8)
+    state = { ...state, session: { ...checking, goal } }
+    renderView()
+    const disclosure = await screen.findByText('查看完整目标')
+    expect(disclosure.closest('details')).not.toHaveAttribute('open')
+    expect(screen.queryByText(goal, { exact: true })).toBeNull()
+    expect(screen.getByRole('heading', { name: /第 2\/3 步/ })).toBeVisible()
+    await userEvent.click(disclosure)
+    expect(await screen.findByText(goal, { exact: true })).toBeVisible()
   })
 
   it('starts from the goal screen and lists weak concepts in the completion summary', async () => {
@@ -183,7 +214,7 @@ describe('guided learning view', () => {
   it('says the current route keeps its lens and will not plan a new one during an unknown save', async () => {
     const first = renderView()
     expect(await screen.findByText(GUIDED_LENS_NOTE)).toBeInTheDocument()
-    expect(screen.getByRole('navigation', { name: '学习路线' })).toBeInTheDocument()
+    expect(screen.getByText(/完整学习路线/)).toBeInTheDocument()
     first.unmount()
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })

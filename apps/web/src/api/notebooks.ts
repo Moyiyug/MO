@@ -24,6 +24,7 @@ import type {
   BatchAddResult,
   DiscoverRun,
 } from '@/types/notebook'
+import { notebookWriteUnconfirmed } from '@/features/notebook/notebookWrites'
 import {
   IDLE_SETTINGS_WRITE,
   LENS_SWITCHED,
@@ -316,10 +317,6 @@ function settingsErrorText(error: unknown, fallback: string): string {
   return text
 }
 
-function isSettingsTimeout(error: unknown): boolean {
-  return error instanceof MOError && error.errorCode === 'transport_timeout'
-}
-
 function isSettingsConflict(error: unknown): boolean {
   return error instanceof MOError && (error.status === 409 || error.errorCode === 'SETTINGS_CONFLICT')
 }
@@ -378,7 +375,7 @@ export function usePatchNotebookSettings(notebookId: string) {
     },
     onError: (error, patch) => {
       const { expected_revision: baseRevision, ...pending } = patch
-      if (isSettingsTimeout(error)) {
+      if (notebookWriteUnconfirmed(error)) {
         client.setQueryData(key, writeState('unknown', pending, SETTINGS_UNKNOWN, baseRevision))
         void client.fetchQuery({ queryKey: notebookKeys.settings(notebookId), queryFn: read, staleTime: 0 }).then((latest) => {
           const result = reconcileSettingsRead(latest, pending, baseRevision)

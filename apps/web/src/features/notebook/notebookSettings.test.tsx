@@ -97,6 +97,64 @@ describe('notebook settings dialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('笔记本设置读取失败，请重试。')
     expect(screen.queryByLabelText('我想搞懂什么')).not.toBeInTheDocument()
   })
+
+  it('keeps edits made during a save and rebases the next explicit save', async () => {
+    let respond!: (response: Response) => void
+    const requests: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'PATCH') return json(baseSettings())
+      requests.push(JSON.parse(String(init.body)))
+      if (requests.length === 1) return new Promise<Response>((resolve) => { respond = resolve })
+      return json(baseSettings({ goal: '后改的目标', revision: 3 }))
+    }))
+    const onOpenChange = vi.fn()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <NotebookSettingsDialog notebookId="nb-1" open onOpenChange={onOpenChange} />
+      </QueryClientProvider>,
+    )
+    const goal = await screen.findByLabelText('我想搞懂什么')
+    fireEvent.change(goal, { target: { value: '先提交的目标' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(requests).toEqual([{ goal: '先提交的目标', expected_revision: 1 }]))
+    fireEvent.change(goal, { target: { value: '后改的目标' } })
+    respond(json(baseSettings({ goal: '先提交的目标', revision: 2 })))
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeEnabled())
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(goal).toHaveValue('后改的目标')
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    expect(requests[1]).toEqual({ goal: '后改的目标', expected_revision: 2 })
+  })
+
+  it('rebases newer edits when a server read confirms an uncertain save', async () => {
+    let rejectWrite!: (error: Error) => void
+    let current = baseSettings()
+    const writes: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'PATCH') return json(current)
+      writes.push(JSON.parse(String(init.body)))
+      if (writes.length === 1) return new Promise<Response>((_resolve, reject) => { rejectWrite = reject })
+      current = baseSettings({ goal: '更新的本地目标', revision: 3 })
+      return json(current)
+    }))
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <NotebookSettingsDialog notebookId="nb-1" open onOpenChange={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    const goal = await screen.findByLabelText('我想搞懂什么')
+    fireEvent.change(goal, { target: { value: '第一次保存' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    fireEvent.change(goal, { target: { value: '更新的本地目标' } })
+    current = baseSettings({ goal: '第一次保存', revision: 2 })
+    rejectWrite(new TypeError('connection lost after server received the request'))
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeEnabled())
+    expect(goal).toHaveValue('更新的本地目标')
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(writes[1]).toEqual({ goal: '更新的本地目标', expected_revision: 2 }))
+  })
 })
 
 describe('lens quick switch', () => {

@@ -1402,6 +1402,104 @@
 }
 .m3-studio-group .mo-studio-tiles > :last-child:nth-child(odd) { grid-column: auto; }
 .m3-studio-group .mo-studio-tile { min-height: var(--m3-touch-target); }
+
+.mo-guided-body { overflow-y: auto; overflow-x: visible; }
+.mo-guided-body > .mo-guided-main, .mo-guided-body > .mo-guided-start,
+.mo-guided-body > .mo-guided-preview, .mo-guided-body > .mo-guided-summary { overflow: visible; overflow-wrap: anywhere; }
+.mo-guided-body .mo-guided-main { padding-inline: clamp(12px, 4%, 24px); }
+.mo-guided-body .mo-guided-main > * { flex: none; max-width: 720px; }
+.mo-guided > .m3-feedback { margin: 8px 12px 0; }
+.mo-guided-head { flex-wrap: wrap; }
+.m3-guided-position h3 { font-size: 22px; line-height: 30px; font-weight: 600; }
+.m3-guided-goal > summary {
+  padding-block: 4px;
+  color: var(--m3-primary);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 22px;
+}
+.m3-guided-goal > p { padding-block-end: 8px; white-space: pre-wrap; }
+.m3-guided-step { font-size: 18px; line-height: 28px; font-weight: 600; }
+.m3-guided-conclusion .mo-msg-prose { font-weight: 600; }
+.m3-guided-route { border-radius: var(--m3-r-md); background: var(--m3-surface-container-low); }
+.m3-guided-route > summary, .m3-notebook-settings-group > summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  color: var(--m3-on-surface);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.m3-guided-route .mo-guided-rail { max-height: none; overflow: visible; border: 0; background: transparent; }
+.m3-guided-route .mo-guided-rail small { color: var(--m3-on-surface-variant); }
+.mo-guided-body .mo-guided-levels { grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); }
+.mo-guided-levels > label {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-height: var(--m3-touch-target);
+  padding: 12px;
+  border: 1px solid var(--m3-outline-variant);
+  border-radius: var(--m3-r-md);
+  cursor: pointer;
+}
+.mo-guided-levels > label:has(input:checked) {
+  border-color: var(--m3-primary);
+  background: var(--m3-primary-container);
+  color: var(--m3-on-primary-container);
+}
+.mo-guided-levels > label:has(input:focus-visible) { outline: 2px solid var(--m3-primary); outline-offset: 2px; }
+.mo-guided-body .mo-guided-code figcaption { flex-wrap: wrap; }
+.mo-guided-body .mo-guided-code figcaption span { white-space: normal; overflow-wrap: anywhere; }
+.mo-guided-body .mo-guided-route code { white-space: normal; overflow: visible; }
+
+.m3-notebook-settings-fields { display: grid; gap: 16px; font-size: 14px; }
+.m3-notebook-settings-fields input, .m3-notebook-settings-fields fieldset { min-width: 0; }
+.m3-notebook-settings-group {
+  min-width: 0;
+  padding: 0 12px;
+  background: var(--m3-surface-container-low);
+  border-radius: var(--m3-r-md);
+}
+.m3-notebook-settings-group > summary { padding-inline: 0; }
+.m3-notebook-settings-group[open] { padding-bottom: 12px; }
+.m3-notebook-settings-group fieldset + fieldset { margin-top: 12px; }
+.m3-notebook-settings-group .mo-seg { display: inline-flex; flex-wrap: wrap; justify-self: start; }
+
+.mo-quiz, .mo-gloss, .cp, .cp-full { min-width: 0; overflow-wrap: anywhere; }
+.mo-quiz .mo-quiz-options { grid-template-columns: minmax(0, 1fr); }
+.mo-quiz .mo-quiz-options button, .mo-quiz .mo-quiz-options code,
+.mo-quiz .mo-quiz-text code, .mo-quiz .mo-quiz-explain code,
+.mo-gloss .mo-flash code { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.mo-quiz .mo-quiz-options button[aria-disabled="true"] { cursor: default; }
+.mo-quiz .mo-quiz-input { flex: 1 1 160px; min-width: 0; max-width: 100%; }
+.mo-quiz .mo-quiz-head, .mo-gloss .mo-flash-nav { flex-wrap: wrap; }
+.mo-gloss .mo-flash, .mo-gloss .mo-flash.is-flipped, .mo-gloss .mo-flash-back { transform: none; }
+.mo-gloss .mo-flash-face { overflow: visible; }
+.mo-gloss .mo-flash-face[hidden] { display: none; }
+.mo-gloss .mo-flash-flip { margin-block: 8px; }
+.cp .cp-bar, .cp-full .cp-full-head, .cp .cp-row-meta, .cp .cp-cites, .cp-full .cp-cites { flex-wrap: wrap; }
+.cp .cp-tabs, .cp-full .cp-tabs { flex-wrap: wrap; overflow: visible; mask-image: none; padding: 2px; }
+.cp .cp-tab, .cp-full .cp-tab { max-width: 100%; height: auto; min-height: 32px; white-space: normal; text-align: start; }
+.cp .cp-tab-t, .cp-full .cp-tab-t { max-width: none; min-width: 0; overflow: visible; overflow-wrap: anywhere; }
+.cp .cp-file, .cp .cp-sym, .cp .cp-crumbs button, .cp-full .cp-detail .cp-file,
+.cp-full .cp-detail .cp-sym, .cp-full .cp-full-h { white-space: normal; overflow-wrap: anywhere; overflow: visible; height: auto; }
+
+@media (pointer: coarse) {
+  .mo-guided button, .mo-guided summary, .mo-guided input:not([type="radio"]), .mo-guided textarea,
+  .m3-notebook-settings button, .m3-notebook-settings summary, .m3-notebook-settings input:not([type="radio"]),
+  .m3-notebook-settings textarea, .m3-notebook-settings .m3-lens-option,
+  .mo-quiz button, .mo-quiz input, .mo-gloss button, .mo-gloss summary,
+  .cp button:not(.cp-cite), .cp-full .ui-btn, .cp-full .cp-tab, .cp-full .cp-nb,
+  .cp-full .react-flow__controls-button {
+    min-width: var(--m3-touch-target);
+    min-height: var(--m3-touch-target);
+  }
+  .mo-gloss .mo-flash-ticks { flex-wrap: wrap; gap: 4px; }
+  .mo-gloss .mo-flash-ticks li { flex: 1 0 var(--m3-touch-target); }
+  .cp .cp-row, .cp .cp-chev { min-height: var(--m3-touch-target); }
+  .cp .cp-chev:has(button) { width: var(--m3-touch-target); }
+}
 .m3-studio-group .mo-studio-tile-main {
   flex-flow: row wrap;
   align-items: center;

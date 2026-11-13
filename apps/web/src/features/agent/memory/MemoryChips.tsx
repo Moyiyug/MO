@@ -2,6 +2,7 @@ import { Brain, Check, ChevronDown, Layers, Undo2, X } from 'lucide-react'
 import { useState } from 'react'
 
 import type { CompactionRecord, ConversationMemoryItem } from '@/api/conversationMemory'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 
 /** Divider above the first verbatim message after a compaction; expands to the 9-section summary. */
@@ -43,23 +44,50 @@ export function CompactionDivider({ record }: { record: CompactionRecord }) {
 
 export interface MemoryChipRowProps {
   items: ConversationMemoryItem[]
-  busyId?: string | null
-  onAction: (id: string, action: 'confirm' | 'reject' | 'revert' | 'restore') => void
+  busy?: boolean
+  feedback?: Record<string, MemoryActionFeedback>
+  onAction: (id: string, action: MemoryAction) => void
+  onRead?: (id: string) => void
 }
 
+export type MemoryAction = 'confirm' | 'reject' | 'revert' | 'restore'
+export type MemoryActionFeedback = {
+  state: 'pending' | 'submit-error' | 'unknown' | 'read-error'
+  action: MemoryAction
+}
+
+const actionText: Record<MemoryAction, string> = { confirm: '保存记忆', reject: '拒绝记忆', revert: '撤销记忆', restore: '恢复记忆' }
+
 /** "已记住 · 撤销" chips after the reply that produced them; global proposals ask first. */
-export function MemoryChipRow({ items, busyId, onAction }: MemoryChipRowProps) {
+export function MemoryChipRow({ items, busy, feedback, onAction, onRead }: MemoryChipRowProps) {
   if (items.length === 0) return null
   return (
     <div className="mo-mem-chips" aria-label="本轮记忆">
       {items.map((item) => (
-        <MemoryChip key={item.id} item={item} busy={busyId === item.id} onAction={onAction} />
+        <MemoryChip key={item.id} item={item} busy={Boolean(busy)} feedback={feedback?.[item.id]} onAction={onAction} onRead={onRead} />
       ))}
     </div>
   )
 }
 
-function MemoryChip({ item, busy, onAction }: { item: ConversationMemoryItem; busy: boolean; onAction: MemoryChipRowProps['onAction'] }) {
+function MemoryChip({ item, busy, feedback, onAction, onRead }: {
+  item: ConversationMemoryItem
+  busy: boolean
+  feedback?: MemoryActionFeedback
+  onAction: MemoryChipRowProps['onAction']
+  onRead?: MemoryChipRowProps['onRead']
+}) {
+  const checking = feedback?.state === 'unknown' || feedback?.state === 'read-error'
+  const disabled = busy || checking
+  const notice = feedback ? (
+    <ActionFeedback className="mo-mem-feedback" state={feedback.state}
+      title={`${actionText[feedback.action]}${feedback.state === 'pending' ? '中'
+        : feedback.state === 'submit-error' ? '失败'
+          : feedback.state === 'read-error' ? '状态读取失败' : '结果待核对'}`}
+      description={feedback.state === 'submit-error' ? '可以在此重新选择操作。' : checking ? '请读取这条记忆的当前状态。' : undefined}
+      action={checking ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={() => onRead?.(item.id)}>核对记忆状态</button> : undefined}
+    />
+  ) : null
   if (item.status === 'proposed') {
     return (
       <div className="mo-mem-propose" role="group" aria-label="待确认的记忆">
@@ -69,32 +97,35 @@ function MemoryChip({ item, busy, onAction }: { item: ConversationMemoryItem; bu
           <p className="mo-mem-text">{item.content}</p>
         </div>
         <div className="mo-mem-propose-actions">
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={() => onAction(item.id, 'reject')}>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={disabled} onClick={() => onAction(item.id, 'reject')}>
             <X aria-hidden="true" />不用
           </button>
-          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={busy} onClick={() => onAction(item.id, 'confirm')}>
+          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" disabled={disabled} onClick={() => onAction(item.id, 'confirm')}>
             <Check aria-hidden="true" />记住
           </button>
         </div>
+        {notice}
       </div>
     )
   }
   if (item.status === 'rejected') {
-    return <span className="mo-mem-chip is-muted" title={item.content}><X aria-hidden="true" />未记住：{item.content}</span>
+    return <span className="mo-mem-chip is-muted"><X aria-hidden="true" /><span className="mo-mem-chip-text">未记住：{item.content}</span></span>
   }
   if (item.status === 'deleted') {
-    return <span className="mo-mem-chip is-muted" title={item.content}><Undo2 aria-hidden="true" />已撤销：{item.content}</span>
+    return <span className="mo-mem-chip is-muted"><Undo2 aria-hidden="true" /><span className="mo-mem-chip-text">已撤销：{item.content}</span></span>
   }
   const verb = item.op === 'update' ? '已更新记忆' : '已记住'
-  const title = item.replaced_content ? `${item.content}\n（替换了：${item.replaced_content}）` : item.content
   return (
-    <span className="mo-mem-chip" title={title}>
+    <div className="mo-mem-chip">
       <Brain aria-hidden="true" />
-      <span className="mo-mem-chip-text"><b>{verb}</b>{item.content}</span>
-      <span className="mo-mem-sep" aria-hidden="true">·</span>
-      <button type="button" className="mo-mem-undo" disabled={busy} aria-label={`撤销：${item.content}`} onClick={() => onAction(item.id, 'revert')}>
+      <span className="mo-mem-chip-text">
+        <b>{verb}</b>{item.content}
+        {item.replaced_content ? <small>替换了：{item.replaced_content}</small> : null}
+      </span>
+      <button type="button" className="mo-mem-undo" disabled={disabled} aria-label={`撤销：${item.content}`} onClick={() => onAction(item.id, 'revert')}>
         撤销
       </button>
-    </span>
+      {notice}
+    </div>
   )
 }

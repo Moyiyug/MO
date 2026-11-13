@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { useCompactConversation, useConversationMemoryEvents, useMemoryChipAction } from '@/api/conversationMemory'
+import { notebookWriteUnconfirmed } from '@/features/notebook/notebookWrites'
 import type { ConversationMessage } from '@/types/agent'
 
-import { CompactionDivider, MemoryChipRow } from './MemoryChips'
+import { CompactionDivider, MemoryChipRow, type MemoryAction, type MemoryActionFeedback } from './MemoryChips'
 import { isCompactCommand, placeMemoryEvents } from './memoryPlacement'
 
 export type CompactStatus =
@@ -23,6 +24,8 @@ export function useConversationMemoryLayer(conversationId: string, messages: Con
   const events = useConversationMemoryEvents(conversationId)
   const compactMutation = useCompactConversation(conversationId)
   const chipAction = useMemoryChipAction(conversationId)
+  const [feedback, setFeedback] = useState<Record<string, MemoryActionFeedback>>({})
+  const [reading, setReading] = useState<string | null>(null)
   const [status, setStatus] = useState<CompactStatus>({ kind: 'idle' })
   useEffect(() => {
     if (status.kind !== 'done' && status.kind !== 'info') return
@@ -30,6 +33,42 @@ export function useConversationMemoryLayer(conversationId: string, messages: Con
     return () => clearTimeout(timer)
   }, [status])
   const placement = useMemo(() => placeMemoryEvents(messages, events.data), [messages, events.data])
+  const clearFeedback = (id: string) => setFeedback((previous) => {
+    const next = { ...previous }
+    delete next[id]
+    return next
+  })
+  const updateMemory = (id: string, action: MemoryAction) => {
+    const current = feedback[id]
+    if (chipAction.isPending || reading || current?.state === 'unknown' || current?.state === 'read-error') return
+    setFeedback((previous) => ({ ...previous, [id]: { state: 'pending', action } }))
+    chipAction.mutate({ id, action }, {
+      onSuccess: () => clearFeedback(id),
+      onError: (error) => setFeedback((previous) => ({
+        ...previous, [id]: { state: notebookWriteUnconfirmed(error) ? 'unknown' : 'submit-error', action },
+      })),
+    })
+  }
+  const rereadMemory = async (id: string) => {
+    const attempt = feedback[id]
+    if (!attempt || reading) return
+    setReading(id)
+    const read = await events.refetch()
+    const current = read.data?.memories.find((item) => item.id === id)
+    if (read.isError) {
+      setFeedback((all) => ({ ...all, [id]: { ...attempt, state: 'read-error' } }))
+    } else if (current && (
+      (attempt.action === 'confirm' && ['active', 'superseded'].includes(current.status)) ||
+      (attempt.action === 'reject' && current.status === 'rejected') ||
+      (attempt.action === 'revert' && current.status === 'deleted') ||
+      (attempt.action === 'restore' && current.status === 'active')
+    )) {
+      clearFeedback(id)
+    } else {
+      setFeedback((all) => ({ ...all, [id]: { ...attempt, state: 'unknown' } }))
+    }
+    setReading(null)
+  }
 
   const compact = () => {
     if (compactMutation.isPending) return
@@ -59,8 +98,10 @@ export function useConversationMemoryLayer(conversationId: string, messages: Con
     return items?.length ? (
       <MemoryChipRow
         items={items}
-        busyId={chipAction.isPending ? chipAction.variables?.id ?? null : null}
-        onAction={(id, action) => chipAction.mutate({ id, action })}
+        busy={chipAction.isPending || reading !== null}
+        feedback={feedback}
+        onAction={updateMemory}
+        onRead={(id) => void rereadMemory(id)}
       />
     ) : null
   }

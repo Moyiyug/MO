@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +7,7 @@ import type { ConversationMessage } from '@/types/agent'
 
 import { CompactionDivider, MemoryChipRow } from './MemoryChips'
 import { isCompactCommand, placeMemoryEvents } from './memoryPlacement'
+import { useConversationMemoryLayer } from './useConversationMemoryLayer'
 
 function msg(id: string, role: 'user' | 'assistant', seq: number, created_at: string, content = 'x') {
   return { id, role, seq, created_at, content } as unknown as ConversationMessage
@@ -61,6 +63,26 @@ describe('isCompactCommand', () => {
 })
 
 describe('memory chips', () => {
+  it.each([['proposed', '记住'], ['proposed', '不用'], ['active', /撤销/]] as const)('shows scoped failure for %s / %s', async (status, action) => {
+    const events = { compactions: [], memories: [mem({ status })] }
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method === 'POST'
+      ? new Response('{}', { status: 503 })
+      : new Response(JSON.stringify(events), { headers: { 'Content-Type': 'application/json' } })))
+    function Reply() {
+      const layer = useConversationMemoryLayer('c1', messages, false)
+      return <article>本轮回答{layer.afterMessage(messages[1])}</article>
+    }
+    try {
+      render(<QueryClientProvider client={new QueryClient()}><Reply /></QueryClientProvider>)
+      fireEvent.click(await screen.findByRole('button', { name: action }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('记忆')
+      expect(screen.getByRole('button', { name: action })).toBeEnabled()
+      expect(screen.getByText('本轮回答')).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('shows 已记住 · 撤销 and reverts on click', () => {
     const onAction = vi.fn()
     render(<MemoryChipRow items={[mem({ op: 'update', replaced_content: '旧的' })]} onAction={onAction} />)

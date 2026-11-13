@@ -16,18 +16,21 @@ import {
   SkipForward,
   Sparkles,
   Target,
-  TriangleAlert,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { notebookErrorText, notebookKeys, useGuided, useGuidedAction, useGuidedStart, useNotebookRunBlocked } from '@/api/notebooks'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { BrandLoader, PhaseText, Skeleton } from '@/components/ui/loading'
 import { usePhaseCycle } from '@/components/ui/usePhaseCycle'
 import { Menu, type MenuItem } from '@/components/ui/menu'
+import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 import type { GuidedActionName, GuidedCode, GuidedLevel, GuidedSession, GuidedState, GuidedStep } from '@/types/notebook'
 
 import { InlineCode } from './InlineCode'
+import { lensOption } from './lens'
+import { notebookWriteUnconfirmed } from './notebookWrites'
 import { GUIDED_LENS_NOTE } from './settingsWrite'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { codeOnFirstMention } from './notebookText'
@@ -67,6 +70,7 @@ const BUSY_LABEL: Record<string, string> = {
 const HINT_LABEL = ['', '点拨', '看代码', '答案']
 
 const stripRefs = (text: string) => text.replace(/\s*\[S\d+(?:\.\d+)?\]/g, '').trim()
+type Act = (name: GuidedActionName, text?: string) => Promise<'accepted' | 'rejected' | 'unknown'>
 
 /** 引导学习: a dedicated tutoring view (route rail + lesson + check card), driven by the server phase machine. */
 export function GuidedLearningView(props: GuidedLearningViewProps) {
@@ -83,16 +87,36 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
     wasBusy.current = session?.busy ?? null
   }, [session?.busy, client, notebookId])
 
-  const act = (name: GuidedActionName, text?: string) => action.mutate({ notebookId, action: name, text })
-  const error = action.isError ? notebookErrorText(action.error, '操作失败，请重试。') : session?.error ?? null
+  const [uncertain, setUncertain] = useState<{ session: GuidedSession; name: GuidedActionName; text?: string } | null>(null)
+  const unknown = Boolean(uncertain && session && uncertain.session.id === session.id &&
+    uncertain.session.current_step === session.current_step &&
+    (!session.error || session.updated_at === uncertain.session.updated_at) &&
+    (uncertain.session.phase === session.phase || session.busy != null) &&
+    (uncertain.name !== 'answer' ||
+      (!session.feedback.slice(uncertain.session.feedback.length).some((item) => item.answer === uncertain.text) &&
+       !session.asides.slice(uncertain.session.asides.length).some((item) => item.question === uncertain.text))) &&
+    (uncertain.name !== 'hint' || session.hint_level === uncertain.session.hint_level))
+  const pending = action.isPending || unknown
+  const act: Act = async (name, text) => {
+    if (pending || !session || session.busy || (name === 'restart' && runBlocked)) return 'rejected'
+    setUncertain(null)
+    try {
+      const result = await action.mutateAsync({ notebookId, action: name, text })
+      return result.session?.error && !result.session.busy ? 'rejected' : 'accepted'
+    } catch (error) {
+      if (!notebookWriteUnconfirmed(error)) return 'rejected'
+      setUncertain({ session, name, text })
+      return 'unknown'
+    }
+  }
 
   let body: ReactNode
   if (guided.isLoading) body = <div className="mo-guided-center"><Skeleton shape="lesson" className="w-full max-w-xl" /></div>
-  else if (!session) body = <StartScreen {...props} state={guided.data} runBlocked={runBlocked} initialGoal={props.initialGoal} />
-  else if (session.phase === 'planning' || (session.phase === 'failed' && !session.steps.length)) body = <Planning session={session} onRetry={() => act('retry')} />
-  else if (session.phase === 'ready') body = <RoutePreview session={session} onBegin={() => act('begin')} pending={action.isPending} />
-  else if (session.phase === 'done') body = <Completion session={session} {...props} onRestart={() => act('restart')} />
-  else body = <Learning session={session} {...props} act={act} pending={action.isPending} />
+  else if (!session) body = guided.data ? <StartScreen {...props} state={guided.data} runBlocked={runBlocked} reload={guided.refetch} /> : null
+  else if (session.phase === 'planning' || (session.phase === 'failed' && !session.steps.length)) body = <Planning session={session} onRetry={() => void act('retry')} pending={pending} />
+  else if (session.phase === 'ready') body = <RoutePreview session={session} onBegin={() => void act('begin')} pending={pending} />
+  else if (session.phase === 'done') body = <Completion session={session} {...props} onRestart={() => void act('restart')} restartBlocked={pending || runBlocked || Boolean(session.busy)} />
+  else body = <Learning key={session.id} session={session} {...props} act={act} pending={pending} />
 
   return (
     <section className="mo-nb-chat mo-guided" aria-label="引导学习">
@@ -100,15 +124,12 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
         <h2 className="sr-only">引导学习</h2>
         {props.modeSwitch ?? <h2 aria-hidden="true">引导学习</h2>}
         {props.lensSwitch}
-        {session && session.phase !== 'done' ? (
-          <span className="mo-guided-goal" data-tip={session.goal} data-tip-side="bottom"><Target aria-hidden="true" /><span className="truncate">{session.goal}</span></span>
-        ) : null}
         <Menu
           label="引导学习操作"
           className="ml-auto"
           items={[
             ...(session && session.phase !== 'planning'
-              ? [{ key: 'restart', label: '重新开始', icon: <RotateCcw aria-hidden="true" />, disabled: Boolean(session.busy) || runBlocked, confirm: { text: '放弃当前路线，重新设定目标？', confirmLabel: '重新开始' }, onSelect: () => { if (!runBlocked) act('restart') } } satisfies MenuItem]
+              ? [{ key: 'restart', label: '重新开始', icon: <RotateCcw aria-hidden="true" />, disabled: Boolean(session.busy) || runBlocked || pending, confirm: { text: '放弃当前路线，重新设定目标？', confirmLabel: '重新开始' }, onSelect: () => void act('restart') } satisfies MenuItem]
               : []),
             ...(props.onOpenSettings ? [{ key: 'settings', label: '学习目标与对话设置', icon: <Settings2 aria-hidden="true" />, onSelect: props.onOpenSettings } satisfies MenuItem] : []),
             { key: 'exit', label: '回到对话（进度保留）', icon: <LogOut aria-hidden="true" />, onSelect: props.onExit },
@@ -120,43 +141,63 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
           )}
         />
       </header>
-      {error ? <p role="alert" className="mo-guided-error"><TriangleAlert className="size-3.5" aria-hidden="true" />{error}</p> : null}
-      {session ? <p className="mo-guided-lens" role="note">{GUIDED_LENS_NOTE}</p> : null}
+      {guided.isError ? (
+        <ActionFeedback state={session ? 'stale' : 'read-error'} description="无法读取学习路线。"
+          action={<button type="button" className="ui-btn ui-btn--secondary" onClick={() => void guided.refetch()}>重新读取</button>} />
+      ) : null}
+      {unknown ? (
+        <ActionFeedback state="unknown" description="暂时无法确认这次学习操作的结果。输入会保留。"
+          action={<button type="button" className="ui-btn ui-btn--secondary" disabled={guided.isFetching} onClick={() => void guided.refetch()}>核对路线状态</button>} />
+      ) : null}
+      {action.isError && !notebookWriteUnconfirmed(action.error) ? (
+        <ActionFeedback state="submit-error" description={notebookErrorText(action.error, '操作失败，请重试。')} />
+      ) : null}
+      {action.isPending && !session?.busy ? <ActionFeedback state="pending" /> : null}
       <div className="mo-guided-body">{body}</div>
     </section>
   )
 }
 
-function StartScreen({ notebookId, enabledSources, state, runBlocked = false, initialGoal }: GuidedLearningViewProps & { state: GuidedState | undefined; runBlocked?: boolean }) {
+function StartScreen({ notebookId, enabledSources, state, runBlocked = false, initialGoal, reload }: GuidedLearningViewProps & { state: GuidedState; runBlocked?: boolean; reload: () => Promise<unknown> }) {
   const start = useGuidedStart()
+  const composing = useRef(false)
+  const levelName = useId()
   const [goal, setGoal] = useState(() => (initialGoal || '').trim())
   const [level, setLevel] = useState<GuidedLevel>('mainline')
-  const weak = state?.weak_concepts ?? []
+  const weak = state.weak_concepts
+  const unknown = start.isError && notebookWriteUnconfirmed(start.error)
+  const blocked = runBlocked || !enabledSources || start.isPending || unknown
+  const submit = () => {
+    if (blocked || composing.current) return
+    start.mutate({ notebookId, goal: goal.trim() || state.suggested_goal, level })
+  }
   return (
-    <form
-      className="mo-guided-start"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (runBlocked) return
-        start.mutate({ notebookId, goal: goal.trim() || state?.suggested_goal || '', level })
-      }}
-    >
+    <form className="mo-guided-start" onSubmit={(event) => event.preventDefault()}>
       <p className="mo-guided-kicker"><Sparkles className="size-3.5" aria-hidden="true" />一步一步带你读懂这个仓库</p>
       <h3>这次想学到什么程度？</h3>
       <p className="mo-guided-lead">MO 会按调用顺序排一条 4-6 步的路线。每步讲一小块（都带出处），再用一道题确认你真懂了；卡住时给三级提示。</p>
       <label className="mo-guided-field">
         <span>学习目标</span>
-        <input value={goal} maxLength={400} placeholder={state?.suggested_goal || '例如：读懂 HNSW 的插入与查询流程'} onChange={(event) => setGoal(event.target.value)} />
+        <input value={goal} maxLength={400} placeholder={state.suggested_goal || '例如：读懂 HNSW 的插入与查询流程'}
+          onChange={(event) => setGoal(event.target.value)}
+          onCompositionStart={() => { composing.current = true }}
+          onCompositionEnd={() => { composing.current = false }}
+          onKeyDown={(event) => {
+            if (!shouldSubmitOnEnter(event, composing.current)) return
+            event.preventDefault()
+            submit()
+          }} />
       </label>
-      <div className="mo-guided-levels" role="radiogroup" aria-label="目标程度">
+      <fieldset className="mo-guided-levels" aria-label="目标程度">
         {LEVELS.map((item, index) => (
-          <button key={item.level} type="button" role="radio" aria-checked={level === item.level} onClick={() => setLevel(item.level)}>
+          <label key={item.level}>
+            <input className="sr-only" type="radio" name={levelName} checked={level === item.level} onChange={() => setLevel(item.level)} />
             <span className="mo-guided-level-mark" aria-hidden="true">{[0, 1, 2].map((bar) => <i key={bar} className={bar <= index ? 'is-on' : ''} />)}</span>
             <b>{item.label}</b>
             <small>{item.hint}</small>
-          </button>
+          </label>
         ))}
-      </div>
+      </fieldset>
       {weak.length ? (
         <p className="mo-guided-weak">
           <span>优先安排你的薄弱概念：</span>
@@ -164,8 +205,11 @@ function StartScreen({ notebookId, enabledSources, state, runBlocked = false, in
           {weak.length > 3 ? <span className="ui-tag" data-tip={weak.slice(3).map((item) => item.term.replaceAll('`', '')).join('、')}>+{weak.length - 3}</span> : null}
         </p>
       ) : null}
-      {start.isError ? <p role="alert" className="text-xs text-[var(--mo-danger)]">{notebookErrorText(start.error, '无法开始，请重试。')}</p> : null}
-      <button type="submit" className="ui-btn ui-btn--primary mo-guided-cta" disabled={start.isPending || enabledSources === 0 || runBlocked}>
+      {unknown ? <ActionFeedback state="unknown" description="暂时无法确认是否已开始规划。"
+        action={<button type="button" className="ui-btn ui-btn--secondary" onClick={() => void reload()}>核对路线状态</button>} />
+        : start.isError ? <ActionFeedback state="submit-error" description={notebookErrorText(start.error, '无法开始，请重试。')} />
+          : start.isPending ? <ActionFeedback state="pending" title={BUSY_LABEL.plan} /> : null}
+      <button type="button" className="ui-btn ui-btn--primary mo-guided-cta" disabled={blocked} onClick={submit}>
         {start.isPending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Flag aria-hidden="true" />}
         规划学习路线
       </button>
@@ -174,16 +218,17 @@ function StartScreen({ notebookId, enabledSources, state, runBlocked = false, in
   )
 }
 
-function Planning({ session, onRetry }: { session: GuidedSession; onRetry: () => void }) {
+function Planning({ session, onRetry, pending }: { session: GuidedSession; onRetry: () => void; pending: boolean }) {
   if (session.phase === 'failed') {
     return (
       <div className="mo-guided-center">
-        <p className="mo-guided-lead">{session.error ?? '学习路线生成失败。'}</p>
-        <button type="button" className="ui-btn ui-btn--primary" onClick={onRetry}><RotateCcw aria-hidden="true" />重试</button>
+        <GuidedGoal goal={session.goal} />
+        <ActionFeedback state="submit-error" description={session.error ?? '学习路线生成失败。'} />
+        <button type="button" className="ui-btn ui-btn--primary" disabled={pending || Boolean(session.busy)} onClick={onRetry}><RotateCcw aria-hidden="true" />重试</button>
       </div>
     )
   }
-  return <PlanningLoader />
+  return <div className="mo-guided-preview"><GuidedGoal goal={session.goal} /><PlanningLoader /></div>
 }
 
 const PLAN_PHASES = ['读取调用路径…', '梳理概念依赖…', '排出学习路线…']
@@ -207,7 +252,7 @@ function RoutePreview({ session, onBegin, pending }: { session: GuidedSession; o
   return (
     <div className="mo-guided-preview">
       <p className="mo-guided-kicker"><Layers className="size-3.5" aria-hidden="true" />学习路线 · {session.steps.length} 步</p>
-      <h3>{session.goal}</h3>
+      <GuidedGoal goal={session.goal} />
       <ol className="mo-guided-route">
         {session.steps.map((step) => (
           <li key={step.index}>
@@ -227,30 +272,48 @@ function RoutePreview({ session, onBegin, pending }: { session: GuidedSession; o
   )
 }
 
+function GuidedGoal({ goal }: { goal: string }) {
+  const [open, setOpen] = useState(false)
+  const chars = Array.from(goal.replace(/\s+/g, ' ').trim())
+  if (chars.length <= 42) return <h3>{goal}</h3>
+  return (
+    <>
+      <h3>{chars.slice(0, 42).join('')}…</h3>
+      <details className="m3-guided-goal" onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>{open ? '收起完整目标' : '查看完整目标'}</summary>
+        {open ? <p>{goal}</p> : null}
+      </details>
+    </>
+  )
+}
+
 function Rail({ session }: { session: GuidedSession }) {
   const done = session.steps.filter((step) => step.status === 'mastered' || step.status === 'weak' || step.status === 'skipped').length
+  const [open, setOpen] = useState(false)
   return (
-    <nav className="mo-guided-rail" aria-label="学习路线">
-      <p className="mo-guided-rail-head"><span>路线</span><b>{done}/{session.steps.length}</b></p>
-      <div className="mo-guided-rail-bar" aria-hidden="true"><i style={{ width: `${(done / Math.max(1, session.steps.length)) * 100}%` }} /></div>
+    <details className="m3-guided-route" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>完整学习路线 · 第 {session.current_step + 1}/{session.steps.length} 步</summary>
+      {open ? <nav className="mo-guided-rail" aria-label="学习路线">
+      <p className="mo-guided-rail-head"><span>已结束的步骤</span><b>{done}/{session.steps.length}</b></p>
       <ol>
         {session.steps.map((step) => (
           <RailStep key={step.index} step={step} current={step.index === session.current_step} />
         ))}
       </ol>
-    </nav>
+      </nav> : null}
+    </details>
   )
 }
 
 function RailStep({ step, current }: { step: GuidedStep; current: boolean }) {
   const icon = step.status === 'mastered' ? <Check className="size-3" aria-hidden="true" /> : step.status === 'weak' ? '!' : step.status === 'skipped' ? <SkipForward className="size-3" aria-hidden="true" /> : step.index + 1
-  const label = { mastered: '已掌握', weak: '需复习', skipped: '已跳过', current: '进行中', pending: '未开始' }[current ? 'current' : step.status]
+  const label = { mastered: '已掌握', weak: '需复习', skipped: '已跳过', current: '进行中', pending: '未开始' }[step.status]
   return (
-    <li className={`is-${current ? 'current' : step.status}`} aria-current={current ? 'step' : undefined} data-tip={`${step.concept.replaceAll('`', '')} · ${label}`}>
-      <span className="mo-guided-dot">{icon}</span>
+    <li className={`is-${current ? 'current' : step.status}`} aria-current={current ? 'step' : undefined}>
+      <span className="mo-guided-dot" aria-hidden="true">{icon}</span>
       <div>
         <b>{step.title}</b>
-        <small className="sr-only">{label}</small>
+        <small>{label}</small>
       </div>
     </li>
   )
@@ -282,40 +345,38 @@ function CodeBlock({ code, note, onOpenRef }: { code: GuidedCode; note?: string;
   )
 }
 
-function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningViewProps & { session: GuidedSession; act: (name: GuidedActionName, text?: string) => void; pending: boolean }) {
+function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningViewProps & { session: GuidedSession; act: Act; pending: boolean }) {
   const step = session.steps[session.current_step]
   const lesson = session.lesson
   const md = (content: string, className = '') => <NotebookMarkdown content={content} chunks={chunks} onSourceRef={onOpenRef} className={`mo-msg-prose ${className}`} />
-  const scroller = useRef<HTMLDivElement>(null)
   const texts = useMemo(() => {
     if (!lesson) return null
     const [conclusion, ...rest] = codeOnFirstMention([lesson.conclusion, ...lesson.points, lesson.details ?? ''])
     return { conclusion, points: rest.slice(0, lesson.points.length), details: rest[lesson.points.length] }
   }, [lesson])
-  const count = session.feedback.length + session.hints.length + session.asides.length + (session.remediation ? 1 : 0)
-  useEffect(() => {
-    const node = scroller.current
-    if (node && count) node.scrollTo?.({ top: node.scrollHeight, behavior: 'smooth' })
-  }, [count, session.phase])
   return (
-    <div className="mo-guided-grid">
-      <Rail session={session} />
-      <div ref={scroller} className="mo-guided-main">
+    <div className="mo-guided-main">
+        <div className="m3-guided-position">
+          <p className="mo-guided-kicker"><Target className="size-4" aria-hidden="true" />当前学习目标</p>
+          <GuidedGoal goal={session.goal} />
+          <p className="mo-guided-lens" role="note">
+            {session.preference_snapshot ? `本路线使用：${lensOption(session.preference_snapshot.lens).label}。 ` : ''}{GUIDED_LENS_NOTE}
+          </p>
+        </div>
+        {step ? (
+          <h4 className="m3-guided-step">第 {session.current_step + 1}/{session.steps.length} 步 · {step.title}</h4>
+        ) : null}
+        <Rail session={session} />
         {session.phase === 'failed' ? (
           <div className="mo-guided-card">
-            <p>{session.error ?? '这一步生成失败。'}</p>
-            <button type="button" className="ui-btn ui-btn--primary" onClick={() => act('retry')}><RotateCcw aria-hidden="true" />重试这一步</button>
+            <ActionFeedback state="submit-error" description={session.error ?? '这一步生成失败。'} />
+            <button type="button" className="ui-btn ui-btn--primary" disabled={pending || Boolean(session.busy)} onClick={() => void act('retry')}><RotateCcw aria-hidden="true" />重试这一步</button>
           </div>
-        ) : null}
-        {step ? (
-          <p className="mo-guided-kicker" data-tip={step.concept.replaceAll('`', '')}>
-            第 {session.current_step + 1}/{session.steps.length} 步 · {step.title}
-          </p>
-        ) : null}
+        ) : session.error && !session.busy ? <ActionFeedback state="submit-error" description={session.error} /> : null}
         {!lesson && session.busy === 'teach' ? <LessonSkeleton /> : null}
         {lesson && texts ? (
           <article key={session.current_step} className="mo-guided-lesson" aria-label="讲解">
-            <h3>{md(texts.conclusion, 'mo-guided-conclusion')}</h3>
+            <div className="m3-guided-conclusion">{md(texts.conclusion, 'mo-guided-conclusion')}</div>
             {texts.points.length ? (
               <ol className="mo-guided-points">
                 {texts.points.map((point, index) => <li key={index}>{md(point)}</li>)}
@@ -336,8 +397,9 @@ function Learning({ session, chunks, onOpenRef, act, pending }: GuidedLearningVi
             <Skeleton shape="row" />
           </div>
         ) : null}
-        {session.check ? <CheckCard session={session} md={md} onOpenRef={onOpenRef} act={act} pending={pending} /> : null}
-      </div>
+        {session.check && ['checking', 'answered', 'revealed'].includes(session.phase) ? (
+          <CheckCard key={session.current_step} session={session} md={md} onOpenRef={onOpenRef} act={act} pending={pending} />
+        ) : null}
     </div>
   )
 }
@@ -361,19 +423,31 @@ function CheckCard({
   session: GuidedSession
   md: (content: string, className?: string) => ReactNode
   onOpenRef: (ref: string) => void
-  act: (name: GuidedActionName, text?: string) => void
+  act: Act
   pending: boolean
 }) {
   const check = session.check!
   const [draft, setDraft] = useState('')
+  const [submitted, setSubmitted] = useState<{ draft: string; feedback: number; asides: number; updatedAt: string; phase: GuidedSession['phase'] } | null>(null)
+  const composing = useRef(false)
   const busy = Boolean(session.busy) || pending
   const open = session.phase === 'checking'
   const last = session.steps.length - 1 === session.current_step
-  const submit = () => {
+  if (submitted && !session.busy) {
+    if (session.error && session.updated_at !== submitted.updatedAt) setSubmitted(null)
+    const hasReply = session.feedback.slice(submitted.feedback).some((item) => item.answer === submitted.draft.trim()) ||
+      session.asides.slice(submitted.asides).some((item) => item.question === submitted.draft.trim())
+    if (!session.error && (hasReply || session.phase !== submitted.phase)) {
+      if (draft === submitted.draft) setDraft('')
+      setSubmitted(null)
+    }
+  }
+  const submit = async () => {
     const text = draft.trim()
-    if (!text || busy) return
-    act('answer', text)
-    setDraft('')
+    if (!text || busy || composing.current) return
+    const attempt = { draft, feedback: session.feedback.length, asides: session.asides.length, updatedAt: session.updated_at, phase: session.phase }
+    setSubmitted(attempt)
+    if (await act('answer', text) === 'rejected') setSubmitted(null)
   }
   // Feedback, hints and asides in the order they happened.
   const feed: { key: string; t: number; node: ReactNode }[] = []
@@ -420,10 +494,12 @@ function CheckCard({
       ),
     })
   })
+  const latestFeedback = session.feedback.at(-1)
   return (
     <section className={`mo-guided-check ${open ? 'is-open' : ''} ${session.phase === 'answered' ? 'is-correct' : ''}`} aria-label="检查题">
       <p className="mo-guided-check-label"><CircleHelp className="size-3.5" aria-hidden="true" />检查一下{session.attempts ? ` · 已答 ${session.attempts} 次` : ''}</p>
       <p className="mo-guided-question"><InlineCode text={check.question} /></p>
+      <p className="sr-only" role="status">{latestFeedback ? `答题反馈：${stripRefs(latestFeedback.text)}` : ''}</p>
       <div className="mo-guided-feed">
         {feed.sort((a, b) => a.t - b.t).map((item) => <div key={item.key}>{item.node}</div>)}
       </div>
@@ -450,18 +526,20 @@ function CheckCard({
         </div>
       ) : null}
 
-      <form className="mo-guided-input" onSubmit={(event) => { event.preventDefault(); submit() }}>
+      <form className="mo-guided-input" onSubmit={(event) => event.preventDefault()}>
         <textarea
           aria-label={open ? '你的回答' : '还有疑问'}
           rows={open ? 3 : 2}
           value={draft}
-          disabled={busy}
+          readOnly={Boolean(session.busy) || pending}
           placeholder={open ? '用一两句话回答；也可以问别的问题，或输入「直接告诉我」' : '还有疑问？随便问，答完再继续'}
           onChange={(event) => setDraft(event.target.value)}
+          onCompositionStart={() => { composing.current = true }}
+          onCompositionEnd={() => { composing.current = false }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (shouldSubmitOnEnter(event, composing.current)) {
               event.preventDefault()
-              submit()
+              void submit()
             }
           }}
         />
@@ -475,11 +553,11 @@ function CheckCard({
                 <SkipForward aria-hidden="true" />我懂了，跳过
               </button>
               <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy} onClick={() => act('reveal')}>直接告诉我</button>
-              <button type="submit" className="ui-btn ui-btn--primary ui-btn--sm ml-auto" disabled={busy || !draft.trim()}>提交</button>
+              <button type="button" className="ui-btn ui-btn--primary ui-btn--sm ml-auto" disabled={busy || !draft.trim()} onClick={() => void submit()}>提交</button>
             </>
           ) : (
             <>
-              <button type="submit" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy || !draft.trim()}><MessageCircleQuestion aria-hidden="true" />提问</button>
+              <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" disabled={busy || !draft.trim()} onClick={() => void submit()}><MessageCircleQuestion aria-hidden="true" />提问</button>
               <button type="button" className="ui-btn ui-btn--primary ui-btn--sm ml-auto" disabled={busy} onClick={() => act('next')}>
                 {last ? '完成学习' : '下一步'}<ArrowRight aria-hidden="true" />
               </button>
@@ -491,13 +569,13 @@ function CheckCard({
   )
 }
 
-function Completion({ session, onOpenRef, onReviewCards, onWeakQuiz, onRestart }: GuidedLearningViewProps & { session: GuidedSession; onRestart: () => void }) {
+function Completion({ session, onOpenRef, onReviewCards, onWeakQuiz, onRestart, restartBlocked }: GuidedLearningViewProps & { session: GuidedSession; onRestart: () => void; restartBlocked: boolean }) {
   const summary = session.summary
   if (!summary) return null
   return (
     <div className="mo-guided-summary">
       <p className="mo-guided-kicker"><Flag className="size-3.5" aria-hidden="true" />学习完成</p>
-      <h3>{session.goal}</h3>
+      <GuidedGoal goal={session.goal} />
       <div className="mo-guided-stats">
         <span className="is-mastered"><b>{summary.mastered.length}</b>掌握</span>
         <span className="is-weak"><b>{summary.weak.length}</b>需复习</span>
@@ -525,7 +603,7 @@ function Completion({ session, onOpenRef, onReviewCards, onWeakQuiz, onRestart }
       <div className="mo-guided-summary-actions">
         <button type="button" className="ui-btn ui-btn--primary" onClick={onReviewCards}>用记忆卡片复习{summary.review_cards ? `（再看看 ${summary.review_cards}）` : ''}</button>
         <button type="button" className="ui-btn ui-btn--secondary" onClick={onWeakQuiz}>针对薄弱点出自测题</button>
-        <button type="button" className="ui-btn ui-btn--secondary" onClick={onRestart}><RotateCcw aria-hidden="true" />再学一轮</button>
+        <button type="button" className="ui-btn ui-btn--secondary" disabled={restartBlocked} onClick={onRestart}><RotateCcw aria-hidden="true" />再学一轮</button>
       </div>
     </div>
   )

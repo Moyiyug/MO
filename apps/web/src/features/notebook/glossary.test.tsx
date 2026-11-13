@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -92,7 +92,8 @@ describe('glossary parsing', () => {
 describe('glossary flashcards', () => {
   let serverRows: unknown[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const body = init?.method === 'PUT' ? { ...JSON.parse(String(init.body)), concept_key: 'k', attempts: 1, mastered_count: 0, review_count: 0, last_source: 'flashcard', last_note_id: 'n1', last_seen: '2026-10-20T00:00:00Z' } : String(input).endsWith('/mastery') ? serverRows : {}
+    const write = init?.method === 'PUT' ? JSON.parse(String(init.body)) : null
+    const body = write ? { ...write, concept_key: conceptKey(write.term), attempts: 1, mastered_count: 0, review_count: 0, last_source: 'flashcard', last_note_id: 'n1', last_seen: '2026-10-20T00:00:00Z' } : String(input).endsWith('/mastery') ? serverRows : {}
     return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
   })
   beforeEach(() => {
@@ -113,6 +114,16 @@ describe('glossary flashcards', () => {
         <GlossaryView note={n} chunks={chunks} onOpenRef={onOpenRef} />
       </QueryClientProvider>,
     )
+
+  it('keeps failed marks out of the saved tally', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('[]', { headers: { 'Content-Type': 'application/json' } }))
+    fetchMock.mockImplementationOnce(async () => new Response('{}', { status: 503 }))
+    renderView(note())
+    await userEvent.click(await screen.findByRole('button', { name: '记住了' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('掌握记录')
+    expect(screen.getByLabelText('掌握情况')).toHaveTextContent('记住 0')
+    expect(screen.queryByText(/掌握情况已保存/)).toBeNull()
+  })
 
   it('flips with click and space, pages with arrow keys and shows progress', async () => {
     renderView(note())
@@ -147,7 +158,7 @@ describe('glossary flashcards', () => {
     expect(String(url)).toContain('/api/notebooks/nb-1/mastery')
     expect(JSON.parse(String(init.body))).toEqual({ term: '`ef_`', status: 'mastered', source: 'flashcard', note_id: 'n1' })
     await userEvent.click(screen.getByRole('button', { name: '再看看' }))
-    expect(screen.getByLabelText('掌握情况')).toHaveTextContent('记住 1再看看 1未标 1')
+    await waitFor(() => expect(screen.getByLabelText('掌握情况')).toHaveTextContent('记住 1再看看 1未标 1'))
     await userEvent.click(screen.getByRole('button', { name: '卡片操作' }))
     await userEvent.click(screen.getByRole('menuitem', { name: /只看再看看（1）/ }))
     expect(screen.getByText('复习模式')).toBeInTheDocument()

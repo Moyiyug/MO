@@ -1,8 +1,9 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { Download, Info, Maximize2, Minimize2, MousePointerClick } from 'lucide-react'
 
 import { useNoteCallGraph } from '@/api/notebooks'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 import type { CallGraph, CallNode, CallPath, NotebookNote } from '@/types/notebook'
 
 import { CallPathTree } from './CallPathTree'
@@ -24,8 +25,15 @@ export function CallPathView({ notebookId, note, onAsk, onOpenRef }: CallPathVie
   if (query.isLoading) {
     return <div className="cp-loading" aria-busy="true"><span className="mo-ring" aria-hidden="true" />正在整理调用图…</div>
   }
-  if (!query.data?.paths?.length) return null
-  return <CallPathPanel graph={query.data} title={note.title} onAsk={onAsk} onOpenRef={onOpenRef} />
+  return (
+    <>
+      {query.isError ? (
+        <ActionFeedback state={query.data ? 'stale' : 'read-error'} description="无法读取调用路径。"
+          action={<button type="button" className="ui-btn ui-btn--secondary" onClick={() => void query.refetch()}>重新读取调用路径</button>} />
+      ) : null}
+      {query.data?.paths?.length ? <CallPathPanel graph={query.data} title={note.title} onAsk={onAsk} onOpenRef={onOpenRef} /> : null}
+    </>
+  )
 }
 
 export function CallPathPanel({
@@ -43,6 +51,7 @@ export function CallPathPanel({
   const [selected, setSelected] = useState<string | null>(null)
   const [full, setFull] = useState(false)
   const [fullSelected, setFullSelected] = useState<string | null>(null)
+  const graphTrigger = useRef<HTMLButtonElement>(null)
   const path = graph.paths[Math.min(active, graph.paths.length - 1)]
   const numbers = useMemo(() => stepNumbers(path), [path])
   const ask = (p: CallPath) => (node: CallNode) => onAsk(explainQuestion(p, node, stepNumbers(p)[node.id]))
@@ -81,7 +90,7 @@ export function CallPathPanel({
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={exportMermaid} title="导出 Mermaid 流程图（.mmd）">
           <Download aria-hidden="true" />Mermaid
         </button>
-        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => { setFullSelected(selected); setFull(true) }}>
+        <button ref={graphTrigger} type="button" className="ui-btn ui-btn--secondary ui-btn--sm" aria-haspopup="dialog" onClick={() => { setFullSelected(selected); setFull(true) }}>
           <Maximize2 aria-hidden="true" />全屏查看流程图
         </button>
       </div>
@@ -90,7 +99,11 @@ export function CallPathPanel({
       <DialogPrimitive.Root open={full} onOpenChange={setFull}>
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="ui-overlay cp-full-overlay" />
-          <DialogPrimitive.Content className="cp-full" aria-describedby={undefined}>
+          <DialogPrimitive.Content className="cp-full" aria-describedby={undefined} onCloseAutoFocus={(event) => {
+            if (!graphTrigger.current?.isConnected || graphTrigger.current.closest('[hidden]')) return
+            event.preventDefault()
+            graphTrigger.current.focus({ preventScroll: true })
+          }}>
             <header className="cp-full-head">
               <div className="cp-full-title">
                 <span className="cp-full-crumb">Studio › 调用路径</span>
