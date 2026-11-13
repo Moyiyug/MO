@@ -353,6 +353,29 @@ describe('workspace learning ownership', () => {
     expect(await screen.findByText('复习模式')).toBeVisible()
     expect(screen.getByTestId('flashcard')).toHaveTextContent('other')
   })
+  it('starts a fresh guided review at the first weak card front without writing mastery', async () => {
+    const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method) return new Response('{}')
+      return new Response(JSON.stringify([
+        { concept_key: 'same', status: 'mastered' }, { concept_key: 'other', status: 'review' },
+      ]))
+    })
+    vi.stubGlobal('fetch', request)
+    setup('glossary')
+    await waitFor(() => expect(screen.getByRole('button', { name: '记住了' })).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(screen.getByRole('button', { name: '下一张' }))
+    fireEvent.click(screen.getByRole('button', { name: '翻面看解释' }))
+    expect(screen.getByRole('button', { name: '返回卡片正面' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '返回 Studio' }))
+    glossaryReviewRequest.noteId = 'glossary'
+    fireEvent.click(screen.getByRole('button', { name: /^glossary/ }))
+
+    expect(await screen.findByText('复习模式')).toBeVisible()
+    expect(screen.getByTestId('flashcard')).toHaveTextContent('other')
+    expect(screen.getByRole('button', { name: '翻面看解释' })).toBeVisible()
+    expect(screen.queryByText('这一轮看完了')).toBeNull()
+    expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(0)
+  })
   it('finishes a hidden glossary write without stealing focus or starting another read', async () => {
     let finish: (response: Response) => void = () => {}
     const request = vi.fn((_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => init?.method

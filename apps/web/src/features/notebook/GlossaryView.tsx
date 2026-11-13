@@ -221,6 +221,8 @@ function FlashDeck({
     if (!autoReview.current || !againIds || pending) return
     autoReview.current = false
     setReview(againIds.split(','))
+    setIndex(0)
+    setFlipped(false)
   }, [againIds, pending, active, noteId])
 
   const go = (next: number) => {
