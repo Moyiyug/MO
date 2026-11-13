@@ -1,7 +1,7 @@
 import {
-  AlertTriangle, Check, ChevronRight, CircleDashed, Clock, FileText, Loader2, Square, Stethoscope, TerminalSquare, Wrench, X,
+  ArrowLeft, AlertTriangle, Check, ChevronRight, CircleDashed, Clock, FileText, Loader2, Square, Stethoscope, TerminalSquare, Wrench, X,
 } from 'lucide-react'
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { MOError } from '@/api/client'
@@ -21,13 +21,15 @@ import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 
 import { QuestionForm } from './QuestionCard'
 import { ReproPlanPanel } from './ReproPlanPanel'
+import { ReproCurrentAction, ReproOverviewLink, ReproWorkbenchTabs, type ReproWorkbenchTab } from './ReproCurrentAction'
+import { useReproHistoryHref } from './reproHistoryNavigation'
 import {
   argSummary, buildLog, callError, callOutcome, OUTCOME_ZH, CATEGORY_ZH, collapseSteps, commandSummary, fmtDuration, REPRO_ACTION_ERROR, roundTime, STAGE_ZH, STAGES, stageStates, STATUS_ZH, stepsByStage, TOOL_ZH, toolMix, VERDICT_ZH,
 } from './reproView'
 
 function statusBadge(status: string) {
-  const cls = status === 'done' ? 'ok' : ['needs_user', 'awaiting_approval', 'approved'].includes(status) ? 'wait' : ACTIVE.includes(status as never) ? 'run' : status === 'failed' || status === 'blocked' ? 'bad' : 'draft'
-  return <span className={`m3-badge m3-badge--${cls}`} data-testid="repro-status">{STATUS_ZH[status] ?? status}</span>
+  const cls = ['needs_user', 'awaiting_approval', 'approved'].includes(status) ? 'wait' : ACTIVE.includes(status as never) ? 'run' : status === 'failed' || status === 'blocked' ? 'bad' : ''
+  return <span className={`m3-badge${cls ? ` m3-badge--${cls}` : ''}`} data-testid="repro-status">{STATUS_ZH[status] ?? status}</span>
 }
 
 function metricUnit(unit?: string) {
@@ -121,14 +123,8 @@ function ToolCall({ call }: { call: { id: string; name: string; args: string; re
 
 function LogPane({ run }: { run: ReproRun }) {
   const blocks = useMemo(() => buildLog(run.timeline), [run.timeline])
-  const ref = useRef<HTMLDivElement>(null)
-  const last = blocks.length
-  useEffect(() => {
-    const el = ref.current?.parentElement
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 240) el.scrollTop = el.scrollHeight
-  }, [last])
   return (
-    <div className="repro-log" ref={ref} data-testid="repro-log" aria-live="polite">
+    <div className="repro-log" data-testid="repro-log" aria-live="polite">
       {blocks.length === 0 ? <p className="repro-empty">{ACTIVE.includes(run.status) ? '正在准备会话…' : '尚无执行日志。'}</p> : null}
       {blocks.map((b, i) => {
         if (b.kind === 'stage') return (
@@ -156,12 +152,6 @@ function LogPane({ run }: { run: ReproRun }) {
         )
       })}
       {ACTIVE.includes(run.status) ? <LiveLine run={run} /> : null}
-      {run.report_md ? (
-        <section className="repro-report mo-markdown" data-testid="repro-report">
-          <h2><FileText aria-hidden />复现报告</h2>
-          <SafeMarkdown markdown={run.report_md} />
-        </section>
-      ) : null}
     </div>
   )
 }
@@ -179,57 +169,14 @@ function LiveLine({ run }: { run: ReproRun }) {
   )
 }
 
-function focusPendingAction(event: MouseEvent<HTMLAnchorElement>) {
-  const target = document.getElementById(event.currentTarget.hash.slice(1))
-  if (!target) return
-  event.preventDefault()
-  target.focus({ preventScroll: true })
-  target.scrollIntoView({ block: 'nearest' })
-}
-
-function SidePane({ run, decision, mine }: {
-  run: ReproRun
-  decision: ReturnType<typeof useKernelApprovalDecision>
-  mine: NonNullable<ReturnType<typeof useKernelApprovals>['data']>
-}) {
-  const answer = useAnswerRepro()
+function SidePane({ run }: { run: ReproRun }) {
   const diag = [...(run.diagnoses ?? [])].filter((d) => !(d.category === 'unknown' && d.confidence < 0.3)).reverse().slice(0, 4)
   const targetMetrics = run.target_metrics ?? []
   const metrics = targetMetrics.length ? targetMetrics : run.comparison?.rows ?? []
   const target = run.verification_target ?? run.plan?.target
   const env = run.env as { os?: { name?: string; system?: string }; gpu_summary?: string; python?: { version: string }[]; disk_free_gb?: number; memory_gb?: number } | undefined
   return (
-    <aside className="repro-side" aria-label="诊断与交互">
-      {mine.map((a) => (
-        <section key={a.id} id={`repro-permission-${a.id}`} tabIndex={-1} className="repro-panel repro-panel--warn" data-testid="repro-approval">
-          <h3>需要你的许可</h3>
-          <KernelApprovalCard approval={a} busy={decision.isBusy(a.id)} onAnswer={(outcome) => decision.submit(a.id, outcome)} />
-        </section>
-      ))}
-      {(run.allowed_actions ? run.allowed_actions.includes('answer') : !run.readonly) && run.pending_questions.length ? (
-        <section id="repro-pending-questions" tabIndex={-1} className="repro-panel repro-panel--ask">
-          <h3>{run.pending_questions.some((question) => question.kind === 'scale') ? '等待你确认运行规模' : `等待补充信息（第 ${run.question_rounds} 轮）`}</h3>
-          <QuestionForm
-            key={run.pending_questions.map((q) => q.id).join()}
-            questions={run.pending_questions}
-            busy={answer.isPending}
-            onSubmit={(answers) => answer.mutate({ id: run.id, input: answers })}
-          />
-          {answer.error ? <p className="repro-err" role="alert">补充信息提交失败，请核对当前运行状态。</p> : null}
-        </section>
-      ) : null}
-      {run.recovery_state ? (
-        <section className="repro-panel repro-panel--warn" aria-label="安装恢复">
-          <h3>安装恢复 · {CATEGORY_ZH[run.recovery_state.category] ?? '需要核对'}</h3>
-          <a className="text-m3-primary" href={`#repro-step-${run.recovery_state.step_id}`}>查看失败步骤</a>
-          <ul className="space-y-2">
-            {run.recovery_state.options.map((option) => (
-              <li key={option.id}><strong>{option.label}</strong><p className="repro-muted">{option.reason}{option.requires_approval ? ' 此操作需要确认。' : ''}</p></li>
-            ))}
-          </ul>
-          {run.recovery_state.cache_missing?.length ? <p className="repro-muted">离线材料缺少 {run.recovery_state.cache_missing.join('、')}</p> : null}
-        </section>
-      ) : null}
+    <aside className="repro-side" aria-label="验证与诊断">
       {run.verdict || metrics.length ? (
         <section className="repro-panel" data-testid="repro-verdict" data-verdict={run.verdict}>
           <h3>{run.verdict ? '结论' : '目标指标'}</h3>
@@ -301,6 +248,11 @@ function SidePane({ run, decision, mine }: {
 
 export function ReproWorkbench({ runId }: { runId: string }) {
   const navigate = useNavigate()
+  const historyHref = useReproHistoryHref()
+  const workbench = useRef<HTMLDivElement>(null)
+  const readingPositions = useRef<Partial<Record<ReproWorkbenchTab, number>>>({})
+  const [selection, setSelection] = useState<{ id: string; tab: ReproWorkbenchTab } | null>(null)
+  const answer = useAnswerRepro()
   const q = useReproRun(runId)
   const run = q.data
   useInlineApprovalSession(run?.session_id)
@@ -335,6 +287,17 @@ export function ReproWorkbench({ runId }: { runId: string }) {
     <ActionFeedback state="read-error" title="复现读取失败" description="暂时无法取得运行详情。"
       action={<Button variant="outline" onClick={() => void q.refetch()}>重新读取</Button>} />
   </div>
+  const tab = selection?.id === run.id ? selection.tab : run.readonly || run.status === 'done' ? 'results' : 'overview'
+  if (selection?.id !== run.id) setSelection({ id: run.id, tab })
+  const selectTab = (next: ReproWorkbenchTab) => {
+    if (tab === next) return
+    const scroll = workbench.current?.closest('main')
+    if (scroll) readingPositions.current[tab] = scroll.scrollTop
+    setSelection({ id: run.id, tab: next })
+    if (scroll) requestAnimationFrame(() => {
+      if (scroll.isConnected) scroll.scrollTop = readingPositions.current[next] ?? 0
+    })
+  }
   const running = ACTIVE.includes(run.status)
   const canContinue = run.allowed_actions ? run.allowed_actions.includes('continue') : !running && !run.readonly && !run.pending_questions.some((question) => question.blocking !== false) && !['awaiting_approval', 'approved', 'interrupted'].includes(run.status)
   const elapsed = roundTime(run, clock, q.dataUpdatedAt)
@@ -363,7 +326,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
           unknown()
           return
         }
-        if (recovering) navigate(routePaths.repro.run(next.id))
+        if (recovering) navigate(routePaths.repro.run(next.id), { state: { reproHistoryHref: historyHref } })
         else if (draftRevision.current === submittedRevision) setText('')
         submittedRequest.current = null
         setContinuationIssue(undefined)
@@ -401,7 +364,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
           if (result.receipt.action !== 'continue' || result.receipt.source_run_id !== original.id || result.receipt.request_id !== original.client_request_id) {
             throw new Error('unconfirmed receipt')
           }
-          if (original.recovering) navigate(routePaths.repro.run(result.receipt.run_id))
+          if (original.recovering) navigate(routePaths.repro.run(result.receipt.run_id), { state: { reproHistoryHref: historyHref } })
           else if (draftRevision.current === original.revision) setText('')
           submittedRequest.current = null
           setContinuationIssue(undefined)
@@ -434,52 +397,126 @@ export function ReproWorkbench({ runId }: { runId: string }) {
 
   const hasQuestions = (run.allowed_actions ? run.allowed_actions.includes('answer') : !run.readonly) && run.pending_questions.length > 0
   const scaleQuestion = run.pending_questions.some((question) => question.kind === 'scale')
+  const pendingGroups = mine.length + Number(hasQuestions)
+  const singlePending = pendingGroups === 1
+  const pendingTitle = singlePending ? mine.length ? '需要你的许可' : scaleQuestion ? '确认运行规模' : '补充信息' : undefined
+  function showCurrentAction() {
+    selectTab('overview')
+    requestAnimationFrame(() => {
+      const target = document.getElementById(mine.length ? `repro-permission-${mine[0].id}` : hasQuestions ? 'repro-pending-questions' : 'repro-current-heading')
+      target?.focus({ preventScroll: true })
+    })
+  }
   return (
-    <div className="repro-wb" data-testid="repro-workbench" data-status={run.status}>
+    <div ref={workbench} className="repro-wb repro-stage-workbench" data-testid="repro-workbench" data-status={run.status}>
+      <Link className="repro-history-back" to={historyHref}><ArrowLeft size={16} aria-hidden="true" />返回历史</Link>
       <WorkspaceHeader className="repro-wb-bar" title={run.title} titleHint={run.title} titleClassName="repro-title"
-        description={<p className="repro-muted truncate">{run.repo_url}{run.paper_ref ? ` · ${run.paper_ref}` : ''}</p>}
-        actions={<div className="repro-wb-meta">
-          {statusBadge(run.status)}
-          <span className="m3-chip" title="当前阶段">{run.stage_zh ?? STAGE_ZH[run.stage]}</span>
-          <span className="repro-muted" data-testid="repro-round-time"><Clock aria-hidden className="inline size-4" /> 累计轮次时间 {fmtDuration(elapsed.seconds)}{elapsed.stale ? ' · 状态待同步' : ''}</span>
-          <span className="repro-muted" data-testid="repro-cost" title="模型费用（估算）">¥{(run.cost_cny ?? 0).toFixed(3)}</span>
-          {run.usage?.cache_hit_rate != null ? <span className="repro-muted" title="前缀缓存命中率">缓存 {Math.round(run.usage.cache_hit_rate * 100)}%</span> : null}
-          {run.report_md ? <a className="m3-btn m3-btn--outlined" href={reproBundleUrl(run.id)} download>下载复现资料包</a> : null}
-          {(run.allowed_actions ? run.allowed_actions.includes('cancel') : running) ? (
-            <button type="button" className="m3-btn m3-btn--outlined" onClick={() => cancel.mutate({ id: run.id, input: null })}>
-              <Square aria-hidden className="size-4" />停止
-            </button>
-          ) : null}
-        </div>}
+        description={<p className="repro-muted repro-object-source">{run.repo_url}{run.paper_ref ? ` · ${run.paper_ref}` : ''}</p>}
+        actions={<div className="repro-wb-meta">{run.attempt != null ? <span>第 {run.attempt} 次尝试</span> : null}{statusBadge(run.status)}</div>}
       />
+      <div className="repro-workbench-navigation">
+      <div className="repro-status-strip" data-testid="repro-status-strip">
+        <div className="repro-status-copy">
+        <span className="repro-status-stage">{running ? <Loader2 className="size-4 repro-spin" aria-hidden="true" /> : <CircleDashed className="size-4" aria-hidden="true" />}{run.stage_zh ?? STAGE_ZH[run.stage]}</span>
+        <span data-testid="repro-round-time"><Clock aria-hidden className="inline size-4" /> 累计轮次时间 {fmtDuration(elapsed.seconds)}{elapsed.stale ? ' · 状态待同步' : ''}</span>
+        <span className="repro-pending-count" role="status">{mine.length || hasQuestions ? scaleQuestion ? '等待确认运行规模' : '有待处理事项' : decision.hasFeedback ? '查看许可状态反馈' : ''}</span>
+        </div>
+        <div className="repro-status-actions">
+        {tab !== 'overview' ? <ReproOverviewLink onClick={showCurrentAction} /> : null}
+        {(run.allowed_actions ? run.allowed_actions.includes('cancel') : running) ? <button type="button" className="m3-btn m3-btn--outlined" disabled={cancel.isPending}
+          onClick={() => cancel.mutate({ id: run.id, input: null })}><Square aria-hidden className="size-4" />停止</button> : null}
+        </div>
+      </div>
       {q.isError ? (
         <ActionFeedback state="stale" className="repro-refresh-feedback" description="仍显示上次读取的运行详情。"
           action={<Button variant="outline" size="sm" onClick={() => void q.refetch()}>重新读取</Button>} />
       ) : null}
-      {mine.length || hasQuestions || decision.hasFeedback ? (
-        <section className="repro-pending" aria-label="当前待处理">
-          {mine.length || hasQuestions ? <div className="repro-pending-links">
-            <span>当前待处理</span>
-            {mine.length ? <a className="m3-btn m3-btn--tonal" href={`#repro-permission-${mine[0].id}`} onClick={focusPendingAction}>查看待处理许可{mine.length > 1 ? `（${mine.length}）` : ''}</a> : null}
-            {hasQuestions ? <a className="m3-btn m3-btn--tonal" href="#repro-pending-questions" onClick={focusPendingAction}>{scaleQuestion ? '确认运行规模' : '补充信息'}</a> : null}
-          </div> : null}
-          {decision.feedback}
+      <ReproWorkbenchTabs selected={tab} onSelect={selectTab} />
+      </div>
+      <div className="repro-workbench-content" onClick={(event) => {
+        const anchor = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="#repro-step-"]')
+        if (!anchor) return
+        event.preventDefault()
+        selectTab('records')
+        const targetId = anchor.hash.slice(1)
+        requestAnimationFrame(() => document.getElementById(targetId)?.scrollIntoView({ block: 'center' }))
+      }}>
+        <section id="repro-panel-overview" role="tabpanel" aria-labelledby="repro-tab-overview" hidden={tab !== 'overview'} className="repro-reading-panel">
+          <ReproCurrentAction run={run} pending={Boolean(pendingGroups)} pendingTitle={pendingTitle}>
+            {pendingGroups > 1 ? <div className="repro-pending-links" aria-label="当前待处理">
+              {mine.length ? <a className="m3-btn m3-btn--tonal" href={`#repro-permission-${mine[0].id}`}
+                onClick={(event) => { event.preventDefault(); document.getElementById(`repro-permission-${mine[0].id}`)?.focus({ preventScroll: true }) }}>查看待处理许可{mine.length > 1 ? `（${mine.length}）` : ''}</a> : null}
+              {hasQuestions ? <a className="m3-btn m3-btn--tonal" href="#repro-pending-questions"
+                onClick={(event) => { event.preventDefault(); document.getElementById('repro-pending-questions')?.focus({ preventScroll: true }) }}>{scaleQuestion ? '确认运行规模' : '补充信息'}</a> : null}
+            </div> : null}
+            {decision.feedback}
+      {mine.map((a) => (
+        <section key={a.id} id={`repro-permission-${a.id}`} tabIndex={-1} aria-label="需要你的许可" className={singlePending ? 'repro-decision-body' : 'repro-panel repro-panel--warn'} data-testid="repro-approval">
+          {!singlePending ? <h3>需要你的许可</h3> : null}
+          <KernelApprovalCard approval={a} busy={decision.isBusy(a.id)} onAnswer={(outcome) => decision.submit(a.id, outcome)} />
+        </section>
+      ))}
+      {(run.allowed_actions ? run.allowed_actions.includes('answer') : !run.readonly) && run.pending_questions.length ? (
+        <section id="repro-pending-questions" tabIndex={-1} aria-label={scaleQuestion ? '等待你确认运行规模' : '等待补充信息'} className={singlePending ? 'repro-decision-body' : 'repro-panel repro-panel--ask'}>
+          {!singlePending ? <h3>{scaleQuestion ? '等待你确认运行规模' : `等待补充信息（第 ${run.question_rounds} 轮）`}</h3> : null}
+          <QuestionForm
+            key={run.pending_questions.map((q) => q.id).join()}
+            questions={run.pending_questions}
+            busy={answer.isPending}
+            onSubmit={(answers) => answer.mutate({ id: run.id, input: answers })}
+          />
+          {answer.error ? <p className="repro-err" role="alert">补充信息提交失败，请核对当前运行状态。</p> : null}
         </section>
       ) : null}
-      <div className="repro-wb-grid">
-        <Timeline run={run} />
-        <section className="repro-center" aria-label="运行日志">
-          <ReproPlanPanel run={run} onRevised={(next) => navigate(routePaths.repro.run(next.id))}
-            onRefresh={() => q.refetch({ throwOnError: true })} />
-          {run.readonly ? <p className="m-4 text-sm text-m3-on-surface-variant" role="status">历史报告可读；不自动恢复旧进程或重跑命令。</p> : null}
-          {run.recoverable && (run.allowed_actions === undefined || run.allowed_actions.includes('continue')) ? <div className="m-4 space-y-2">
-            <p className="text-sm text-m3-on-surface-variant">服务确认此尝试尚未执行任何仓库命令。可创建新尝试，核对后再开始执行。</p>
-            <button className="m3-btn m3-btn--tonal" disabled={cont.isPending || mustCheckContinuation || checkingContinuation}
-              onClick={() => submitContinuation(run, '', true)}>创建安全的新尝试</button>
-          </div> : null}
-          {run.unavailable_evidence?.length ? <p className="m-4 text-sm text-m3-error" role="status">{run.evidence_notice ?? '部分证据文件已不可用，以下保留当时的结论与日志索引。'}</p> : null}
-          <LogPane run={run} />
-          {run.error ? <p className="repro-err">{(run.error_code && REPRO_ACTION_ERROR[run.error_code]) || run.error}</p> : null}
+      {run.recovery_state ? (
+        <section className="repro-panel repro-panel--warn" aria-label="安装恢复">
+          <h3>安装恢复 · {CATEGORY_ZH[run.recovery_state.category] ?? '需要核对'}</h3>
+          <a className="text-m3-primary" href={`#repro-step-${run.recovery_state.step_id}`}>查看失败步骤</a>
+          <ul className="space-y-2">
+            {run.recovery_state.options.map((option) => (
+              <li key={option.id}><strong>{option.label}</strong><p className="repro-muted">{option.reason}{option.requires_approval ? ' 此操作需要确认。' : ''}</p></li>
+            ))}
+          </ul>
+          {run.recovery_state.cache_missing?.length ? <p className="repro-muted">离线材料缺少 {run.recovery_state.cache_missing.join('、')}</p> : null}
+        </section>
+      ) : null}
+
+            {running ? <LiveLine run={run} /> : null}
+            {run.error ? <p className="repro-err" role="alert">{(run.error_code && REPRO_ACTION_ERROR[run.error_code]) || run.error}</p> : null}
+            {run.required_inputs?.length ? <ul className="repro-required-inputs">{run.required_inputs.map((input, index) => <li key={`${input.action}-${input.field}-${index}`}>{input.reason}</li>)}</ul> : null}
+            <ReproPlanPanel run={run} onRevised={(next) => navigate(routePaths.repro.run(next.id), { state: { reproHistoryHref: historyHref } })}
+              onRefresh={() => q.refetch({ throwOnError: true })} />
+            {run.recoverable && (run.allowed_actions === undefined || run.allowed_actions.includes('continue')) ? <div className="repro-recovery-action">
+              <p>服务确认此尝试尚未执行任何仓库命令。可创建新尝试，核对后再开始执行。</p>
+              <button className="m3-btn m3-btn--tonal" disabled={cont.isPending || mustCheckContinuation || checkingContinuation || !!continuationIssue?.requestId}
+                onClick={() => submitContinuation(run, '', true)}>创建安全的新尝试</button>
+            </div> : null}
+          </ReproCurrentAction>
+          <details className="repro-context-card"><summary>来源与运行信息</summary>
+            <dl className="repro-env"><dt>来源</dt><dd>{run.repo_url}</dd><dt>运行模式</dt><dd>{run.mode === 'diagnose' ? '只诊断' : '复现验证'}</dd>
+              <dt>模型费用估算</dt><dd data-testid="repro-cost">¥{(run.cost_cny ?? 0).toFixed(3)}</dd>
+              {run.usage?.cache_hit_rate != null ? <><dt>前缀缓存命中率</dt><dd>{Math.round(run.usage.cache_hit_rate * 100)}%</dd></> : null}
+            </dl>
+          </details>
+        </section>
+        <section id="repro-panel-records" role="tabpanel" aria-labelledby="repro-tab-records" hidden={tab !== 'records'} className="repro-reading-panel">
+          <div className="repro-records-layout"><Timeline run={run} /><section className="repro-record-log" aria-label="运行日志"><h2>运行日志</h2><LogPane run={run} /></section></div>
+        </section>
+        <section id="repro-panel-results" role="tabpanel" aria-labelledby="repro-tab-results" hidden={tab !== 'results'} className="repro-reading-panel">
+          {run.readonly ? <p className="repro-result-notice" role="status">历史报告可读；不自动恢复旧进程或重跑命令。</p> : null}
+          {run.unavailable_evidence?.length ? <p className="repro-result-notice" role="status">{run.evidence_notice ?? '部分证据文件已不可用，以下保留当时的结论与日志索引。'}</p> : null}
+          {!run.verdict && !run.report_md ? <p className="repro-result-notice">尚无验证结论。可在运行记录中查看已发生的步骤。</p> : null}
+          <SidePane run={run} />
+      {run.report_md ? (
+        <section className="repro-report mo-markdown" data-testid="repro-report">
+          <h2><FileText aria-hidden />复现报告</h2>
+          <SafeMarkdown markdown={run.report_md} />
+        </section>
+      ) : null}
+
+          {run.report_md ? <a className="m3-btn m3-btn--outlined repro-bundle-link" href={reproBundleUrl(run.id)} download>下载复现资料包</a> : null}
+        </section>
+        <section className="repro-continuation-area" aria-label="继续本次尝试">
           {canContinue || text || continuationIssue ? (
             <form
               className="repro-continue"
@@ -521,7 +558,6 @@ export function ReproWorkbench({ runId }: { runId: string }) {
           </div> : null}
           {cancel.error ? <p className="repro-err" role="alert">停止请求未确认，请核对运行状态。</p> : null}
         </section>
-        <SidePane run={run} decision={decision} mine={mine} />
       </div>
     </div>
   )

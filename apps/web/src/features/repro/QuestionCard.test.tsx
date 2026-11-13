@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ReproQuestion } from '@/api/repro'
@@ -11,6 +11,27 @@ const qs: ReproQuestion[] = [
 ]
 
 describe('QuestionForm', () => {
+  it.each(['composition', '229', 'coarse', 'shift'])('prevents implicit submission for %s Enter', (kind) => {
+    const onSubmit = vi.fn()
+    vi.stubGlobal('matchMedia', () => ({ matches: kind === 'coarse' }))
+    render(<QuestionForm questions={[qs[1]]} onSubmit={onSubmit} />)
+    const input = screen.getByLabelText('HF token')
+    fireEvent.change(input, { target: { value: 'ephemeral-secret' } })
+    if (kind === 'composition') fireEvent.compositionStart(input)
+    const event = createEvent.keyDown(input, { key: 'Enter', keyCode: kind === '229' ? 229 : 13, shiftKey: kind === 'shift', cancelable: true })
+    fireEvent(input, event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(onSubmit).not.toHaveBeenCalled()
+    fireEvent.compositionEnd(input)
+    fireEvent.click(screen.getByTestId('repro-answer-submit'))
+    expect(onSubmit).toHaveBeenCalledWith({ q_tok: 'ephemeral-secret' })
+    vi.unstubAllGlobals()
+  })
+  it('requires an explicit scale selection even without a command or with a default', () => {
+    render(<QuestionForm onSubmit={vi.fn()} questions={[{ ...qs[0], kind: 'scale', default: 'cpu' }]} />)
+    expect(screen.getByTestId('repro-answer-submit')).toBeDisabled()
+    expect(screen.getByLabelText('缩小到 CPU')).not.toBeChecked()
+  })
   it('requires an explicit selection for a command-bound scale card', () => {
     const onSubmit = vi.fn()
     render(<QuestionForm onSubmit={onSubmit} questions={[{

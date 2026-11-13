@@ -4,6 +4,7 @@ import { MOError } from '@/api/client'
 import { getReproRequestReceipt, type ReproDesignRevision, type ReproRun, useReviseReproDesign } from '@/api/repro'
 import { routePaths } from '@/app/routePaths'
 import type { ExperimentDesign } from '@/types/experimentDesign'
+import { useReproHistoryHref } from './reproHistoryNavigation'
 
 const numbers = [
   ['total_samples', '总样本数', 1], ['held_out_samples', '留出样本数', 0],
@@ -15,6 +16,7 @@ const evidenceFields = [['objective', '实验目标'], ...numbers.map(([key, lab
   ...scopes, ...choices, ['planned_base_sizes', '计划底库规模'], ['evaluation_goal', '评价目标'], ['varied_factors', '变化因素']] as const
 
 export function ReproDesignEditor({ run, onRefresh }: { run: ReproRun; onRefresh?: () => Promise<unknown> }) {
+  const historyHref = useReproHistoryHref()
   const mutation = useReviseReproDesign()
   const [design, setDesign] = useState<ExperimentDesign>(() => ({ objective: '', ...run.plan?.experiment_design }))
   const [sizes, setSizes] = useState(() => run.plan?.experiment_design?.planned_base_sizes?.join(', ') ?? '')
@@ -137,7 +139,7 @@ export function ReproDesignEditor({ run, onRefresh }: { run: ReproRun; onRefresh
     }}>使用当前版本修订保留的草稿</button> : null}
     {!stillAllowed ? <p role="status">当前尝试已不允许修订；本地修改仍保留，请查看服务端的新尝试或等待运行停止。</p> : null}
     {message ? <p role="alert">{message}</p> : null}
-    {nextId ? <Link className="m3-btn m3-btn--tonal" to={routePaths.repro.run(nextId)}>打开新尝试并审阅计划</Link> : <>
+    {nextId ? <Link className="m3-btn m3-btn--tonal" to={routePaths.repro.run(nextId)} state={{ reproHistoryHref: historyHref }}>打开新尝试并审阅计划</Link> : <>
       <button className="m3-btn m3-btn--tonal" type="submit" disabled={busy || unknown || stale || !stillAllowed}>生成修订计划</button>
       {unknown ? <button className="m3-btn m3-btn--outlined" type="button" disabled={busy} onClick={() => void check()}>核对修订结果</button> : null}
       {unknown && checked ? <button className="m3-btn m3-btn--outlined" type="button" disabled={busy || stale || !stillAllowed} onClick={() => void send(true)}>重试原请求</button> : null}

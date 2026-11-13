@@ -41,7 +41,7 @@ describe('repro view helpers', () => {
     expect(initialAnswer({ ...base, kind: 'choice' } as ReproQuestion)).toBe('a')
     expect(initialAnswer({ ...base, kind: 'confirm' } as ReproQuestion)).toBe('yes')
     expect(initialAnswer({ ...base, kind: 'secret' } as ReproQuestion)).toBe('')
-    expect(initialAnswer({ ...base, kind: 'scale', default: 'b' } as ReproQuestion)).toBe('b')
+    expect(initialAnswer({ ...base, kind: 'scale', default: 'b' } as ReproQuestion)).toBe('')
   })
 })
 

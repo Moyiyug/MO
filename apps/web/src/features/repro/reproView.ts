@@ -202,9 +202,9 @@ export function argSummary(name: string, args: string): string {
 }
 
 export function initialAnswer(q: ReproQuestion): string {
-  if (q.kind === 'scale' && q.command) return ''
+  if (q.kind === 'scale') return ''
   if (q.default != null) return String(q.default)
-  if ((q.kind === 'choice' || q.kind === 'scale') && q.options[0]) return q.options[0].value
+  if (q.kind === 'choice' && q.options[0]) return q.options[0].value
   if (q.kind === 'confirm') return 'yes'
   return ''
 }

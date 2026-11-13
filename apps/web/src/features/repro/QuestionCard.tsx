@@ -1,7 +1,8 @@
 import { HelpCircle, KeyRound } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import type { ReproQuestion } from '@/api/repro'
+import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 
 import { initialAnswer } from './reproView'
 
@@ -24,6 +25,7 @@ export function QuestionForm({
     Object.fromEntries(questions.map((q) => [q.id, initialAnswer(q)])),
   )
   const set = (id: string, v: string) => setValues((prev) => ({ ...prev, [id]: v }))
+  const composing = useRef(false)
   const missing = questions.some((q) => q.blocking !== false && !values[q.id]?.trim())
   return (
     <form
@@ -31,7 +33,7 @@ export function QuestionForm({
       data-testid="repro-question-form"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!missing) onSubmit(values)
+        if (!missing && !busy && !composing.current) onSubmit(values)
       }}
     >
       {questions.map((q) => (
@@ -70,6 +72,14 @@ export function QuestionForm({
               value={values[q.id] ?? ''}
               aria-label={q.question}
               onChange={(e) => set(q.id, e.target.value)}
+              onCompositionStart={() => { composing.current = true }}
+              onCompositionEnd={() => { composing.current = false }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return
+                // Single-line inputs can implicitly submit a form even during IME selection.
+                event.preventDefault()
+                if (shouldSubmitOnEnter(event, composing.current)) event.currentTarget.form?.requestSubmit()
+              }}
             />
           )}
           {q.kind === 'secret' ? <p className="repro-qwhy">凭据只保存一个钥匙串引用，Agent 看不到明文。</p> : null}

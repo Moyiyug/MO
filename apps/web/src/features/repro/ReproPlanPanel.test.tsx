@@ -26,6 +26,23 @@ const run = {
 
 beforeEach(() => { approve.mockClear(); execute.mockClear(); revise.mockClear(); approvalError = undefined })
 
+it('groups review details and folds the approved plan without hiding execution', () => {
+  const view = render(<ReproPlanPanel run={run} />)
+  for (const name of ['目标', '环境', '授权', '限制']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+  view.rerender(<ReproPlanPanel run={{ ...run, status: 'approved' }} />)
+  const disclosure = screen.getByText('已批准计划 · 第 1 版').closest('details')
+  expect(disclosure).not.toHaveAttribute('open')
+  expect(screen.getByRole('button', { name: '开始执行' })).toBeVisible()
+})
+
+it('keeps blockers before approval and shows the explicit environment capability', () => {
+  render(<ReproPlanPanel run={{ ...run, allowed_actions: ['revise_environment'], plan: { ...run.plan!, blockers: ['缺少兼容环境'] } }} />)
+  expect(screen.getByText('缺少兼容环境')).toBeVisible()
+  expect(screen.queryByText(/此计划当前没有可用的环境修订/)).toBeNull()
+  expect(screen.getByRole('button', { name: '使用工作区环境生成新版计划' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '批准此计划' })).toBeNull()
+})
+
 it('shows a blocked design separately from command verification', () => {
   render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!, experiment_review: {
     schema_version: 1, design_hash: 'design', source_binding: 'source', status: 'blocked',

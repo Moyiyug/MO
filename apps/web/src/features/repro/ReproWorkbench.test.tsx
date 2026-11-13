@@ -34,6 +34,50 @@ import { useApprovalDecisionUi } from '@/stores/approvalDecisionUiStore'
 
 beforeEach(() => useApprovalDecisionUi.setState(useApprovalDecisionUi.getInitialState()))
 
+it.each(['pending', 'preparing', 'awaiting_approval', 'approved', 'running', 'needs_user', 'blocked', 'failed', 'interrupted', 'stale', 'done'])('selects the first reading panel from %s and preserves later choices', (status) => {
+  const original = state.run
+  state.run = { ...original, status, readonly: false }
+  try {
+    const view = render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    expect(screen.getByRole('tab', { name: status === 'done' ? '结果与证据' : '概览' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('tab', { name: '运行记录' }))
+    state.run = { ...state.run, status: 'needs_user' }
+    view.rerender(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    expect(screen.getByRole('tab', { name: '运行记录' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: '运行记录' })).toBeVisible()
+  } finally { state.run = original }
+})
+
+it('keeps secret question drafts mounted across tabs and focuses only the explicitly opened question region', async () => {
+  const original = state.run
+  state.run = { ...original, status: 'needs_user', readonly: false, pending_questions: [{ id: 'secret', kind: 'secret', topic: 'credential', question: '本轮凭据', options: [] }] } as unknown as typeof original
+  try {
+    render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    const input = screen.getByLabelText('本轮凭据')
+    expect(screen.queryByRole('link', { name: '补充信息' })).toBeNull()
+    expect(screen.getByRole('heading', { name: '补充信息' })).toBeVisible()
+    fireEvent.change(input, { target: { value: 'ephemeral-only' } })
+    fireEvent.click(screen.getByRole('tab', { name: '运行记录' }))
+    expect(input).not.toBeVisible()
+    expect(screen.getByRole('button', { name: '查看当前操作' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '查看当前操作' }))
+    await waitFor(() => expect(document.getElementById('repro-pending-questions')).toHaveFocus())
+    expect(screen.getByLabelText('本轮凭据')).toBe(input)
+    expect(input).toHaveValue('ephemeral-only')
+    expect(screen.getByRole('button', { name: '提交回答并继续' })).not.toHaveFocus()
+  } finally { state.run = original }
+})
+
+it('returns to the actual history query and supports keyboard tab navigation', () => {
+  render(<MemoryRouter initialEntries={[{ pathname: '/repro/r1', state: { reproHistoryHref: '/repro?view=history&q=target&status=done' } }]}><ReproWorkbench runId="r1" /></MemoryRouter>)
+  expect(screen.getByRole('link', { name: '返回历史' })).toHaveAttribute('href', '/repro?view=history&q=target&status=done')
+  const results = screen.getByRole('tab', { name: '结果与证据' })
+  expect(results).toHaveAttribute('aria-selected', 'true')
+  fireEvent.keyDown(results, { key: 'ArrowRight' })
+  expect(screen.getByRole('tab', { name: '概览' })).toHaveFocus()
+  expect(screen.getByRole('tab', { name: '概览' })).toHaveAttribute('aria-selected', 'true')
+})
+
 it('allows shortening a 10001-character rejected continuation with a fresh request id', async () => {
   const originalRun = state.run
   state.run = { ...originalRun, readonly: false, allowed_actions: ['continue'] } as typeof originalRun
@@ -73,6 +117,9 @@ it.each([false, true])('reconciles immutable continuation retries without unlock
     expect(submitted.input.client_request_id).toBeTruthy()
     act(() => state.continueAction.mock.lastCall?.[1].onError(new MOError(0, 'timeout', 'private')))
     fireEvent.change(screen.getByLabelText('继续指示'), { target: { value: '新的草稿' } })
+    fireEvent.click(screen.getByRole('tab', { name: '运行记录' }))
+    fireEvent.click(screen.getByRole('tab', { name: '概览' }))
+    expect(screen.getByRole('button', { name: '继续' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: '核对运行状态' }))
     fireEvent.click(await screen.findByRole('button', { name: '重试原请求' }))
     if (retryRejects) {
@@ -99,6 +146,7 @@ it.each([0, 409])('keeps permission status %s locked when the dialog takes over 
   state.approvals.mockReturnValue({ data: [approval], refetch })
   try {
     const view = render(<MemoryRouter><ReproWorkbench runId="r1" /><KernelApprovalDialog /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('tab', { name: '概览' }))
     fireEvent.click(screen.getByRole('button', { name: '允许一次' }))
     const finishDecision = () => state.decide.mock.lastCall?.[1].onError(new MOError(status, 'failure', 'private details'))
     if (status === 409) await act(async () => finishDecision())
@@ -132,9 +180,14 @@ it.each([0, 404, 409])('preserves the first permission lock when a second decisi
   state.approvals.mockReturnValue({ data: approvals, refetch })
   try {
     render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('tab', { name: '概览' }))
     const [first, second] = screen.getAllByRole('button', { name: '允许一次' })
+    expect(screen.getByRole('link', { name: '查看待处理许可（2）' })).toHaveAttribute('href', '#repro-permission-a1')
     fireEvent.click(first)
     await act(async () => state.decide.mock.lastCall?.[1].onError(new MOError(status, 'failure', 'private details')))
+    expect(first).toBeDisabled()
+    fireEvent.click(screen.getByRole('tab', { name: '运行记录' }))
+    fireEvent.click(screen.getByRole('tab', { name: '概览' }))
     expect(first).toBeDisabled()
     fireEvent.click(second)
     expect(state.decide.mock.lastCall?.[0]).toEqual({ id: 'a2', outcome: 'allowed-once' })
@@ -186,8 +239,10 @@ it.each([503, 404, 409, 0])('checks current permissions before offering another 
   state.approvals.mockReturnValue({ data: [approval], refetch })
   try {
     render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('tab', { name: '概览' }))
     const allow = screen.getByRole('button', { name: '允许一次' })
-    expect(screen.getByRole('link', { name: '查看待处理许可' })).toHaveAttribute('href', '#repro-permission-a1')
+    expect(screen.queryByRole('link', { name: '查看待处理许可' })).toBeNull()
+    expect(screen.getAllByRole('heading', { name: '需要你的许可' })).toHaveLength(1)
     fireEvent.click(allow)
     await act(async () => state.decide.mock.lastCall?.[1].onError(new MOError(status, 'failure', 'private details')))
     expect(screen.getByRole('alert')).toHaveTextContent(
@@ -258,6 +313,7 @@ it('offers a fresh permission read after a 503', () => {
   state.approvals.mockReturnValue({ error: new MOError(503, 'unavailable', 'private details'), refetch })
   try {
     render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('tab', { name: '概览' }))
     expect(screen.getByRole('alert')).toHaveTextContent('许可读取失败')
     fireEvent.click(screen.getByRole('button', { name: '重新读取许可' }))
     expect(refetch).toHaveBeenCalledOnce()

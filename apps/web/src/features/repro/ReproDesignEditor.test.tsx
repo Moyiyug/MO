@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { ReproRun } from '@/api/repro'
 import { MOError } from '@/api/client'
@@ -15,6 +15,20 @@ const run = { id: 'r1', plan: { version: 1, hash: 'hash1', experiment_design: {
   objective: '核对样本量', total_samples: 100, held_out_samples: 20,
 } }, allowed_actions: ['revise_design'] } as ReproRun
 beforeEach(() => { state.submit.mockReset(); state.receipt.mockReset() })
+
+function NavigationReceipt() {
+  const location = useLocation()
+  return <output data-testid="navigation-receipt">{JSON.stringify({ path: location.pathname, state: location.state })}</output>
+}
+
+it('carries the actual history filter through the new-attempt link', async () => {
+  state.submit.mockResolvedValue({ id: 'r2', status: 'awaiting_approval' })
+  const history = '/repro?view=history&q=sample&cursor=older'
+  render(<MemoryRouter initialEntries={[{ pathname: '/repro/r1', state: { reproHistoryHref: history } }]}><ReproDesignEditor run={run} /><NavigationReceipt /></MemoryRouter>)
+  fireEvent.click(screen.getByRole('button', { name: '生成修订计划' }))
+  fireEvent.click(await screen.findByRole('link', { name: '打开新尝试并审阅计划' }))
+  expect(screen.getByTestId('navigation-receipt')).toHaveTextContent(JSON.stringify({ path: '/repro/r2', state: { reproHistoryHref: history } }))
+})
 
 it.each(['scope', 'evidence'])('allows a corrected %s after definitive validation rejection with a fresh identity', async (kind) => {
   state.submit.mockRejectedValueOnce(new MOError(422, 'INVALID_REQUEST', 'private validation input'))
