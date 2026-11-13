@@ -643,6 +643,9 @@ export function NotebookLayout({
               notesLoading={notes.isLoading}
               notesFailed={notes.isError}
               notesLoaded={notes.data !== undefined}
+              sourceSnapshot={sources.isSuccess && !sources.isFetching
+                ? { ids: sourceList.map((source) => source.id), updatedAt: sources.dataUpdatedAt }
+                : undefined}
               onRetryNotes={() => void notes.refetch()}
               onInspectSources={() => {
                 closeSourcePreview()

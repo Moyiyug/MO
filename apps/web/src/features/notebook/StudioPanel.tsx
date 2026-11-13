@@ -65,6 +65,7 @@ export interface StudioPanelProps {
   notesLoaded?: boolean
   onRetryNotes?: () => void
   onInspectSources?: () => void
+  sourceSnapshot?: { ids: string[]; updatedAt: number }
   enabledSources: number
   chunks: ChunkIndex
   busy?: boolean
@@ -82,7 +83,7 @@ export interface StudioPanelProps {
 type ContentDraft = { text: string; baseline: string; status: 'editing' | 'saving' | 'failed' }
 type CustomDraft = { focus: string; intent: StudioIntent | '' }
 type Customization = { active: StudioKind | null; drafts: Partial<Record<StudioKind, CustomDraft>> }
-type ConversionStatus = 'pending' | 'done' | 'failed' | 'unknown'
+type Conversion = { state: 'pending' | 'failed' | 'unknown' } | { state: 'done'; sourceId: string; previousRead: number }
 const EMPTY_CUSTOM_DRAFT: CustomDraft = { focus: '', intent: '' }
 
 const FRESH_MS = 12_000
@@ -101,7 +102,7 @@ export function StudioPanel(props: StudioPanelProps) {
   const { notebookId, notes, openNoteId, setOpenNoteId, generation } = props
   const [drafts, setDrafts] = useState<Record<string, ContentDraft>>({})
   const [customization, setCustomization] = useState<Customization>({ active: null, drafts: {} })
-  const [conversions, setConversions] = useState<Record<string, ConversionStatus>>({})
+  const [conversions, setConversions] = useState<Record<string, Conversion>>({})
   const convert = useNoteToSource()
   const converting = useRef(false)
   const save = useUpdateNote()
@@ -117,6 +118,11 @@ export function StudioPanel(props: StudioPanelProps) {
   const open = notes.find((note) => note.id === openNoteId) ?? null
   const openKind = open?.kind
   if (open) {
+    const recorded = conversions[open.id]
+    const snapshot = props.sourceSnapshot
+    const conversion = recorded?.state === 'done' && snapshot && snapshot.updatedAt > recorded.previousRead && !snapshot.ids.includes(recorded.sourceId)
+      ? undefined
+      : recorded?.state
     return <NoteViewer
       key={open.id}
       {...props}
@@ -154,17 +160,19 @@ export function StudioPanel(props: StudioPanelProps) {
       }}
       onBack={() => setOpenNoteId(null)}
       onRemoved={() => { setDraft(open.id, undefined); setOpenNoteId(null) }}
-      conversion={conversions[open.id]}
-      conversionBusy={Object.values(conversions).includes('pending')}
+      conversion={conversion}
+      conversionBusy={Object.values(conversions).some(({ state }) => state === 'pending')}
       onConvert={() => {
-        const status = conversions[open.id]
-        if (converting.current || status === 'done' || status === 'unknown') return
+        if (converting.current || conversion === 'done' || conversion === 'unknown') return
         converting.current = true
-        const record = (next: ConversionStatus) => setConversions((previous) => ({ ...previous, [open.id]: next }))
-        record('pending')
+        const record = (next: Conversion) => setConversions((previous) => ({ ...previous, [open.id]: next }))
+        record({ state: 'pending' })
         convert.mutate({ notebookId, noteId: open.id }, {
-          onSuccess: () => { converting.current = false; record('done') },
-          onError: (error) => { converting.current = false; record(notebookWriteUnconfirmed(error) ? 'unknown' : 'failed') },
+          onSuccess: (source) => {
+            converting.current = false
+            record({ state: 'done', sourceId: source.id, previousRead: snapshot?.updatedAt ?? 0 })
+          },
+          onError: (error) => { converting.current = false; record({ state: notebookWriteUnconfirmed(error) ? 'unknown' : 'failed' }) },
         })
       }}
       onRegenerate={openKind && generation.canRun(openKind)
@@ -541,7 +549,7 @@ function NoteViewer({
   onBack: () => void
   onRemoved: () => void
   onRegenerate?: () => void
-  conversion?: ConversionStatus
+  conversion?: Conversion['state']
   conversionBusy: boolean
   onConvert: () => void
   draft?: ContentDraft

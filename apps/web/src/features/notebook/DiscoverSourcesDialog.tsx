@@ -50,10 +50,12 @@ function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?
   const [draft, setGoal] = useState<string | null>(null)
   const [selection, setSelection] = useState<{ runId: string; keys: string[] } | null>(null)
   const [outcomes, setOutcomes] = useState<Record<string, ItemOutcome>>({})
+  const [checkingSelection, setCheckingSelection] = useState(false)
+  const [selectionChanged, setSelectionChanged] = useState(false)
   const [unconfirmedRun, setUnconfirmedRun] = useState<{ previousId?: string } | null>(null)
   const data = run.data
   const running = data?.status === 'running' || start.isPending
-  const busy = running || batch.isPending
+  const busy = running || checkingSelection || batch.isPending
   const verified = run.isSuccess && !run.isFetching && data?.status === 'done'
   const startUnknown = Boolean(unconfirmedRun && (unconfirmedRun.previousId === data?.id || !data))
   const goal = draft ?? prefill ?? data?.goal ?? ''
@@ -78,6 +80,7 @@ function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?
     const text = goal.trim()
     if (text.length < 2 || busy || startUnknown || submitting.current || composing.current) return
     setGoal(text)
+    setSelectionChanged(false)
     submitting.current = true
     start.mutate({ notebookId, goal: text, kinds: ['paper', 'repo'] }, {
       onError: (error) => {
@@ -90,46 +93,71 @@ function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?
     })
   }
 
-  function addPicked() {
+  async function addPicked() {
     if (!verified || busy || startUnknown || submitting.current || !data || pickedList.length === 0 || pickedList.length > MAX_BATCH) return
     submitting.current = true
-    batch.mutate(
-      { notebookId, items: pickedList.map((item) => ({ kind: item.kind, ref: item.add_ref })) },
-      {
-        onSuccess: (result) => {
-          const results = new Map(result.results.map((item) => [item.ref, item]))
-          setOutcomes((previous) => {
-            const next = { ...previous }
-            for (const item of pickedList) {
-              const entry = results.get(item.add_ref)
-              next[item.add_ref] = entry ? { state: entry.ok ? 'added' : 'failed', error: entry.error } : { state: 'unknown' }
-            }
-            return next
-          })
-          setSelection({
-            runId: data.id,
-            keys: pickedList.filter((item) => results.get(item.add_ref)?.ok === false).map((item) => item.key),
-          })
-          if (pickedList.some((item) => !results.has(item.add_ref))) void run.refetch()
-        },
-        onError: (error) => {
-          if (notebookWriteUnconfirmed(error)) {
-            setOutcomes((previous) => ({
-              ...previous,
-              ...Object.fromEntries(pickedList.map((item) => [item.add_ref, { state: 'unknown' as const }])),
-            }))
-            void run.refetch()
+    setCheckingSelection(true)
+    setSelectionChanged(false)
+    setGoal(goal)
+    try {
+      const refreshed = await run.refetch({ cancelRefetch: false })
+      if (!refreshed.isSuccess) return
+      const current = refreshed.data
+      if (!current || current.id !== data.id || current.status !== 'done') {
+        setSelectionChanged(true)
+        return
+      }
+      const candidates = new Map([...(current.papers ?? []), ...(current.repos ?? [])].map((item) => [item.key, item]))
+      const currentPicks = pickedList.flatMap((selected) => {
+        const item = candidates.get(selected.key)
+        return item && item.add_ref === selected.add_ref && item.kind === selected.kind && eligible(item) ? [item] : []
+      })
+      if (currentPicks.length !== pickedList.length) {
+        setSelection({ runId: data.id, keys: currentPicks.map((item) => item.key) })
+        setSelectionChanged(true)
+        return
+      }
+      try {
+        const request = batch.mutateAsync({
+          notebookId,
+          items: currentPicks.map((item) => ({ kind: item.kind, ref: item.add_ref })),
+        })
+        setCheckingSelection(false)
+        const result = await request
+        const results = new Map(result.results.map((item) => [item.ref, item]))
+        setOutcomes((previous) => {
+          const next = { ...previous }
+          for (const item of currentPicks) {
+            const entry = results.get(item.add_ref)
+            next[item.add_ref] = entry ? { state: entry.ok ? 'added' : 'failed', error: entry.error } : { state: 'unknown' }
           }
-        },
-        onSettled: () => { submitting.current = false },
-      },
-    )
+          return next
+        })
+        setSelection({
+          runId: data.id,
+          keys: currentPicks.filter((item) => results.get(item.add_ref)?.ok === false).map((item) => item.key),
+        })
+        if (currentPicks.some((item) => !results.has(item.add_ref))) void run.refetch()
+      } catch (error) {
+        if (notebookWriteUnconfirmed(error)) {
+          setOutcomes((previous) => ({
+            ...previous,
+            ...Object.fromEntries(currentPicks.map((item) => [item.add_ref, { state: 'unknown' as const }])),
+          }))
+          void run.refetch()
+        }
+      }
+    } finally {
+      submitting.current = false
+      setCheckingSelection(false)
+    }
   }
 
   function toggle(item: DiscoverItem) {
-    if (busy || startUnknown || !eligible(item) || !data) return
+    if (busy || startUnknown || submitting.current || !eligible(item) || !data) return
     const keys = pickedList.map((choice) => choice.key)
     if (!keys.includes(item.key) && keys.length >= MAX_BATCH) return
+    setSelectionChanged(false)
     setSelection({ runId: data.id, keys: keys.includes(item.key) ? keys.filter((key) => key !== item.key) : [...keys, item.key] })
   }
 
@@ -166,7 +194,8 @@ function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?
             : start.isError && !notebookWriteUnconfirmed(start.error) ? <ActionFeedback state="submit-error" title="发现请求失败" description="学习目标已保留，可以重试。" /> : null}
           {run.isError ? <ActionFeedback state={data ? 'stale' : 'read-error'} description="暂时无法读取发现结果。"
             action={<Button type="button" size="sm" variant="outline" onClick={() => void run.refetch()}>重试读取</Button>} /> : null}
-          {data?.status === 'done' && run.isFetching ? <ActionFeedback state="loading" title="正在核对候选来源" /> : null}
+          {checkingSelection || (data?.status === 'done' && run.isFetching) ? <ActionFeedback state="loading" title="正在核对候选来源" /> : null}
+          {selectionChanged ? <ActionFeedback state="stale" title="候选资格已变化" description="请检查最新候选和勾选，再加入来源。" /> : null}
           {running || run.isLoading ? <ActionFeedback state="loading" title={running ? '正在查找论文和代码仓库' : '正在读取发现结果'} /> : null}
           {!running && data?.status === 'failed' ? <ActionFeedback state="read-error" title="发现来源失败" description="可以按当前目标重新发现。" /> : null}
           {!running && !run.isError && !startUnknown && data?.status === 'done' && items.length === 0
@@ -203,7 +232,7 @@ function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?
             description={networkFailed ? <Link className="underline" to={routePaths.settingsSection('network')}>去网络设置检测</Link> : undefined} /> : null}
           <div className="m3-discover-actions">
             <span className="m3-control-text text-m3-on-surface-variant">已选 {pickedList.length} 个</span>
-            <Button type="button" disabled={!verified || busy || startUnknown || pickedList.length === 0} onClick={addPicked}>
+            <Button type="button" disabled={!verified || busy || startUnknown || pickedList.length === 0} onClick={() => void addPicked()}>
               {batch.isPending ? '正在加入…' : pickedList.length ? `加入 ${pickedList.length} 个来源` : '加入来源'}
             </Button>
           </div>

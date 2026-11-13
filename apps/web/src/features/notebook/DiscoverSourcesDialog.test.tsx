@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -28,6 +28,48 @@ afterEach(() => {
 })
 
 describe('DiscoverSourcesDialog', () => {
+  it.each(['existing', 'failed', 'unchanged'] as const)('checks current eligibility before adding (%s)', async (outcome) => {
+    const add = vi.fn()
+    let reads = 0
+    let release: (() => void) | undefined
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/sources/batch')) {
+        add(init?.body)
+        return Response.json({ added: 1, results: [{ ref: RUN.papers[0].add_ref, ok: true }] })
+      }
+      reads += 1
+      if (reads === 1) return Response.json(RUN)
+      await new Promise<void>((resolve) => { release = resolve })
+      if (outcome === 'failed') return Response.json({}, { status: 503 })
+      return Response.json(outcome === 'existing' ? { ...RUN, papers: [{ ...RUN.papers[0], in_notebook: true }] } : RUN)
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    useAgentUiStore.getState().openDiscover('nb-1')
+    render(<QueryClientProvider client={client}><DiscoverSourcesDialog notebookId="nb-1" /></QueryClientProvider>)
+    const choice = await screen.findByLabelText(/选择 Efficient/)
+    await userEvent.click(choice)
+    const submit = screen.getByRole('button', { name: '加入 1 个来源' })
+    fireEvent.click(submit)
+    fireEvent.click(submit)
+    await waitFor(() => expect(reads).toBe(2))
+    expect(choice).toBeChecked()
+    expect(choice).toBeDisabled()
+    expect(submit).toBeDisabled()
+    expect(add).not.toHaveBeenCalled()
+    await act(async () => release?.())
+    if (outcome === 'unchanged') {
+      expect(await screen.findByText('已加入')).toBeInTheDocument()
+      expect(add).toHaveBeenCalledTimes(1)
+    } else if (outcome === 'failed') {
+      expect(await screen.findByRole('button', { name: '重试读取' })).toBeEnabled()
+      expect(choice).toBeChecked()
+      expect(add).not.toHaveBeenCalled()
+    } else {
+      expect(await screen.findByText('候选资格已变化')).toBeInTheDocument()
+      expect(screen.queryByLabelText(/选择 Efficient/)).toBeNull()
+      expect(add).not.toHaveBeenCalled()
+    }
+  })
   it('keeps picks during a failed refresh and excludes candidates found in the notebook when reads recover', async () => {
     const add = vi.fn()
     let status: 'fresh' | 'failed' | 'existing' = 'fresh'

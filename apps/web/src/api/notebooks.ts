@@ -488,10 +488,18 @@ export function useDeleteNote() {
 
 export function useNoteToSource() {
   const invalidate = useInvalidateNotebook()
+  const client = useQueryClient()
   return useMutation({
     mutationFn: ({ notebookId, noteId }: { notebookId: string; noteId: string }) =>
       api<NotebookSource>(`${nb(notebookId)}/notes/${encodeURIComponent(noteId)}/to-source`, { method: 'POST' }, 201),
-    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+    onSuccess: async (source, { notebookId }) => {
+      const key = notebookKeys.sources(notebookId)
+      await client.cancelQueries({ queryKey: key, exact: true })
+      client.setQueryData<NotebookSource[]>(key, (items) =>
+        items && [...items.filter((item) => item.id !== source.id), source],
+      )
+      invalidate(notebookId)
+    },
   })
 }
 

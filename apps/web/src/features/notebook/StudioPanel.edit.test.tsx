@@ -97,11 +97,14 @@ describe('studio note content editing', () => {
     expect(screen.getByRole('textbox', { name: '学习材料重点' })).toHaveValue('初稿与新条件')
   })
 
-  it('requires inspection after a lost conversion response, including after reopening', async () => {
+  it('keeps the conversion locked while pending and after a lost response across reopening', async () => {
     const user = userEvent.setup()
     toSourceMutate.mockClear()
     renderPanel('n1')
     await user.click(screen.getByRole('button', { name: '转为来源' }))
+    await user.click(screen.getByRole('button', { name: '返回 Studio' }))
+    await user.click(screen.getByRole('button', { name: /^我的笔记/ }))
+    expect(await screen.findByRole('button', { name: '正在转为来源…' })).toBeDisabled()
     act(() => toSourceMutate.mock.calls[0][1]?.onError(new TypeError('connection reset')))
     expect(screen.getByText('结果待核对')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '返回 Studio' }))
@@ -109,6 +112,39 @@ describe('studio note content editing', () => {
     expect(await screen.findByRole('button', { name: '转为来源' })).toBeDisabled()
     expect(screen.getByText('结果待核对')).toBeInTheDocument()
     expect(toSourceMutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows conversion again after the returned source is removed', async () => {
+    const user = userEvent.setup()
+    toSourceMutate.mockClear()
+    const notes = [note()]
+    function Workspace({ sourceSnapshot }: { sourceSnapshot?: { ids: string[]; updatedAt: number } }) {
+      const [id, setId] = useState<string | null>('n1')
+      const generation = useStudioGeneration('nb', notes, 1, false, true)
+      return <StudioPanel notebookId="nb" notes={notes} generation={generation} enabledSources={1} chunks={chunks}
+        onAsk={vi.fn()} onOpenRef={vi.fn()} onEvidence={vi.fn()} onResearch={vi.fn()} onOpenSettings={vi.fn()}
+        openNoteId={id} setOpenNoteId={setId} {...{ sourceSnapshot }} />
+    }
+    const oldSnapshot = { ids: [], updatedAt: 1 }
+    const view = render(<Workspace sourceSnapshot={oldSnapshot} />)
+    await user.click(screen.getByRole('button', { name: '转为来源' }))
+    act(() => toSourceMutate.mock.calls[0][1].onSuccess({ id: 'converted-1' }))
+    expect(screen.getByRole('button', { name: '已转为来源' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '返回 Studio' }))
+    view.rerender(<Workspace sourceSnapshot={undefined} />)
+    await user.click(screen.getByRole('button', { name: /^我的笔记/ }))
+    expect(await screen.findByRole('button', { name: '已转为来源' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '返回 Studio' }))
+    view.rerender(<Workspace sourceSnapshot={{ ids: ['converted-1'], updatedAt: 2 }} />)
+    await user.click(screen.getByRole('button', { name: /^我的笔记/ }))
+    expect(await screen.findByRole('button', { name: '已转为来源' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '返回 Studio' }))
+    view.rerender(<Workspace sourceSnapshot={{ ids: [], updatedAt: 3 }} />)
+    await user.click(screen.getByRole('button', { name: /^我的笔记/ }))
+    const convert = await screen.findByRole('button', { name: '转为来源' })
+    expect(convert).toBeEnabled()
+    await user.click(convert)
+    expect(toSourceMutate).toHaveBeenCalledTimes(2)
   })
   it('restores unsaved content after returning from Studio', async () => {
     const user = userEvent.setup()
