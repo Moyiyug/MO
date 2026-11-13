@@ -186,7 +186,10 @@ describe('ReportArticle', () => {
 
     const table = container.querySelector('table')
     expect(table).toBeInTheDocument()
-    expect(table?.parentElement).toHaveClass('overflow-x-auto')
+    const tableRegion = screen.getByRole('region', { name: '表格' })
+    expect(tableRegion).toContainElement(table)
+    expect(tableRegion).toHaveAttribute('tabindex', '0')
+    expect(tableRegion).toHaveClass('mo-md-table-wrap')
     expect(table?.querySelector('td')).toHaveClass('min-w-[5.5rem]', 'align-top')
     expect(screen.getByText(/⚠ 不可直接比较/)).toBeInTheDocument()
   })

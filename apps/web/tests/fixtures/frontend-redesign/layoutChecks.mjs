@@ -10,7 +10,7 @@ export default async function layoutChecks(page) {
     const selected = { left: Boolean(mask & 1), right: Boolean(mask & 2), reader: Boolean(mask & 4), note: Boolean(mask & 8), guided: Boolean(mask & 16) }
     state.data.settings.guided = selected.guided
     await page.setViewportSize({ width: 1920, height: 1080 })
-    await page.goto('http://127.0.0.1:5174/agent/fx-notebook')
+    await page.goto(`${state.baseURL ?? 'http://127.0.0.1:5174'}/agent/fx-notebook`)
     await page.locator('#workspace-main').waitFor()
     await page.evaluate(() => document.fonts.ready)
     if (selected.reader) {

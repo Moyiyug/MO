@@ -1,11 +1,13 @@
 // Run through the existing Playwright tool with this function as its callback.
 // Every backend request is fulfilled or rejected here. No backend is contacted.
-export default async function installOffline(page) {
-  const onlyFrontend = route => ['http://127.0.0.1:5174', 'http://127.0.0.1:5175'].includes(new URL(route.request().url()).origin)
+export default async function installOffline(page, { baseURL = 'http://127.0.0.1:5174' } = {}) {
+  const frontend = new URL(baseURL)
+  if (frontend.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(frontend.hostname)) throw new Error('Offline fixtures require a local frontend')
+  const onlyFrontend = route => [frontend.origin, 'http://127.0.0.1:5174', 'http://127.0.0.1:5175'].includes(new URL(route.request().url()).origin)
     ? route.continue() : route.abort('blockedbyclient')
   await page.route('**/*', onlyFrontend)
   await page.route(/^http:\/\/(?:127\.0\.0\.1|localhost):8000\//, route => route.abort('blockedbyclient'))
-  await page.goto('http://127.0.0.1:5174/proposals')
+  await page.goto(`${frontend.origin}/proposals`)
   const data = await page.evaluate(async () => (await import('/tests/fixtures/frontend-redesign/scenarios.mjs')).scenarios)
   await page.unrouteAll({ behavior: 'ignoreErrors' })
   await page.route('**/*', onlyFrontend)
@@ -51,7 +53,7 @@ export default async function installOffline(page) {
     if (conversation) return data.conversations[conversation[1]] ? json(conversation[2] ? (data.messages[conversation[1]] ?? { items: [], next_cursor: null }) : data.conversations[conversation[1]]) : json(data.errors.missing.body, 404)
     const notebook = path.match(/^\/api\/notebooks\/[^/]+\/(.+)$/)
     if (notebook) {
-      const resources = { sources: [data.source], 'deleted-sources': [], 'sources/source-1': data.sourceDetail, notes: [data.note], 'notes/note-1': data.note, settings: data.settings, guide: data.guide, mastery: { items: [] }, guided: null, discover: { items: [] } }
+      const resources = { sources: [data.source], 'deleted-sources': [], 'sources/source-1': data.sourceDetail, notes: [data.note], 'notes/note-1': data.note, settings: data.settings, guide: data.guide, mastery: [], guided: null, discover: { items: [] } }
       if (Object.hasOwn(resources, notebook[1])) return json(resources[notebook[1]])
     }
     if (path === '/api/memory') return json({ items: [], total: 0, next_cursor: null })
@@ -71,7 +73,7 @@ export default async function installOffline(page) {
     return json({ detail: '离线样本未配置此读取' }, 404)
   })
   // Kept in the browser tool's session for explicit assertions, never app state.
-  page.__frontendAcceptance = { data, writes, unmatched, controls }
+  page.__frontendAcceptance = { data, writes, unmatched, controls, baseURL: frontend.origin }
   await page.reload()
   await page.getByRole('button', { name: '开始开题', exact: true }).waitFor()
   return { fixtureIds: Object.keys(data), backendContact: false }
