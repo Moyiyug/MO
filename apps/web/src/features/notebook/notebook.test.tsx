@@ -135,6 +135,52 @@ describe('code quiz scoring', () => {
 })
 
 describe('code quiz rendering', () => {
+  it('allows local grading before mastery is available without writing an unverifiable mastery row', async () => {
+    const quiz: QuizItem[] = [{
+      id: 'q1', type: 'choice', question: '范围', concept: '输入', code: null, code_ref: null,
+      options: ['范围甲', '范围乙'], answer: '范围甲', explanation: '', refs: [],
+    }]
+    const note = { id: 'n1', notebook_id: 'nb-1', meta: { quiz } } as unknown as Parameters<typeof QuizView>[0]['note']
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/mastery') && !init?.method) return new Promise<Response>(() => {})
+      return new Response(JSON.stringify(init?.method ? note : [note]), { headers: { 'Content-Type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', request)
+    try {
+      render(<QueryClientProvider client={new QueryClient()}><QuizView note={note} chunks={chunks} onOpenRef={vi.fn()} /></QueryClientProvider>)
+      await userEvent.click(screen.getByText('范围甲'))
+      expect(screen.getByText(/答对了/)).toBeVisible()
+      expect(screen.getByText('部分作答仅有本地反馈')).toBeVisible()
+      expect(request.mock.calls.filter(([, init]) => init?.method).map(([, init]) => init?.method)).toEqual(['PATCH'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps answering locally after an unmatched progress read without replaying the write', async () => {
+    const quiz = ['q1', 'q2'].map((id): QuizItem => ({
+      id, type: 'choice', question: id, code: null, code_ref: null, options: [`${id}甲`, `${id}乙`],
+      answer: `${id}甲`, explanation: '', refs: [],
+    }))
+    const note = { id: 'n1', notebook_id: 'nb-1', meta: { quiz } } as unknown as Parameters<typeof QuizView>[0]['note']
+    const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method) throw new TypeError('offline')
+      return new Response(JSON.stringify([note]), { headers: { 'Content-Type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', request)
+    try {
+      render(<QueryClientProvider client={new QueryClient()}><QuizView note={note} chunks={chunks} onOpenRef={vi.fn()} /></QueryClientProvider>)
+      await userEvent.click(screen.getByText('q1甲'))
+      await userEvent.click(await screen.findByRole('button', { name: '核对答题进度' }))
+      await userEvent.click(await screen.findByRole('button', { name: '保留本地答案并继续' }))
+      await userEvent.click(screen.getByText('q2甲'))
+      expect(screen.getAllByText(/答对了/)).toHaveLength(2)
+      expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('retains the local result and reports both rejected persistence requests', async () => {
     const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method
       ? new Response('{}', { status: 503 })

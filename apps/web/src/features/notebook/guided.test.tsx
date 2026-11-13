@@ -155,6 +155,60 @@ describe('guided learning view', () => {
     expect(screen.queryByRole('button', { name: '下一步' })).toBeNull()
   })
 
+  it.each([
+    ['给我一个提示', (session: GuidedSession): GuidedSession => ({
+      ...session, hint_level: 2, hints: [...session.hints, { t: 4, level: 2, text: '另一个提示', refs: [] }],
+    })],
+    [`有  多重\t空白 ${'长'.repeat(620)}`, (session: GuidedSession): GuidedSession => ({
+      ...session, feedback: [...session.feedback, { ...session.feedback[0], t: 4, answer: `有 多重 空白 ${'长'.repeat(620)}`.slice(0, 600) }],
+    })],
+  ] as const)('reconciles a lost response with the recorded result for %s', async (answer, apply) => {
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method !== 'POST') return guidedFetch(input, init)
+      state = { ...state, session: apply(checking) }
+      throw new TypeError('lost response')
+    })
+    renderView()
+    const field = await screen.findByLabelText('你的回答')
+    fireEvent.change(field, { target: { value: answer } })
+    await userEvent.click(screen.getByRole('button', { name: '提交' }))
+    await waitFor(() => expect(posted()).toHaveLength(1))
+    await waitFor(() => expect(field).toHaveValue(''))
+    expect(field).not.toHaveAttribute('readonly')
+  })
+
+  it.each([false, true])('can leave an unmatched check with input intact (active route: %s)', async (active) => {
+    state = { ...state, session: active ? checking : null }
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === 'POST') throw new TypeError('offline')
+      return guidedFetch(input, init)
+    })
+    renderView()
+    const field = await screen.findByLabelText(active ? '你的回答' : '学习目标')
+    fireEvent.change(field, { target: { value: '稍后继续编辑' } })
+    await userEvent.click(screen.getByRole('button', { name: active ? '提交' : '规划学习路线' }))
+    expect(await screen.findByRole('button', { name: '核对路线状态' })).toBeEnabled()
+    if (active) state = { ...state, session: { ...checking, updated_at: '2026-10-21', feedback: [...checking.feedback, { ...checking.feedback[0], answer: '其他回答' }] } }
+    await userEvent.click(screen.getByRole('button', { name: '核对路线状态' }))
+    await userEvent.click(await screen.findByRole('button', { name: '保留输入并继续' }))
+    expect(field).toHaveValue('稍后继续编辑')
+    expect(field).not.toHaveAttribute('readonly')
+    expect(posted()).toHaveLength(1)
+  })
+
+  it.each([false, true])('keeps upstream error details out of guided feedback (active route: %s)', async (active) => {
+    state = { ...state, session: active ? checking : null }
+    fetchMock.mockImplementation(async (input, init) => init?.method === 'POST'
+      ? new Response(JSON.stringify({ error: 'internal_error', detail: 'Traceback C:/private/secret.py sk-private-secret' }), { status: 503 })
+      : guidedFetch(input, init))
+    renderView()
+    const field = await screen.findByLabelText(active ? '你的回答' : '学习目标')
+    fireEvent.change(field, { target: { value: '暂时保留' } })
+    await userEvent.click(screen.getByRole('button', { name: active ? '提交' : '规划学习路线' }))
+    expect(await screen.findByRole('alert')).not.toHaveTextContent(/Traceback|private|secret/)
+    expect(field).toHaveValue('暂时保留')
+  })
+
   it('keeps a long goal available through a separate disclosure', async () => {
     const goal = '对照不同数据规模与搜索参数时的代码执行顺序和停止条件。'.repeat(8)
     state = { ...state, session: { ...checking, goal } }

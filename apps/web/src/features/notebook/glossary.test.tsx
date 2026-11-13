@@ -125,6 +125,48 @@ describe('glossary flashcards', () => {
     expect(screen.queryByText(/掌握情况已保存/)).toBeNull()
   })
 
+  it('does not report counts before the first mastery read', async () => {
+    fetchMock.mockImplementationOnce(() => new Promise(() => {}))
+    renderView(note())
+    expect(await screen.findByText('正在读取掌握记录')).toBeVisible()
+    expect(screen.queryByText('记住 0')).toBeNull()
+  })
+
+  it('keeps the current card when a mastery write is pending', async () => {
+    let finish!: () => void
+    fetchMock.mockImplementationOnce(async () => new Response('[]', { headers: { 'Content-Type': 'application/json' } }))
+    fetchMock.mockImplementationOnce((_input, init) => new Promise((resolve) => {
+      finish = () => resolve(new Response(JSON.stringify({
+        ...JSON.parse(String(init?.body)), concept_key: 'ef_', attempts: 1,
+      }), { headers: { 'Content-Type': 'application/json' } }))
+    }))
+    renderView(note())
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '记住了' }))
+    await screen.findByText('正在保存掌握记录。')
+    screen.getByLabelText(/术语记忆卡片/).focus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByText('ef_', { selector: '.mo-flash-term code' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '卡片操作' }))
+    expect(screen.getByRole('menuitemradio', { name: '洗牌' })).toBeDisabled()
+    await user.keyboard('{Escape}')
+    finish()
+    await waitFor(() => expect(screen.getByText('M_', { selector: '.mo-flash-term code' })).toBeVisible())
+  })
+
+  it('can continue on other cards without retrying an unconfirmed mark', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('[]', { headers: { 'Content-Type': 'application/json' } }))
+    fetchMock.mockImplementationOnce(async () => { throw new TypeError('offline') })
+    renderView(note())
+    await userEvent.click(screen.getByRole('button', { name: '记住了' }))
+    await userEvent.click(await screen.findByRole('button', { name: '核对掌握记录' }))
+    await userEvent.click(await screen.findByRole('button', { name: '按已读状态继续' }))
+    expect(screen.getByRole('button', { name: '记住了' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: '下一张' }))
+    expect(screen.getByRole('button', { name: '记住了' })).toBeEnabled()
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1)
+  })
+
   it('flips with click and space, pages with arrow keys and shows progress', async () => {
     renderView(note())
     const card = screen.getByTestId('flashcard')

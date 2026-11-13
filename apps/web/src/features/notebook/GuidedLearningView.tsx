@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { notebookErrorText, notebookKeys, useGuided, useGuidedAction, useGuidedStart, useNotebookRunBlocked } from '@/api/notebooks'
+import { notebookKeys, useGuided, useGuidedAction, useGuidedStart, useNotebookRunBlocked } from '@/api/notebooks'
 import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { BrandLoader, PhaseText, Skeleton } from '@/components/ui/loading'
 import { usePhaseCycle } from '@/components/ui/usePhaseCycle'
@@ -29,6 +29,7 @@ import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 import type { GuidedActionName, GuidedCode, GuidedLevel, GuidedSession, GuidedState, GuidedStep } from '@/types/notebook'
 
 import { InlineCode } from './InlineCode'
+import { guidedActionRecorded, guidedErrorText, type GuidedAttempt } from './guidedActionResult'
 import { lensOption } from './lens'
 import { notebookWriteUnconfirmed } from './notebookWrites'
 import { GUIDED_LENS_NOTE } from './settingsWrite'
@@ -87,32 +88,42 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
     wasBusy.current = session?.busy ?? null
   }, [session?.busy, client, notebookId])
 
-  const [uncertain, setUncertain] = useState<{ session: GuidedSession; name: GuidedActionName; text?: string } | null>(null)
-  const unknown = Boolean(uncertain && session && uncertain.session.id === session.id &&
-    uncertain.session.current_step === session.current_step &&
-    (!session.error || session.updated_at === uncertain.session.updated_at) &&
-    (uncertain.session.phase === session.phase || session.busy != null) &&
-    (uncertain.name !== 'answer' ||
-      (!session.feedback.slice(uncertain.session.feedback.length).some((item) => item.answer === uncertain.text) &&
-       !session.asides.slice(uncertain.session.asides.length).some((item) => item.question === uncertain.text))) &&
-    (uncertain.name !== 'hint' || session.hint_level === uncertain.session.hint_level))
-  const pending = action.isPending || unknown
+  const [uncertain, setUncertain] = useState<GuidedAttempt | null>(null)
+  const [readStatus, setReadStatus] = useState<'idle' | 'read' | 'error' | 'continued'>('idle')
+  const [checkingBeforeWrite, setCheckingBeforeWrite] = useState(false)
+  const unknown = Boolean(uncertain && !guidedActionRecorded(uncertain, session))
+  const pending = action.isPending || unknown || checkingBeforeWrite
+  async function verifyAction() {
+    const result = await guided.refetch()
+    setReadStatus(result.isError ? 'error' : 'read')
+  }
   const act: Act = async (name, text) => {
     if (pending || !session || session.busy || (name === 'restart' && runBlocked)) return 'rejected'
+    let before = session
+    if (readStatus === 'continued') {
+      setCheckingBeforeWrite(true)
+      const result = await guided.refetch()
+      setCheckingBeforeWrite(false)
+      const current = result.data?.session
+      if (result.isError || !current || current.busy || current.id !== session.id ||
+        current.phase !== session.phase || current.current_step !== session.current_step) return 'rejected'
+      before = current
+    }
     setUncertain(null)
+    setReadStatus('idle')
     try {
       const result = await action.mutateAsync({ notebookId, action: name, text })
       return result.session?.error && !result.session.busy ? 'rejected' : 'accepted'
     } catch (error) {
       if (!notebookWriteUnconfirmed(error)) return 'rejected'
-      setUncertain({ session, name, text })
+      setUncertain({ before, name, text })
       return 'unknown'
     }
   }
 
   let body: ReactNode
   if (guided.isLoading) body = <div className="mo-guided-center"><Skeleton shape="lesson" className="w-full max-w-xl" /></div>
-  else if (!session) body = guided.data ? <StartScreen {...props} state={guided.data} runBlocked={runBlocked} reload={guided.refetch} /> : null
+  else if (!session) body = guided.data ? <StartScreen {...props} state={guided.data} runBlocked={runBlocked || pending} reload={guided.refetch} /> : null
   else if (session.phase === 'planning' || (session.phase === 'failed' && !session.steps.length)) body = <Planning session={session} onRetry={() => void act('retry')} pending={pending} />
   else if (session.phase === 'ready') body = <RoutePreview session={session} onBegin={() => void act('begin')} pending={pending} />
   else if (session.phase === 'done') body = <Completion session={session} {...props} onRestart={() => void act('restart')} restartBlocked={pending || runBlocked || Boolean(session.busy)} />
@@ -146,11 +157,21 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
           action={<button type="button" className="ui-btn ui-btn--secondary" onClick={() => void guided.refetch()}>重新读取</button>} />
       ) : null}
       {unknown ? (
-        <ActionFeedback state="unknown" description="暂时无法确认这次学习操作的结果。输入会保留。"
-          action={<button type="button" className="ui-btn ui-btn--secondary" disabled={guided.isFetching} onClick={() => void guided.refetch()}>核对路线状态</button>} />
+        <ActionFeedback state="unknown" description={readStatus === 'error' ? '路线读取失败，输入已保留。'
+          : readStatus === 'read' ? '已读取当前路线，仍无法确认这次操作。' : '暂时无法确认这次学习操作的结果。输入会保留。'}
+          action={<div className="flex flex-wrap gap-2">
+            <button type="button" className="ui-btn ui-btn--secondary" disabled={guided.isFetching} onClick={() => void verifyAction()}>核对路线状态</button>
+            {readStatus === 'read' && !session?.busy ? (
+              <button type="button" className="ui-btn ui-btn--secondary" disabled={guided.isFetching} onClick={() => {
+                setUncertain(null)
+                setReadStatus('continued')
+              }}>保留输入并继续</button>
+            ) : null}
+          </div>} />
       ) : null}
+      {readStatus === 'continued' ? <ActionFeedback state="unknown" description="前一次操作仍无法确认。可以继续按当前路线操作。" /> : null}
       {action.isError && !notebookWriteUnconfirmed(action.error) ? (
-        <ActionFeedback state="submit-error" description={notebookErrorText(action.error, '操作失败，请重试。')} />
+        <ActionFeedback state="submit-error" description={guidedErrorText(action.error, '操作失败，请重试。')} />
       ) : null}
       {action.isPending && !session?.busy ? <ActionFeedback state="pending" /> : null}
       <div className="mo-guided-body">{body}</div>
@@ -158,17 +179,32 @@ export function GuidedLearningView(props: GuidedLearningViewProps) {
   )
 }
 
-function StartScreen({ notebookId, enabledSources, state, runBlocked = false, initialGoal, reload }: GuidedLearningViewProps & { state: GuidedState; runBlocked?: boolean; reload: () => Promise<unknown> }) {
+function StartScreen({ notebookId, enabledSources, state, runBlocked = false, initialGoal, reload }: GuidedLearningViewProps & {
+  state: GuidedState
+  runBlocked?: boolean
+  reload: ReturnType<typeof useGuided>['refetch']
+}) {
   const start = useGuidedStart()
   const composing = useRef(false)
   const levelName = useId()
   const [goal, setGoal] = useState(() => (initialGoal || '').trim())
   const [level, setLevel] = useState<GuidedLevel>('mainline')
   const weak = state.weak_concepts
-  const unknown = start.isError && notebookWriteUnconfirmed(start.error)
-  const blocked = runBlocked || !enabledSources || start.isPending || unknown
-  const submit = () => {
+  const [readStatus, setReadStatus] = useState<'idle' | 'read' | 'error' | 'continued'>('idle')
+  const [reading, setReading] = useState(false)
+  const unknown = start.isError && notebookWriteUnconfirmed(start.error) && readStatus !== 'continued'
+  const blocked = runBlocked || !enabledSources || start.isPending || reading || unknown
+  const verify = async () => {
+    setReading(true)
+    const result = await reload()
+    setReading(false)
+    setReadStatus(result.isError ? 'error' : 'read')
+    return !result.isError && result.data?.session === null
+  }
+  const submit = async () => {
     if (blocked || composing.current) return
+    if (readStatus === 'continued' && !await verify()) return
+    setReadStatus('idle')
     start.mutate({ notebookId, goal: goal.trim() || state.suggested_goal, level })
   }
   return (
@@ -185,7 +221,7 @@ function StartScreen({ notebookId, enabledSources, state, runBlocked = false, in
           onKeyDown={(event) => {
             if (!shouldSubmitOnEnter(event, composing.current)) return
             event.preventDefault()
-            submit()
+            void submit()
           }} />
       </label>
       <fieldset className="mo-guided-levels" aria-label="目标程度">
@@ -205,11 +241,16 @@ function StartScreen({ notebookId, enabledSources, state, runBlocked = false, in
           {weak.length > 3 ? <span className="ui-tag" data-tip={weak.slice(3).map((item) => item.term.replaceAll('`', '')).join('、')}>+{weak.length - 3}</span> : null}
         </p>
       ) : null}
-      {unknown ? <ActionFeedback state="unknown" description="暂时无法确认是否已开始规划。"
-        action={<button type="button" className="ui-btn ui-btn--secondary" onClick={() => void reload()}>核对路线状态</button>} />
-        : start.isError ? <ActionFeedback state="submit-error" description={notebookErrorText(start.error, '无法开始，请重试。')} />
+      {unknown ? <ActionFeedback state="unknown" description={readStatus === 'error' ? '路线读取失败，目标已保留。'
+        : readStatus === 'read' ? '当前没有学习路线，仍无法确认前一次提交。' : '暂时无法确认是否已开始规划。'}
+        action={<div className="flex flex-wrap gap-2">
+          <button type="button" className="ui-btn ui-btn--secondary" disabled={reading} onClick={() => void verify()}>核对路线状态</button>
+          {readStatus === 'read' ? <button type="button" className="ui-btn ui-btn--secondary" disabled={reading} onClick={() => setReadStatus('continued')}>保留输入并继续</button> : null}
+        </div>} />
+        : readStatus === 'continued' ? <ActionFeedback state="unknown" description="前一次提交仍无法确认。可以编辑目标并重新规划。" />
+        : start.isError ? <ActionFeedback state="submit-error" description={guidedErrorText(start.error, '无法开始，请重试。')} />
           : start.isPending ? <ActionFeedback state="pending" title={BUSY_LABEL.plan} /> : null}
-      <button type="button" className="ui-btn ui-btn--primary mo-guided-cta" disabled={blocked} onClick={submit}>
+      <button type="button" className="ui-btn ui-btn--primary mo-guided-cta" disabled={blocked} onClick={() => void submit()}>
         {start.isPending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Flag aria-hidden="true" />}
         规划学习路线
       </button>
@@ -428,16 +469,13 @@ function CheckCard({
 }) {
   const check = session.check!
   const [draft, setDraft] = useState('')
-  const [submitted, setSubmitted] = useState<{ draft: string; feedback: number; asides: number; updatedAt: string; phase: GuidedSession['phase'] } | null>(null)
+  const [submitted, setSubmitted] = useState<{ draft: string; attempt: GuidedAttempt } | null>(null)
   const composing = useRef(false)
   const busy = Boolean(session.busy) || pending
   const open = session.phase === 'checking'
   const last = session.steps.length - 1 === session.current_step
   if (submitted && !session.busy) {
-    if (session.error && session.updated_at !== submitted.updatedAt) setSubmitted(null)
-    const hasReply = session.feedback.slice(submitted.feedback).some((item) => item.answer === submitted.draft.trim()) ||
-      session.asides.slice(submitted.asides).some((item) => item.question === submitted.draft.trim())
-    if (!session.error && (hasReply || session.phase !== submitted.phase)) {
+    if (guidedActionRecorded(submitted.attempt, session)) {
       if (draft === submitted.draft) setDraft('')
       setSubmitted(null)
     }
@@ -445,8 +483,7 @@ function CheckCard({
   const submit = async () => {
     const text = draft.trim()
     if (!text || busy || composing.current) return
-    const attempt = { draft, feedback: session.feedback.length, asides: session.asides.length, updatedAt: session.updated_at, phase: session.phase }
-    setSubmitted(attempt)
+    setSubmitted({ draft, attempt: { before: session, name: 'answer', text } })
     if (await act('answer', text) === 'rejected') setSubmitted(null)
   }
   // Feedback, hints and asides in the order they happened.

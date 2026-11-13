@@ -63,6 +63,29 @@ describe('isCompactCommand', () => {
 })
 
 describe('memory chips', () => {
+  it('leaves an unmatched proposal read without repeating confirmation', async () => {
+    const events = { compactions: [], memories: [mem({ status: 'proposed' })] }
+    const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new TypeError('offline')
+      return new Response(JSON.stringify(events), { headers: { 'Content-Type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', request)
+    function Reply() {
+      const layer = useConversationMemoryLayer('c1', messages, false)
+      return <article>本轮回答{layer.afterMessage(messages[1])}</article>
+    }
+    try {
+      render(<QueryClientProvider client={new QueryClient()}><Reply /></QueryClientProvider>)
+      fireEvent.click(await screen.findByRole('button', { name: '记住' }))
+      fireEvent.click(await screen.findByRole('button', { name: '核对记忆状态' }))
+      fireEvent.click(await screen.findByRole('button', { name: '按已读状态继续' }))
+      expect(screen.getByRole('status')).toHaveTextContent('仍无法确认')
+      expect(screen.getByRole('button', { name: '记住' })).toBeDisabled()
+      expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it.each([['proposed', '记住'], ['proposed', '不用'], ['active', /撤销/]] as const)('shows scoped failure for %s / %s', async (status, action) => {
     const events = { compactions: [], memories: [mem({ status })] }
     vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method === 'POST'

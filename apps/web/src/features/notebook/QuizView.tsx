@@ -30,6 +30,9 @@ export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
   const [progressRead, setProgressRead] = useState<'idle' | 'unmatched' | 'error'>('idle')
   const [masteryRead, setMasteryRead] = useState<'idle' | 'refreshed' | 'error'>('idle')
   const [pendingReset, setPendingReset] = useState(false)
+  const [localOnly, setLocalOnly] = useState(false)
+  const [unconfirmedConcepts, setUnconfirmedConcepts] = useState<string[]>([])
+  const [skippedMastery, setSkippedMastery] = useState(false)
   const notes = useNotebookNotes(note.notebook_id)
   const masteryQuery = useConceptMastery(note.notebook_id)
   const save = useSaveNoteProgress()
@@ -96,16 +99,20 @@ export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
   const visible = wrongOnly ? quiz.filter((item) => wrongIds.has(item.id)) : quiz
 
   const submit = (item: QuizItem, value: string) => {
-    if (blocked || revealed[item.id]) return
+    if (blocked || save.isError || revealed[item.id]) return
     const next = { ...answers, [item.id]: value }
     setAnswers(next)
     setRevealed((current) => ({ ...current, [item.id]: true }))
-    persist(next)
+    if (!localOnly) persist(next)
     // Quiz results feed the shared per-concept mastery (flashcards「再看看」, guided learning, weak-point weighting).
     const verdict = isCorrect(item, value)
     if (item.concept && verdict !== null && !revealed[item.id]) {
       const concept = conceptKey(item.concept)
-      setMasteryBaseline(masteryQuery.data ? masteryQuery.data.find((row) => row.concept_key === concept)?.attempts ?? 0 : null)
+      if (!masteryQuery.data || masteryQuery.isError || unconfirmedConcepts.includes(concept)) {
+        setSkippedMastery(true)
+        return
+      }
+      setMasteryBaseline(masteryQuery.data.find((row) => row.concept_key === concept)?.attempts ?? 0)
       setMasteryRead('idle')
       mastery.mutate({ notebookId: note.notebook_id, term: item.concept, status: verdict ? 'mastered' : 'review', source: 'quiz', note_id: note.id })
     }
@@ -129,13 +136,19 @@ export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
             size="sm"
             variant="ghost"
             disabled={blocked || save.isError}
-            onClick={() => persist({}, true)}
+            onClick={() => { if (localOnly) clearRound(); else persist({}, true) }}
           >
             <RotateCcw aria-hidden="true" />重做
           </Button>
         </div>
       </div>
       {writing ? <ActionFeedback state="pending" description="正在保存本次学习记录。" /> : null}
+      {localOnly ? <ActionFeedback state="unknown" title="前一次答题进度仍无法确认" description="本次练习继续保留在这里，后续答案仅用于本地练习。" /> : null}
+      {unconfirmedConcepts.length ? <ActionFeedback state="unknown" title="部分掌握记录仍无法确认" description="这些概念的记录暂停提交，其他题目可以继续作答。" /> : null}
+      {skippedMastery ? (
+        <ActionFeedback state="stale" title="部分作答仅有本地反馈" description="作答时缺少可用的掌握记录，或该概念的提交仍待核对。"
+          action={masteryQuery.isError ? <Button variant="outline" onClick={() => void masteryQuery.refetch()}>重新读取掌握记录</Button> : undefined} />
+      ) : null}
       {save.isError ? (
         <ActionFeedback state={progressUnknown ? 'unknown' : 'submit-error'}
           title={progressUnknown ? '答题进度待核对' : '答题进度未保存'}
@@ -143,7 +156,14 @@ export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
             : progressRead === 'unmatched' ? '当前保存的答案与本地进度不同，本地答案已保留。'
               : '本地答案已保留。'}
           action={progressUnknown
-            ? <Button type="button" variant="outline" disabled={notes.isFetching} onClick={() => void rereadProgress()}>核对答题进度</Button>
+            ? <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={notes.isFetching} onClick={() => void rereadProgress()}>核对答题进度</Button>
+                {progressRead === 'unmatched' ? <Button type="button" variant="outline" disabled={notes.isFetching} onClick={() => {
+                  setLocalOnly(true)
+                  setPendingReset(false)
+                  save.reset()
+                }}>保留本地答案并继续</Button> : null}
+              </div>
             : <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" onClick={() => persist(pendingReset ? {} : answers, pendingReset)}>重试保存进度</Button>
                 {pendingReset ? <Button type="button" variant="ghost" onClick={() => { setPendingReset(false); save.reset() }}>保留本轮答案</Button> : null}
@@ -156,7 +176,15 @@ export function QuizView({ note, chunks, onOpenRef }: QuizViewProps) {
           description={masteryRead === 'error' ? '读取掌握记录失败。'
             : masteryRead === 'refreshed' ? '已读取当前掌握记录，仍无法确认这次提交。' : '本地答题反馈仍可查看。'}
           action={masteryUnknown
-            ? <Button type="button" variant="outline" disabled={masteryQuery.isFetching} onClick={() => void rereadMastery()}>核对掌握记录</Button>
+            ? <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={masteryQuery.isFetching} onClick={() => void rereadMastery()}>核对掌握记录</Button>
+                {masteryRead === 'refreshed' ? <Button type="button" variant="outline" disabled={masteryQuery.isFetching} onClick={() => {
+                  const attempted = mastery.variables
+                  if (!attempted) return
+                  setUnconfirmedConcepts((items) => [...items, conceptKey(attempted.term)])
+                  mastery.reset()
+                }}>按已读状态继续</Button> : null}
+              </div>
             : <Button type="button" variant="outline" onClick={() => {
                 if (mastery.variables) mastery.mutate(mastery.variables)
               }}>重试保存掌握记录</Button>}
@@ -298,7 +326,7 @@ function QuizQuestion({
       {revealed ? (
         <div className="mo-quiz-explain">
           <p className="flex items-start gap-1.5 font-medium" role="status">
-            {verdict === true ? <Check className="size-4 text-[var(--mo-success)]" aria-hidden="true" /> : verdict === false ? <X className="size-4 text-[var(--mo-danger)]" aria-hidden="true" /> : null}
+            {verdict === true ? <Check className="size-4 shrink-0 text-m3-on-ok" aria-hidden="true" /> : verdict === false ? <X className="size-4 shrink-0 text-m3-error" aria-hidden="true" /> : null}
             {verdict === true ? '答对了' : verdict === false ? '答错了' : '参考答案'}：<span className="font-normal"><InlineCode text={answerText} /></span>
           </p>
           <NotebookMarkdown content={item.explanation} chunks={chunks} onSourceRef={onOpenRef} className="text-sm" />

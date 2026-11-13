@@ -40,7 +40,7 @@ export function useConversationMemoryLayer(conversationId: string, messages: Con
   })
   const updateMemory = (id: string, action: MemoryAction) => {
     const current = feedback[id]
-    if (chipAction.isPending || reading || current?.state === 'unknown' || current?.state === 'read-error') return
+    if (chipAction.isPending || reading || (current && current.state !== 'submit-error')) return
     setFeedback((previous) => ({ ...previous, [id]: { state: 'pending', action } }))
     chipAction.mutate({ id, action }, {
       onSuccess: () => clearFeedback(id),
@@ -65,7 +65,7 @@ export function useConversationMemoryLayer(conversationId: string, messages: Con
     )) {
       clearFeedback(id)
     } else {
-      setFeedback((all) => ({ ...all, [id]: { ...attempt, state: 'unknown' } }))
+      setFeedback((all) => ({ ...all, [id]: { ...attempt, state: attempt.state === 'continued' ? 'continued' : 'unmatched' } }))
     }
     setReading(null)
   }
@@ -102,6 +102,8 @@ export function useConversationMemoryLayer(conversationId: string, messages: Con
         feedback={feedback}
         onAction={updateMemory}
         onRead={(id) => void rereadMemory(id)}
+        onContinue={(id) => setFeedback((all) => all[id]?.state === 'unmatched'
+          ? { ...all, [id]: { ...all[id], state: 'continued' } } : all)}
       />
     ) : null
   }

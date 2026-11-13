@@ -48,44 +48,52 @@ export interface MemoryChipRowProps {
   feedback?: Record<string, MemoryActionFeedback>
   onAction: (id: string, action: MemoryAction) => void
   onRead?: (id: string) => void
+  onContinue?: (id: string) => void
 }
 
 export type MemoryAction = 'confirm' | 'reject' | 'revert' | 'restore'
 export type MemoryActionFeedback = {
-  state: 'pending' | 'submit-error' | 'unknown' | 'read-error'
+  state: 'pending' | 'submit-error' | 'unknown' | 'read-error' | 'unmatched' | 'continued'
   action: MemoryAction
 }
 
 const actionText: Record<MemoryAction, string> = { confirm: '保存记忆', reject: '拒绝记忆', revert: '撤销记忆', restore: '恢复记忆' }
 
 /** "已记住 · 撤销" chips after the reply that produced them; global proposals ask first. */
-export function MemoryChipRow({ items, busy, feedback, onAction, onRead }: MemoryChipRowProps) {
+export function MemoryChipRow({ items, busy, feedback, onAction, onRead, onContinue }: MemoryChipRowProps) {
   if (items.length === 0) return null
   return (
     <div className="mo-mem-chips" aria-label="本轮记忆">
       {items.map((item) => (
-        <MemoryChip key={item.id} item={item} busy={Boolean(busy)} feedback={feedback?.[item.id]} onAction={onAction} onRead={onRead} />
+        <MemoryChip key={item.id} item={item} busy={Boolean(busy)} feedback={feedback?.[item.id]} onAction={onAction} onRead={onRead} onContinue={onContinue} />
       ))}
     </div>
   )
 }
 
-function MemoryChip({ item, busy, feedback, onAction, onRead }: {
+function MemoryChip({ item, busy, feedback, onAction, onRead, onContinue }: {
   item: ConversationMemoryItem
   busy: boolean
   feedback?: MemoryActionFeedback
   onAction: MemoryChipRowProps['onAction']
   onRead?: MemoryChipRowProps['onRead']
+  onContinue?: MemoryChipRowProps['onContinue']
 }) {
-  const checking = feedback?.state === 'unknown' || feedback?.state === 'read-error'
+  const checking = feedback?.state === 'unknown' || feedback?.state === 'read-error' || feedback?.state === 'unmatched' || feedback?.state === 'continued'
   const disabled = busy || checking
   const notice = feedback ? (
-    <ActionFeedback className="mo-mem-feedback" state={feedback.state}
+    <ActionFeedback className="mo-mem-feedback" state={feedback.state === 'unmatched' || feedback.state === 'continued' ? 'unknown' : feedback.state}
       title={`${actionText[feedback.action]}${feedback.state === 'pending' ? '中'
         : feedback.state === 'submit-error' ? '失败'
           : feedback.state === 'read-error' ? '状态读取失败' : '结果待核对'}`}
-      description={feedback.state === 'submit-error' ? '可以在此重新选择操作。' : checking ? '请读取这条记忆的当前状态。' : undefined}
-      action={checking ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={() => onRead?.(item.id)}>核对记忆状态</button> : undefined}
+      description={feedback.state === 'submit-error' ? '可以在此重新选择操作。'
+        : feedback.state === 'continued' ? '前一次操作仍无法确认。这条记忆的操作暂时停用。'
+          : feedback.state === 'unmatched' ? '已读取这条记忆，仍无法确认前一次操作。'
+            : checking ? '请读取这条记忆的当前状态。' : undefined}
+      action={checking ? <div className="mo-mem-propose-actions">
+        <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={() => onRead?.(item.id)}>核对记忆状态</button>
+        {feedback.state === 'unmatched' ? <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={() => onContinue?.(item.id)}>按已读状态继续</button> : null}
+      </div> : undefined}
     />
   ) : null
   if (item.status === 'proposed') {

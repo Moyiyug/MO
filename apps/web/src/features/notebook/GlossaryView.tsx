@@ -36,6 +36,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
   const reset = useResetMastery()
   const [readResult, setReadResult] = useState<'idle' | 'unmatched' | 'error'>('idle')
   const [masteryBaseline, setMasteryBaseline] = useState<number | null>(null)
+  const [unconfirmedConcepts, setUnconfirmedConcepts] = useState<string[]>([])
   const mastery = useMemo(() => {
     const byKey = new Map((server.data ?? []).map((row) => [row.concept_key, row.status]))
     const out: Record<string, Mastery> = {}
@@ -50,8 +51,8 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
   const pending = record.isPending || reset.isPending
   const blocked = pending || unknown || !server.data
   const persist = async (item: GlossaryItem, value: Mastery) => {
-    if (blocked) return false
     const key = conceptKey(item.term)
+    if (blocked || unconfirmedConcepts.includes(key)) return false
     setMasteryBaseline(server.data?.find((row) => row.concept_key === key)?.attempts ?? 0)
     setReadResult('idle')
     reset.reset()
@@ -63,7 +64,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
     }
   }
   const resetAll = async () => {
-    if (blocked) return false
+    if (blocked || unconfirmedConcepts.length) return false
     setReadResult('idle')
     record.reset()
     try {
@@ -107,6 +108,7 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
         <Segmented
           ariaLabel="术语表视图"
           size="sm"
+          disabled={pending}
           value={mode}
           onChange={setMode}
           options={[
@@ -114,11 +116,11 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
             { value: 'list', label: '列表', icon: <List aria-hidden="true" /> },
           ]}
         />
-        <p className="mo-gloss-tally" aria-label="掌握情况">
+        {server.data ? <p className="mo-gloss-tally" aria-label="掌握情况">
           <span className="is-known">记住 {known}</span>
           <span className="is-again">再看看 {again}</span>
           <span>未标 {glossary.items.length - known - again}</span>
-        </p>
+        </p> : null}
       </div>
       {server.isLoading ? <ActionFeedback state="loading" title="正在读取掌握记录" /> : null}
       {server.isError && !unknown ? (
@@ -126,17 +128,26 @@ export function GlossaryView({ note, chunks, onOpenRef, onEvidence }: GlossaryVi
           action={<Button variant="outline" onClick={() => void server.refetch()}>重新读取</Button>} />
       ) : null}
       {pending ? <ActionFeedback state="pending" description="正在保存掌握记录。" /> : null}
+      {unconfirmedConcepts.length ? <ActionFeedback state="unknown" title="部分掌握记录仍无法确认" description="已读取当前掌握记录。可以继续复习，待核对概念的标记暂时停用。" /> : null}
       {failed.isError ? (
         <ActionFeedback state={unknown ? 'unknown' : 'submit-error'}
           title={unknown ? '掌握记录待核对' : reset.isError ? '未能重置掌握记录' : '掌握记录未保存'}
           description={readResult === 'error' ? '读取掌握记录失败。'
             : readResult === 'unmatched' ? '已读取当前掌握记录，仍无法确认这次提交。'
               : reset.isError ? '已记录的掌握情况仍可查看。' : '可以重新标记当前卡片。'}
-          action={unknown ? <Button variant="outline" disabled={server.isFetching} onClick={() => void reread()}>核对掌握记录</Button> : undefined}
+          action={unknown ? <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={server.isFetching} onClick={() => void reread()}>核对掌握记录</Button>
+            {readResult === 'unmatched' ? <Button variant="outline" disabled={server.isFetching} onClick={() => {
+              const terms = reset.isError ? reset.variables?.terms : record.variables ? [record.variables.term] : []
+              setUnconfirmedConcepts((previous) => [...previous, ...(terms ?? []).map(conceptKey)])
+              failed.reset()
+            }}>按已读状态继续</Button> : null}
+          </div> : undefined}
         />
       ) : null}
       {mode === 'cards' ? (
-        <FlashDeck autoReviewOnce={autoReview} items={glossary.items} mastery={mastery} blocked={blocked} pending={pending} onMark={persist} onReset={resetAll} chunks={chunks} onOpenRef={onOpenRef} />
+        <FlashDeck autoReviewOnce={autoReview} items={glossary.items} mastery={mastery} blocked={blocked}
+          unconfirmedConcepts={unconfirmedConcepts} pending={pending} onMark={persist} onReset={resetAll} chunks={chunks} onOpenRef={onOpenRef} />
       ) : (
         <GlossaryList items={glossary.items} mastery={mastery} chunks={chunks} onOpenRef={onOpenRef} />
       )}
@@ -158,6 +169,7 @@ function FlashDeck({
   items,
   mastery,
   blocked,
+  unconfirmedConcepts,
   pending,
   onMark,
   onReset,
@@ -169,6 +181,7 @@ function FlashDeck({
   items: GlossaryItem[]
   mastery: Record<string, Mastery>
   blocked: boolean
+  unconfirmedConcepts: string[]
   pending: boolean
   onMark: (item: GlossaryItem, value: Mastery) => Promise<boolean>
   onReset: () => Promise<boolean>
@@ -190,6 +203,7 @@ function FlashDeck({
   const again = items.filter((item) => mastery[item.id] === 'again')
   const done = index >= deck.length
   const card = done ? null : deck[index]
+  const markBlocked = blocked || Boolean(card && unconfirmedConcepts.includes(conceptKey(card.term)))
 
   useEffect(() => {
     deckRef.current?.focus({ preventScroll: true })
@@ -197,10 +211,10 @@ function FlashDeck({
   // Arriving from the guided-learning summary: start on the 再看看 cards once mastery has loaded.
   const againIds = again.map((item) => item.id).join(',')
   useEffect(() => {
-    if (!autoReview.current || !againIds) return
+    if (!autoReview.current || !againIds || pending) return
     autoReview.current = false
     setReview(againIds.split(','))
-  }, [againIds])
+  }, [againIds, pending])
 
   const go = (next: number) => {
     // Keep keys (Space / ← →) on the deck after clicking a button, so Space never re-presses 记住了.
@@ -238,7 +252,9 @@ function FlashDeck({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
     const onControl = target !== event.currentTarget && target.closest('button, a, input, summary')
-    if (event.key === 'ArrowRight') {
+    if (pending && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      event.preventDefault()
+    } else if (event.key === 'ArrowRight') {
       event.preventDefault()
       go(index + 1)
     } else if (event.key === 'ArrowLeft') {
@@ -262,17 +278,17 @@ function FlashDeck({
           label="卡片操作"
           className="mo-flash-menu"
           items={[
-            { key: 'shuffle', label: '洗牌', icon: <Shuffle aria-hidden="true" />, checked: isShuffled, title: '打乱顺序', onSelect: toggleShuffle },
+            { key: 'shuffle', label: '洗牌', icon: <Shuffle aria-hidden="true" />, checked: isShuffled, title: '打乱顺序', disabled: pending, onSelect: toggleShuffle },
             review
-              ? { key: 'all', label: '全部卡片', icon: <Undo2 aria-hidden="true" />, onSelect: restart }
-              : { key: 'again', label: `只看再看看${again.length ? `（${again.length}）` : ''}`, icon: <RotateCcw aria-hidden="true" />, disabled: again.length === 0, title: '只翻标了「再看看」的卡片', onSelect: () => startReview(again) },
+              ? { key: 'all', label: '全部卡片', icon: <Undo2 aria-hidden="true" />, disabled: pending, onSelect: restart }
+              : { key: 'again', label: `只看再看看${again.length ? `（${again.length}）` : ''}`, icon: <RotateCcw aria-hidden="true" />, disabled: pending || again.length === 0, title: '只翻标了「再看看」的卡片', onSelect: () => startReview(again) },
             {
               key: 'reset',
               label: '重置掌握记录',
               icon: <Eraser aria-hidden="true" />,
               danger: true,
               separatorBefore: true,
-              disabled: blocked || Object.keys(mastery).length === 0,
+              disabled: blocked || unconfirmedConcepts.length > 0 || Object.keys(mastery).length === 0,
               confirm: { text: '清除这份术语卡片的掌握记录？', confirmLabel: '重置' },
               onSelect: () => { void onReset().then((saved) => { if (saved) restart() }) },
             },
@@ -319,8 +335,8 @@ function FlashDeck({
             再看看 <b className="text-[var(--mo-warning)]">{deck.filter((item) => mastery[item.id] === 'again').length}</b> 张
           </p>
           <div className="flex flex-wrap justify-center gap-2">
-            <button type="button" className="ui-btn ui-btn--secondary" onClick={restart}>从头再来</button>
-            {unmastered.length ? <button type="button" className="ui-btn ui-btn--primary" onClick={() => startReview(unmastered)}>复习未记住（{unmastered.length}）</button> : null}
+            <button type="button" className="ui-btn ui-btn--secondary" disabled={pending} onClick={restart}>从头再来</button>
+            {unmastered.length ? <button type="button" className="ui-btn ui-btn--primary" disabled={pending} onClick={() => startReview(unmastered)}>复习未记住（{unmastered.length}）</button> : null}
           </div>
         </div>
       )}
@@ -329,10 +345,10 @@ function FlashDeck({
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon-md" aria-label="上一张" disabled={pending || index === 0} onClick={() => go(index - 1)}>
           <ChevronLeft aria-hidden="true" />
         </button>
-        <button type="button" className="ui-btn ui-btn--secondary mo-flash-again" disabled={!card || blocked} aria-pressed={card ? mastery[card.id] === 'again' : false} onClick={() => void mark('again')}>
+        <button type="button" className="ui-btn ui-btn--secondary mo-flash-again" disabled={!card || markBlocked} aria-pressed={card ? mastery[card.id] === 'again' : false} onClick={() => void mark('again')}>
           <RotateCcw aria-hidden="true" />再看看
         </button>
-        <button type="button" className="ui-btn ui-btn--primary mo-flash-known" disabled={!card || blocked} aria-pressed={card ? mastery[card.id] === 'known' : false} onClick={() => void mark('known')}>
+        <button type="button" className="ui-btn ui-btn--primary mo-flash-known" disabled={!card || markBlocked} aria-pressed={card ? mastery[card.id] === 'known' : false} onClick={() => void mark('known')}>
           <Check aria-hidden="true" />记住了
         </button>
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon-md" aria-label="下一张" disabled={pending || done} onClick={() => go(index + 1)}>
