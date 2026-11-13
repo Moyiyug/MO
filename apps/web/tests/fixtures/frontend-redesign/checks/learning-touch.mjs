@@ -19,7 +19,7 @@ export default async function learningTouch(page, { output }) {
   await panels.getByRole('button', { name: 'Studio', exact: true }).click()
   for (const item of notes) {
     await page.getByRole('button', { name: item.title, exact: false }).first().click()
-    const note = page.locator('.mo-nb-note-open')
+    const note = page.locator('.mo-nb-note-open:visible')
     await inspect(item.kind, note)
     if (item.kind === 'call_paths') {
       await note.getByRole('button', { name: '全屏查看流程图', exact: true }).click()

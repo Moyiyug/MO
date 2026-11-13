@@ -1,7 +1,7 @@
 // Synthetic learning and settings responses; no model, persistence, or remote memory is used.
 export async function installLearningFlows(page) {
   const state = page.__frontendAcceptance
-  const controls = { guidedAction: 503, guidedStart: 'lost', guidedRead: 200, settingsWrite: 409, settingsRead: 200, releaseSettings: null, masteryWrite: 503, progressWrite: 503, memoryWrite: 503 }
+  const controls = { guidedAction: 503, guidedStart: 'lost', guidedRead: 200, settingsWrite: 409, settingsRead: 200, releaseSettings: null, masteryWrite: 503, progressWrite: 503, releaseProgress: null, releaseMastery: null, memoryWrite: 503 }
   const long = '需要先固定评价范围和输入条件，再用可复查证据判断结果。'
   const guided = {
     suggested_goal: '读懂检索与验证', weak_concepts: [],
@@ -55,11 +55,17 @@ export async function installLearningFlows(page) {
     return json(route, guided)
   })
   await page.route('**/api/notebooks/fx-notebook/notes', route => json(route, notes))
-  await page.route('**/api/notebooks/fx-notebook/notes/*', route => { if (route.request().method() !== 'PATCH') return route.fallback(); record(route); return controls.progressWrite === 'lost' ? route.abort('connectionreset') : json(route, state.data.errors.unavailable.body, controls.progressWrite) })
-  await page.route('**/api/notebooks/fx-notebook/mastery', route => {
+  await page.route('**/api/notebooks/fx-notebook/notes/*', async route => {
+    if (route.request().method() !== 'PATCH') return route.fallback()
+    record(route)
+    if (controls.progressWrite === 'delayedLost') await new Promise(resolve => { controls.releaseProgress = resolve })
+    return ['lost', 'delayedLost'].includes(controls.progressWrite) ? route.abort('connectionreset') : json(route, state.data.errors.unavailable.body, controls.progressWrite)
+  })
+  await page.route('**/api/notebooks/fx-notebook/mastery', async route => {
     if (route.request().method() === 'GET') return json(route, [])
     record(route)
-    if (controls.masteryWrite === 'lost') return route.abort('connectionreset')
+    if (controls.masteryWrite === 'delayedLost') await new Promise(resolve => { controls.releaseMastery = resolve })
+    if (['lost', 'delayedLost'].includes(controls.masteryWrite)) return route.abort('connectionreset')
     return json(route, state.data.errors.unavailable.body, controls.masteryWrite)
   })
   await page.route('**/api/notebooks/fx-notebook/settings', async route => {

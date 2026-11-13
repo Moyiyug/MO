@@ -29,6 +29,10 @@ node apps/web/tests/fixtures/frontend-redesign/runChecks.mjs --playwright-packag
 
 开题补充检查：`proposal-entry --touch` 检查示例、原生深度单选、组合输入和切页后立即搜索；`proposal-map --touch` 检查独立概念列表、迟到答题归属和16/28正文；`proposal-touch --touch` 检查五阶段进度与契约的十个触控表面；`proposal-unknown` 检查保存/派生丢失回执后的只读核对。契约文字保存使旧检查失效，不增加发布版本；派生才创建冻结版本，夹具按实际服务链处理。
 
+整体复核补充：`guided-mode-drafts` 检查目标/答案和未知请求在学习方式往返后保留；`learning-remount-recovery` 检查返回Studio、重新打开测验/术语后的本地答案与未确认记录保护；`learning-pending-reentry` 将原请求延迟到再次打开后才中断，检查等待与未知状态连续保留；`proposal-advance-recovery` 分别检查正常推进与跳过的回执丢失、核对失败和成功。四项均为离线行为回归，预期写请求分别为7（含6次模式设置）、3、3、2；导航和只读核对不得增加业务写入。
+
+`glossary-guided-review` 从已有术语卡第2张、已翻面的位置返回Studio，再从学习总结开始仅含一张薄弱卡的新复习；应显示该卡正面，不能继承旧位置而显示已完成，预期写请求为0。学习笔记会在当前工作区保留；检查可见笔记请使用 `.mo-nb-note-open:visible` 并等待该表面出现，不能把隐藏的保留节点当成当前笔记。
+
 结果与截图保存到 `output/playwright/frontend-s2-s3/`；退出非 0 表示检查失败，页面异常或未配置读取也会使检查失败。可加 `--source-revision <受测提交>`，结果同时记录该版本与 UTC 时间；有未提交源文件时须另记录实际差异。逐项查看 `pageErrors`、`writes`、`unmatched`。流式模式切换样本允许两次被拦截的设置 PATCH，其他写请求必须符合该场景预期。代码复制检查截获传给剪贴板的文字，不读取系统剪贴板。
 
 ## 复跑

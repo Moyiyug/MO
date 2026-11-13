@@ -12,7 +12,7 @@ export default async function learningUnknownRecovery(page, { output }) {
   const panels = page.getByRole('group', { name: '工作区面板' })
   await panels.getByRole('button', { name: 'Studio', exact: true }).click()
   await page.getByRole('button', { name: notes[0].title, exact: false }).first().click()
-  const note = page.locator('.mo-nb-note-open')
+  const note = page.locator('.mo-nb-note-open:visible')
   await note.getByRole('radio').first().click()
   await note.getByRole('button', { name: '核对答题进度', exact: true }).click()
   await note.getByRole('button', { name: '保留本地答案并继续', exact: true }).click()

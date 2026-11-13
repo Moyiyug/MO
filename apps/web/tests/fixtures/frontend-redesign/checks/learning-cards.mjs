@@ -9,7 +9,7 @@ export default async function learningCards(page, { output }) {
   const results = []
   for (const item of notes) {
     await page.getByRole('button', { name: item.title, exact: false }).first().click()
-    const note = page.locator('.mo-nb-note-open')
+    const note = page.locator('.mo-nb-note-open:visible')
     if (item.kind === 'quiz') {
       await note.getByRole('radio').first().click()
       await note.getByRole('alert').first().waitFor()
