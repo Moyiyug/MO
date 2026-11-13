@@ -1,7 +1,7 @@
 /**
  * Reading-oriented hast transforms for model output ("结论先行，细节按需"):
  *
- * - citeGroups: citation chips inside a paragraph / list item move to its end as one compact group.
+ * - citeGroups: adjacent citation chips form a compact group in their original position.
  * - codeOnce:   an identifier is styled as inline code only on its first mention; repeats render plain.
  * - disclosure: keep the lead paragraph + up to 3 points visible; fold the rest behind 「展开详情」.
  *
@@ -26,7 +26,6 @@ export interface HRoot {
 
 export type DisclosureMode = 'answer' | 'document'
 
-const BLOCK = new Set(['p', 'ul', 'ol', 'pre', 'table', 'blockquote', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'details', 'figure'])
 const MAX_POINTS = 3
 
 export const isElement = (node: HNode | undefined, tag?: string): node is HElement =>
@@ -36,7 +35,7 @@ const tagOf = (node: HNode | undefined) => (node && node.type === 'element' ? (n
 
 const isWhitespace = (node: HNode) => node.type === 'text' && !(node as HText).value.trim()
 
-function isCite(node: HNode): node is HElement {
+function isCite(node: HNode): node is HElement & { tagName: 'a' } {
   return isElement(node, 'a') && String(node.properties?.href ?? '').startsWith('#cite-')
 }
 
@@ -59,59 +58,7 @@ function addClass(node: HElement, name: string) {
   node.properties = { ...node.properties, className: [...classes(node), name] }
 }
 
-/** Tidy the text left behind once chips are pulled out: no space before CJK punctuation, no doubled spaces. */
-function tidyText(children: HNode[]): HNode[] {
-  const merged: HNode[] = []
-  for (const child of children) {
-    const last = merged[merged.length - 1]
-    if (child.type === 'text' && last?.type === 'text') (last as HText).value += (child as HText).value
-    else merged.push(child.type === 'text' ? { ...(child as HText) } : child)
-  }
-  for (let i = 0; i < merged.length; i += 1) {
-    const node = merged[i]
-    if (node.type !== 'text') continue
-    const text = node as HText
-    text.value = text.value.replace(/[ \t]+(?=[，。；：！？、）)\],.;:!?])/g, '').replace(/[ \t]{2,}/g, ' ')
-  }
-  return merged
-}
-
-/** Move citation chips of one inline run to its end, deduplicated, wrapped in span.mo-cite-group. */
-function groupRun(container: HElement) {
-  const firstBlock = container.children.findIndex((child) => isElement(child) && BLOCK.has(child.tagName))
-  const end = firstBlock === -1 ? container.children.length : firstBlock
-  const inline = container.children.slice(0, end)
-  const cites: HElement[] = []
-  const seen = new Set<string>()
-  const kept: HNode[] = []
-  const SEP = /^[\s、，,;；]*$/
-  inline.forEach((child, i) => {
-    // separators between two chips ("[S1][S2]、[S3]") go away with the chips
-    if (child.type === 'text' && SEP.test((child as HText).value) && i > 0 && isCite(inline[i - 1]) && inline[i + 1] && isCite(inline[i + 1])) return
-    if (isCite(child)) {
-      const href = String(child.properties.href)
-      if (!seen.has(href)) {
-        seen.add(href)
-        cites.push(child)
-      }
-      return
-    }
-    kept.push(child)
-  })
-  if (!cites.length) return
-  const tidy = tidyText(kept)
-  const last = tidy[tidy.length - 1]
-  if (last?.type === 'text') (last as HText).value = (last as HText).value.replace(/\s+$/, '')
-  // AUDIT C2: show at most two chips; the rest fold behind a "···" chip and reveal on hover / keyboard focus
-  const MAX_SHOWN = 2
-  const shown: HNode[] = cites.map((cite, index) => {
-    if (index < MAX_SHOWN || cites.length === MAX_SHOWN + 1) return cite
-    addClass(cite, 'mo-cite-extra')
-    return cite
-  })
-  if (cites.length > MAX_SHOWN + 1) shown.splice(MAX_SHOWN, 0, el('span', 'mo-cite-more', [{ type: 'text', value: '···' }], { ariaHidden: 'true', title: `另有 ${cites.length - MAX_SHOWN} 处引用` }))
-  container.children = [...tidy, el('span', 'mo-cite-group', shown), ...container.children.slice(end)]
-}
+const CITE_SEPARATOR = /^[\s、，,]*$/
 
 const isCiteLike = (node: HNode): boolean => isCite(node) || (isElement(node, 'span') && classes(node).includes('mo-cite-group'))
 const INLINE_CODE_BLOCKS = new Set(['p', 'li', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote'])
@@ -153,11 +100,6 @@ export function citeAttach(tree: HRoot | HElement) {
           continue
         }
       }
-      if (prev && prev.type === 'element' && !BLOCK.has(tagOf(prev)) && !isCiteLike(prev)) {
-        out.pop()
-        out.push(el('span', 'mo-cite-attach', [prev, ...run]))
-        continue
-      }
       out.push(el('span', 'mo-cite-attach', run))
     }
     node.children = out
@@ -166,15 +108,26 @@ export function citeAttach(tree: HRoot | HElement) {
 }
 
 export function citeGroups(tree: HRoot | HElement) {
-  const walk = (node: HRoot | HElement) => {
-    for (const child of node.children) {
-      if (!isElement(child)) continue
-      if (child.tagName === 'pre' || child.tagName === 'code') continue
-      if (child.tagName === 'p' || child.tagName === 'li' || /^h[1-6]$/.test(child.tagName)) groupRun(child)
-      walk(child)
-    }
+  const children: HNode[] = []
+  let run: HElement[] = []
+  const flush = () => {
+    if (!run.length) return
+    children.push(el('span', 'mo-cite-group', run))
+    run = []
   }
-  walk(tree)
+  for (const [index, child] of tree.children.entries()) {
+    if (isCite(child)) {
+      if (!run.some((cite) => cite.properties.href === child.properties.href)) run.push(child)
+      continue
+    }
+    const next = tree.children[index + 1]
+    if (run.length && child.type === 'text' && CITE_SEPARATOR.test(child.value) && next && isCite(next)) continue
+    flush()
+    if (isElement(child) && child.tagName !== 'pre' && child.tagName !== 'code') citeGroups(child)
+    children.push(child)
+  }
+  flush()
+  tree.children = children
 }
 
 /** Inline code: highlight an identifier on its first mention only. */

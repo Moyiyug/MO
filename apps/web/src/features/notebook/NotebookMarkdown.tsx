@@ -14,14 +14,15 @@ export interface NotebookMarkdownProps {
   onSourceRef?: (ref: string) => void
   onEvidence?: (evidenceId: string) => void
   className?: string
-  /** 阅读优化：引用并到段尾、标识符只首次高亮；disclosure 折叠细节（见 SafeMarkdown）。默认开启。 */
+  pending?: boolean
+  /** 阅读优化：相邻引用就地成组、标识符只首次高亮；disclosure 折叠细节（见 SafeMarkdown）。默认开启。 */
   readable?: boolean | ReadableOptions
 }
 
 /** Markdown with [E##] ledger citations and [S#.#] notebook citations. Click opens the source. */
 const NO_EVIDENCE: string[] = []
 
-export function NotebookMarkdown({ content, evidenceIds = NO_EVIDENCE, chunks, onSourceRef, onEvidence, className, readable = true }: NotebookMarkdownProps) {
+export function NotebookMarkdown({ content, evidenceIds = NO_EVIDENCE, chunks, onSourceRef, onEvidence, className, readable = true, pending = false }: NotebookMarkdownProps) {
   const prepared = useMemo(() => {
     const ledger = buildAgentCitationMap(content, evidenceIds)
     const sources = linkSourceCitations(ledger.markdown, { titleByPrefix: chunks.titleByPrefix, deletedByPrefix: chunks.deletedByPrefix, pageByRef: chunks.pageByRef })
@@ -42,6 +43,7 @@ export function NotebookMarkdown({ content, evidenceIds = NO_EVIDENCE, chunks, o
         className={className}
         readable={readable}
         citationTitles={prepared.titles}
+        citationsPending={pending}
         onCitationClick={(href) => {
           const ref = prepared.refByHref[href]
           if (ref) {

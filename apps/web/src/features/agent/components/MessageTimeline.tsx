@@ -38,6 +38,7 @@ export interface MessageTimelineProps {
   onEvidenceClick?: (evidenceId: string) => void
   /** Notebook mode: render assistant markdown (S/E citations open the source on click). */
   renderAssistantMarkdown?: (message: ConversationMessage) => ReactNode
+  renderAssistantDraft?: (content: string) => ReactNode
   onSaveNote?: (message: ConversationMessage) => void
   savedMessageIds?: Set<string>
   onChooseTask?: (choice: AgentToolChoice) => void
@@ -581,6 +582,7 @@ export function MessageTimeline({
   handoffRetrying = false,
   onEvidenceClick,
   renderAssistantMarkdown,
+  renderAssistantDraft,
   onSaveNote,
   savedMessageIds,
   onChooseTask,
@@ -670,7 +672,7 @@ export function MessageTimeline({
                 }
               />
             ) : (
-              <AssistantStream content={item.content} />
+              <AssistantStream content={item.content} renderMarkdown={renderAssistantDraft} />
             )}
             {item.kind === 'message' ? afterMessage?.(item.message) : null}
           </li>

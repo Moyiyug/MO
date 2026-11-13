@@ -280,15 +280,7 @@
   .mo-agent-processing.is-compact { padding: 6px 0 4px; }
   .mo-thinking { gap: 12px; min-height: 32px; }
   .mo-thinking-mark { color: var(--ui-brand); filter: drop-shadow(0 2px 6px rgba(47,79,208,.18)); }
-  .mo-stream-foot { display: flex; align-items: center; height: 30px; margin-top: 6px; animation: ui-fade-in 400ms var(--ui-ease-out) 200ms backwards; }
   .mo-processing-skel { max-width: 34rem; }
-  .mo-stream-prose > * { animation: ui-rise-in 220ms var(--ui-ease-out) backwards; }
-  .mo-stream-prose > :last-child:not(ul):not(ol):not(pre)::after,
-  .mo-stream-prose > ul:last-child > li:last-child::after,
-  .mo-stream-prose > ol:last-child > li:last-child::after {
-    content: ""; display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; border-radius: 1px; vertical-align: -0.15em;
-    background: var(--ui-brand); animation: ui-blink 1s steps(1) infinite;
-  }
 
   .mo-msg-prose mark { background: var(--ui-warning-bg); color: var(--ui-warning); }
 
@@ -459,7 +451,6 @@
   .mo-studio-tile.is-generating .mo-studio-sweep::before, .mo-studio-list li.is-generating::after { animation: none; opacity: .5; transform: none; }
   .mo-studio-list-icon > *, .mo-studio-tile-icon, .mo-studio-list .mo-studio-row b, .mo-studio-list .mo-studio-row small { animation: none !important; }
   .mo-studio-tile:hover, .mo-nb-followups button:hover { transform: none; }
-  .mo-stream-prose > :last-child::after { animation: none; }
 }
 
 /* C2 citations — unlayered on purpose: reading.css is unlayered, so these must be too (same selectors, later file wins). */
@@ -478,13 +469,6 @@
 }
 .mo-read .mo-cite-group .mo-cite a:hover, .mo-read .mo-cite-group .mo-cite a:focus-visible,
 .mo-msg-prose:not(.mo-read) .mo-cite a:hover, .mo-note-body .mo-cite a:hover, .mo-nb-md .mo-cite a:hover { background: var(--ui-brand); color: #fff !important; }
-.mo-read .mo-cite-group .mo-cite-extra { display: none; }
-.mo-read .mo-cite-group:hover .mo-cite-extra, .mo-read .mo-cite-group:focus-within .mo-cite-extra { display: inline-flex; animation: ui-fade-in 140ms var(--ui-ease-out) backwards; }
-.mo-cite-more {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 18px; padding: 0 4px; border-radius: 6px;
-  background: rgba(27,34,51,.07); color: var(--ui-ink-3); font: 600 0.75rem/1 var(--mo-font-sans); letter-spacing: 1px; cursor: default;
-}
-.mo-read .mo-cite-group:hover .mo-cite-more, .mo-read .mo-cite-group:focus-within .mo-cite-more { display: none; }
 .mo-agent-message-assistant .mo-read { max-width: none; }
 /* index.css paints chat cites with a layered `!important`; only a layered `!important` declared later can win over it */
 @layer components {

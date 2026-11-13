@@ -7,6 +7,7 @@ import { conversationKeys } from '@/api/conversations'
 import { useConversationStream } from '@/features/agent/stream/useConversationStream'
 import {
   MESSAGE_LIST_QUERY_CONSTRAINTS,
+  type Conversation,
   type ConversationEvent,
   type ConversationMessage,
   type MessagePage,
@@ -314,6 +315,9 @@ describe('useConversationStream', () => {
 
   it('uses the completed message sequence to reconcile and merge beyond 200 immediately', async () => {
     const queryClient = makeQueryClient()
+    queryClient.setQueryData<Pick<Conversation, 'last_message_seq'>>(conversationKeys.detail('conversation /?#'), {
+      last_message_seq: 200,
+    })
     const timelineKey = [
       ...conversationKeys.messages('conversation /?#'),
       'timeline',
@@ -363,12 +367,36 @@ describe('useConversationStream', () => {
       `/api/conversations/conversation%20%2F%3F%23/messages?limit=${maxLimit}&cursor=200`,
     )
     expect(result.current.draftByTurn['turn-final']).toBeUndefined()
+    expect(result.current.completedMessageId).toBe('completed-201')
     const timeline = queryClient.getQueryData<{
       pages: MessagePage[]
     }>(timelineKey)
     expect(timeline?.pages.flatMap((item) => item.items)).toContainEqual(
       expect.objectContaining({ id: 'completed-201', seq: 201 }),
     )
+  })
+
+  it('does not announce completed replies from the initial history replay', async () => {
+    const queryClient = makeQueryClient()
+    queryClient.setQueryData<Pick<Conversation, 'last_message_seq'>>(conversationKeys.detail('conversation /?#'), {
+      last_message_seq: 4,
+    })
+    queryClient.setQueryData(
+      conversationKeys.messageList('conversation /?#'),
+      page([assistantMessage(4)], null),
+    )
+    const { result } = renderHook(() => useConversationStream('conversation /?#'), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    act(() => {
+      const source = MockEventSource.instances[0]!
+      source.emit('assistant.delta', event(2, 'assistant.delta', { turn_id: 'turn-4', delta: 'historical reply' }))
+      source.emit('assistant.completed', event(3, 'assistant.completed', { message_id: 'message-4' }))
+    })
+    await flushPromises()
+    expect(result.current.draftByTurn).toEqual({})
+    expect(result.current.completedMessageId).toBeUndefined()
   })
 
   it('scans from offset zero when cached message pages are discontinuous', async () => {

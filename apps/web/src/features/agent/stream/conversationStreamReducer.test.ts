@@ -136,12 +136,27 @@ describe('conversationStreamReducer', () => {
 
     expect(completed.lastSeq).toBe(2)
     expect(completed.draftByTurn['turn-1']).toBe('Persist me')
+    expect(completed.completedMessageId).toBeUndefined()
 
     const reconciled = conversationStreamReducer(completed, {
       type: 'assistant.reconciled',
       turnId: 'turn-1',
+      completedMessageId: 'message-1',
     })
     expect(reconciled.draftByTurn).toEqual({})
+    expect(reconciled.completedMessageId).toBe('message-1')
+
+    const failed = conversationStreamReducer(completed, {
+      type: 'event.received',
+      event: event(3, 'turn.failed', { turn_id: 'turn-1' }),
+    })
+    const reconciledAfterFailure = conversationStreamReducer(failed, {
+      type: 'assistant.reconciled',
+      turnId: 'turn-1',
+      completedMessageId: 'message-1',
+    })
+    expect(reconciledAfterFailure.draftByTurn).toEqual({})
+    expect(reconciledAfterFailure.completedMessageId).toBeUndefined()
   })
 
   it('projects the latest tool event by tool call', () => {

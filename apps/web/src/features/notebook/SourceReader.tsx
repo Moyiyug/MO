@@ -1,5 +1,5 @@
 import { ArrowLeft, Code2, MessageSquareText } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { useNotebookSource, useRepoTree, useSourceFile } from '@/api/notebooks'
 import { Skeleton } from '@/components/ui/loading'
@@ -18,10 +18,16 @@ export interface SourceReaderProps {
   target: SourcePreviewTarget
   chunks: ChunkIndex
   onAsk: (question: string) => void
+  returnToOrigin?: { label: string; onReturn: () => void }
 }
 
 /** NotebookLM-style in-place reading view: source guide + excerpts, or the cited file with highlighted lines. */
-export function SourceReader({ notebookId, target, onAsk }: SourceReaderProps) {
+export function SourceReader({ notebookId, target, onAsk, returnToOrigin }: SourceReaderProps) {
+  const back = useRef<HTMLButtonElement>(null)
+  const returnLabel = returnToOrigin?.label
+  useLayoutEffect(() => {
+    if (returnLabel) back.current?.focus({ preventScroll: true })
+  }, [returnLabel, target])
   const close = useAgentUiStore((state) => state.closeSourcePreview)
   const detail = useNotebookSource(notebookId, target.sourceId)
   const isRepo = detail.data?.kind === 'repo'
@@ -40,15 +46,23 @@ export function SourceReader({ notebookId, target, onAsk }: SourceReaderProps) {
   return (
     <section aria-label="来源阅读" className="mo-nb-col mo-nb-sources mo-nb-reader">
       <header className="mo-nb-col-head">
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label="返回来源列表" onClick={close}>
+        <button
+          ref={back}
+          type="button"
+          className={returnToOrigin ? 'ui-btn ui-btn--ghost shrink-0' : 'ui-btn ui-btn--ghost ui-btn--icon'}
+          aria-label={returnToOrigin?.label ?? '返回来源列表'}
+          onClick={returnToOrigin?.onReturn ?? close}
+        >
           <ArrowLeft aria-hidden="true" />
+          {returnToOrigin?.label}
         </button>
         <h2 className="truncate" title={detail.data?.title}>{detail.data?.title ?? '来源'}</h2>
       </header>
       {detail.isLoading ? <div className="p-4" role="status" aria-label="正在打开来源"><Skeleton shape="doc" /></div> : null}
       {detail.isError ? <p className="px-4 py-6 text-sm text-[var(--mo-danger)]" role="alert">来源暂时无法打开。</p> : null}
       {detail.data ? (
-        <div className="mo-nb-col-body">
+        <div className="mo-nb-col-body" tabIndex={0}>
+          {target.highlightRef && !highlighted ? <p className="m3-source-citation-unavailable" role="status">暂时无法定位引用 {target.highlightRef}。</p> : null}
           <div className="mo-nb-guide-card">
             <p className="mo-nb-guide-kicker">
               <SourceKindIcon kind={detail.data.kind} className="size-3.5" />
@@ -103,11 +117,19 @@ export function SourceReader({ notebookId, target, onAsk }: SourceReaderProps) {
   )
 }
 
+function centerInReader(target: HTMLElement | null) {
+  const reader = target?.closest<HTMLElement>('.mo-nb-col-body')
+  if (!reader || !target) return
+  const targetBox = target.getBoundingClientRect()
+  const readerBox = reader.getBoundingClientRect()
+  reader.scrollTop += targetBox.top - readerBox.top - Math.max(0, (reader.clientHeight - targetBox.height) / 2)
+}
+
 function ExcerptList({ chunks, highlightRef, code = false }: { chunks: NotebookSourceChunk[]; highlightRef: string | null; code?: boolean }) {
   const active = useRef<HTMLLIElement>(null)
-  useEffect(() => {
-    active.current?.scrollIntoView({ block: 'center' })
-  }, [highlightRef])
+  useLayoutEffect(() => {
+    centerInReader(active.current)
+  }, [chunks, highlightRef])
   return (
     <ol className="mo-nb-excerpts">
       {chunks.map((chunk) => {
@@ -133,8 +155,8 @@ function FileView({ notebookId, sourceId, path, chunk }: { notebookId: string; s
   const first = useRef<HTMLDivElement>(null)
   const start = Number(chunk.meta?.start_line ?? 0)
   const end = Number(chunk.meta?.end_line ?? start)
-  useEffect(() => {
-    first.current?.scrollIntoView({ block: 'center' })
+  useLayoutEffect(() => {
+    centerInReader(first.current)
   }, [file.data, start])
   if (file.isLoading) return <p className="mo-nb-muted px-4 py-4" role="status">正在读取 {path}…</p>
   if (!file.data) {
@@ -152,12 +174,12 @@ function FileView({ notebookId, sourceId, path, chunk }: { notebookId: string; s
         {!file.data.complete ? <em>仅包含已读取的部分</em> : null}
       </p>
       {lo > 0 ? <button type="button" className="mo-nb-file-more" onClick={() => setFull(true)}>显示前面 {lo} 行</button> : null}
-      <div className="mo-nb-file-code" role="region" aria-label="代码">
+      <div className="mo-nb-file-code" role="region" aria-label="代码" tabIndex={0}>
         {rows.slice(lo, hi).map((line, offset) => {
           const number = base + lo + offset
           const on = number >= start && number <= end
           return (
-            <div key={number} ref={number === start ? first : undefined} className={on ? 'is-hl' : ''}>
+            <div key={number} ref={number === start ? first : undefined} className={on ? 'is-hl' : ''} aria-current={number === start ? 'true' : undefined}>
               <span className="mo-nb-ln">{number}</span>
               <code>{line || ' '}</code>
             </div>

@@ -54,6 +54,21 @@ describe('notebook text helpers', () => {
 })
 
 describe('source citations', () => {
+  it('uses the same answer presentation during streaming and keeps verification outside the live text', () => {
+    const content = '## 小节\n\n一段 **说明** [S1.2]。\n\n- `word`\n- 再提 `word`'
+    const { container } = render(
+      <>
+        <NotebookMarkdown content={content} chunks={chunks} pending />
+        <NotebookMarkdown content={content} chunks={chunks} onSourceRef={vi.fn()} />
+      </>,
+    )
+    const [pending, final] = container.querySelectorAll('.m3-reading')
+    expect(pending.querySelector('a[href^="#cite-"]')).toBeNull()
+    expect(pending.querySelector('.mo-cite')).toHaveTextContent('S1.2')
+    expect(final.querySelector('.mo-cite a')).toHaveTextContent('S1.2')
+    expect(pending.querySelector('ul')?.outerHTML).toBe(final.querySelector('ul')?.outerHTML)
+  })
+
   it('expands citation lists and links only known sources', () => {
     const out = linkSourceCitations('见 [S1.2, S1.3] 与 [S9.1]', { titleByPrefix: { S1: 'repo' } })
     expect(out.markdown).toContain('[S1.2](#cite-src-S1.2)')
@@ -72,6 +87,16 @@ describe('source citations', () => {
     expect(document.querySelector('.mo-cite-preview')).toBeNull()
     await userEvent.click(badge)
     expect(onSourceRef).toHaveBeenCalledWith('S1.2')
+  })
+
+  it('keeps the original citation anchor focused across workspace rerenders', () => {
+    const content = '前向入口在 DetectionModel.forward [S1.2]。'
+    const view = render(<NotebookMarkdown content={content} chunks={chunks} onSourceRef={vi.fn()} />)
+    const anchor = screen.getByRole('link', { name: /S1\.2/ })
+    anchor.focus()
+    view.rerender(<NotebookMarkdown content={content} chunks={{ ...chunks }} onSourceRef={vi.fn()} />)
+    expect(screen.getByRole('link', { name: /S1\.2/ })).toBe(anchor)
+    expect(anchor).toHaveFocus()
   })
 })
 

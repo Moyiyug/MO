@@ -48,7 +48,8 @@ import { maskTaskIds, notebookTitle } from './notebookText'
 import { SourcesPanel } from './SourcesPanel'
 import { StudioPanel, type ResearchAction } from './StudioPanel'
 import { useChunkIndex } from './useChunkIndex'
-import { activateWorkspacePanel, closeWorkspacePanel, initialWorkspaceSelection, resolveWorkspaceLayout, WORKSPACE_GAP, WORKSPACE_RAIL_WIDTH } from './workspaceLayout'
+import { useChatFollow } from './useChatFollow'
+import { activateWorkspacePanel, closeWorkspacePanel, initialWorkspaceSelection, resolveWorkspaceLayout, WORKSPACE_GAP, WORKSPACE_RAIL_WIDTH, type WorkspaceSelection } from './workspaceLayout'
 import { useProposal } from '@/api/proposals'
 import { ProposalPanel } from '@/features/proposal/ProposalPanel'
 import { ProposalStageRail } from '@/features/proposal/ProposalStageRail'
@@ -61,12 +62,34 @@ const ANSWER_READABLE = true
 
 type SkillId = 'report-critic' | 'literature-scout' | 'task-workflow' | 'notebook-qa'
 
+interface CitationOrigin {
+  panel: 'main' | 'right'
+  selection: WorkspaceSelection
+  trigger: HTMLElement
+  scroll: HTMLElement | null
+  top: number
+  width: number
+  offset: number
+}
+
+// offsetTop uses layout coordinates, even while a reopened message is animating.
+function layoutTop(node: HTMLElement): number {
+  let top = 0
+  for (let current: HTMLElement | null = node; current; ) {
+    top += current.offsetTop
+    const parent: Element | null = current.offsetParent
+    current = parent instanceof HTMLElement ? parent : null
+  }
+  return top
+}
+
 export interface NotebookLayoutProps {
   conversationId: string
   conversation: Conversation
   destination?: ConversationDestination
   messages: ConversationMessage[]
   streamConnection: string
+  completedReplyId?: string
   archived: boolean
   activeTurn: boolean
   evidenceTaskIds: Record<string, string>
@@ -83,6 +106,7 @@ export function NotebookLayout({
   destination = conversationDestination(conversation.kind),
   messages,
   streamConnection,
+  completedReplyId,
   archived,
   activeTurn,
   evidenceTaskIds,
@@ -109,6 +133,7 @@ export function NotebookLayout({
     patchSettings.mutate({ guided: on, expected_revision: settings.data.revision })
   }
   const openSourcePreview = useAgentUiStore((state) => state.openSourcePreview)
+  const closeSourcePreview = useAgentUiStore((state) => state.closeSourcePreview)
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
   const openDiscover = useAgentUiStore((state) => state.openDiscover)
   const [selection, setSelection] = useState(initialWorkspaceSelection)
@@ -116,8 +141,9 @@ export function NotebookLayout({
   const gridRef = useRef<HTMLDivElement>(null)
   const panelButtons = useRef<Partial<Record<WorkspacePanel, HTMLButtonElement | null>>>({})
   const returnToChat = useRef<HTMLElement | null>(null)
+  const [citationOrigin, setCitationOrigin] = useState<CitationOrigin | null>(null)
+  const restoreCitation = useRef<CitationOrigin | null>(null)
   const resizeFocus = useRef<WorkspacePanel | null>(null)
-  const scroller = useRef<HTMLDivElement>(null)
   const [space, setSpace] = useState({ viewport: 0, available: 0 })
   useLayoutEffect(() => {
     const grid = gridRef.current
@@ -224,6 +250,32 @@ export function NotebookLayout({
     returnToChat.current = null
     if (trigger?.isConnected) trigger.focus({ preventScroll: true })
   }, [mainVisible, selection.active])
+
+  const { scroller, following, onScroll, jumpToLatest } = useChatFollow(!guidedOn && mainVisible)
+  useLayoutEffect(() => {
+    const origin = restoreCitation.current
+    if (!origin || readerOpen || selection.active !== origin.panel) return
+    restoreCitation.current = null
+    const { scroll, trigger, offset, top, width } = origin
+    if (trigger.isConnected) {
+      if (scroll?.isConnected) {
+        scroll.scrollTop = scroll.clientWidth === width
+          ? top
+          : layoutTop(trigger) - layoutTop(scroll) - offset
+      }
+      trigger.focus({ preventScroll: true })
+    } else {
+      panelButtons.current[origin.panel]?.focus({ preventScroll: true })
+    }
+  }, [readerOpen, selection.active])
+
+  const returnFromSource = () => {
+    if (!citationOrigin) return
+    restoreCitation.current = citationOrigin
+    setCitationOrigin(null)
+    closeSourcePreview()
+    setSelection(activateWorkspacePanel(citationOrigin.selection, citationOrigin.panel))
+  }
   const proposal = useProposal(conversationId, isProposal, isProposal && activeTurn)
   const proposalAction = useProposalAction(conversationId)
   const [viewingStage, setViewingStage] = useState<ProposalStage | null>(null)
@@ -283,10 +335,24 @@ export function NotebookLayout({
       const chunk = chunks.byRef[ref]
       const sourceId = chunk?.sourceId ?? chunks.sourceIdByPrefix[ref.split('.')[0]]
       if (!sourceId) return
-      showSideFromMain('left')
-      openSourcePreview({ notebookId: conversationId, sourceId, highlightRef: chunk ? ref : null })
+      const trigger = document.activeElement
+      const panel = trigger?.closest<HTMLElement>('[data-workspace-panel]')?.dataset.workspacePanel
+      if (trigger instanceof HTMLElement && (panel === 'main' || panel === 'right')) {
+        const scroll = trigger.closest<HTMLElement>('.mo-nb-chat-scroll, .mo-guided-main, .mo-guided-start, .mo-guided-preview, .mo-guided-summary, .mo-nb-col-body')
+        setCitationOrigin({
+          panel, selection, trigger, scroll,
+          top: scroll?.scrollTop ?? 0,
+          width: scroll?.clientWidth ?? 0,
+          offset: scroll ? layoutTop(trigger) - layoutTop(scroll) - scroll.scrollTop : 0,
+        })
+        panelButtons.current.left?.focus({ preventScroll: true })
+      } else {
+        setCitationOrigin(null)
+      }
+      showPanel('left')
+      openSourcePreview({ notebookId: conversationId, sourceId, highlightRef: ref.includes('.') ? ref : null })
     },
-    [chunks, conversationId, openSourcePreview, showSideFromMain],
+    [chunks, conversationId, openSourcePreview, selection, showPanel],
   )
 
   const taskSources = enabled.filter((source) => source.task_id)
@@ -315,34 +381,6 @@ export function NotebookLayout({
 
   const onSaveNote = (message: ConversationMessage) =>
     createNote.mutate({ notebookId: conversationId, payload: { source_message_id: message.id } })
-
-  // auto-scroll: stick to bottom while the user is near it
-  const [atBottom, setAtBottom] = useState(true)
-  const lastSeq = messages[messages.length - 1]?.seq ?? 0
-  useEffect(() => {
-    const node = scroller.current
-    if (node && mainVisible && atBottom) node.scrollTop = node.scrollHeight
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastSeq, activeTurn, mainVisible])
-  useEffect(() => {
-    const node = scroller.current
-    if (node) node.scrollTop = node.scrollHeight
-  }, [conversationId])
-  // Cards that appear without a new message (approval, tool rows, choice card) still pin the view.
-  const atBottomRef = useRef(true)
-  useEffect(() => {
-    atBottomRef.current = atBottom
-  }, [atBottom])
-  useEffect(() => {
-    const node = scroller.current
-    const content = node?.firstElementChild
-    if (!node || !content || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      if (atBottomRef.current && node.clientHeight > 0) node.scrollTop = node.scrollHeight
-    })
-    observer.observe(content)
-    return () => observer.disconnect()
-  }, [conversationId])
 
   const title = notebookTitle(conversation.title, titleById)
   const hasMessages = messages.length > 0
@@ -379,6 +417,9 @@ export function NotebookLayout({
 
   return (
     <div className="mo-nb-page">
+      <div className="sr-only" role="status" aria-label="回复进度">
+        {completedReplyId ? <span key={completedReplyId}>回复已完成。</span> : null}
+      </div>
       <HeaderPortal fallbackClassName="mo-nb-head-fallback">
         <NotebookHeader
           notebookId={conversationId}
@@ -444,6 +485,10 @@ export function NotebookLayout({
               chunks={chunks}
               onAsk={(question) => void send(question)}
               onCollapse={() => closePanel('left')}
+              returnToOrigin={citationOrigin ? {
+                label: citationOrigin.panel === 'right' ? '返回Studio' : guidedOn ? '返回引导学习' : '返回对话',
+                onReturn: returnFromSource,
+              } : undefined}
             />
           ),
           main: guidedOn ? (
@@ -489,10 +534,7 @@ export function NotebookLayout({
                 <ChatMenu onOpenSettings={openSettings} onCompact={onCompact} />
               </div>
             </header>
-            <div ref={scroller} className="mo-nb-chat-scroll" onScroll={(event) => {
-              const node = event.currentTarget
-              if (node.clientHeight > 0) setAtBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 120)
-            }}>
+            <div ref={scroller} className="mo-nb-chat-scroll" onScroll={onScroll} tabIndex={0}>
               <div className="mo-nb-thread">
               {timeline({
                 emptyState,
@@ -506,6 +548,9 @@ export function NotebookLayout({
                     className="mo-msg-prose"
                     readable={ANSWER_READABLE}
                   />
+                ),
+                renderAssistantDraft: (content) => (
+                  <NotebookMarkdown content={content} chunks={chunks} className="mo-msg-prose" pending />
                 ),
                 onSaveNote,
                 savedMessageIds,
@@ -527,8 +572,8 @@ export function NotebookLayout({
               <div className="h-6" />
               </div>
             </div>
-            {!atBottom ? (
-              <button type="button" className="mo-nb-jump" onClick={() => { const node = scroller.current; if (node) node.scrollTop = node.scrollHeight }}>
+            {!following ? (
+              <button type="button" className="mo-nb-jump" onClick={jumpToLatest}>
                 <ArrowDown className="size-3.5" aria-hidden="true" />回到最新
               </button>
             ) : null}

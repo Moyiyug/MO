@@ -1,25 +1,19 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
 
 import { SafeMarkdown } from '../SafeMarkdown'
 
 const cite = (ref: string) => `[${ref}](#cite-src-${ref})`
 
 describe('readable markdown', () => {
-  it('groups citation chips at the end of the paragraph, dropping separators', () => {
+  it('keeps each citation run beside the text it supports', () => {
     const { container } = render(
-      <SafeMarkdown readable markdown={`插入先查表 ${cite('S1.2')}，再分配层级 ${cite('S1.3')}、${cite('S1.4')}。`} />,
+      <SafeMarkdown readable markdown={`插入先查表。${cite('S1.2')}再分配层级。${cite('S1.3')}、${cite('S1.4')}最后返回。${cite('S1.2')}`} />,
     )
     const p = container.querySelector('p')!
-    const group = p.querySelector('.mo-cite-group')!
-    expect(group.querySelectorAll('a')).toHaveLength(3)
-    // glued to the last character so the chips never wrap onto their own line
-    const attach = p.lastElementChild!
-    expect(attach).toHaveClass('mo-cite-attach')
-    expect(attach.firstChild?.textContent).toBe('。')
-    expect(attach.lastElementChild).toBe(group)
-    expect(p.textContent).toContain('插入先查表，再分配层级。')
-    expect(p.textContent).not.toContain('、')
+    expect(p.textContent).toBe('插入先查表。S1.2再分配层级。S1.3S1.4最后返回。S1.2')
+    expect([...p.querySelectorAll('.mo-cite-group')].map((group) => group.textContent)).toEqual(['S1.2', 'S1.3S1.4', 'S1.2'])
   })
 
   it('highlights an identifier only on first mention, and at most one per paragraph', () => {
@@ -28,12 +22,19 @@ describe('readable markdown', () => {
     expect(codes.map((c) => c.className)).toEqual(['mo-icode', 'mo-code-repeat', 'mo-code-repeat', 'mo-icode', 'mo-code-repeat'])
   })
 
-  it('folds citations beyond two behind a ··· chip', () => {
-    const { container } = render(<SafeMarkdown readable markdown={'结论。[1](#cite-1)[2](#cite-2)[3](#cite-3)[4](#cite-4)'} />)
-    const group = container.querySelector('.mo-cite-group')!
-    expect(group.querySelectorAll('a')).toHaveLength(4)
-    expect(group.querySelectorAll('.mo-cite-extra')).toHaveLength(2)
-    expect(group.querySelector('.mo-cite-more')).toHaveTextContent('···')
+  it('opens and closes the extra citations from the keyboard', async () => {
+    const onCitationClick = vi.fn()
+    render(<SafeMarkdown readable onCitationClick={onCitationClick} markdown={'结论。[1](#cite-1)[2](#cite-2)[3](#cite-3)[4](#cite-4)'} />)
+    expect(screen.queryByRole('link', { name: '3' })).toBeNull()
+    const more = screen.getByRole('button', { name: '另 2 处' })
+    more.focus()
+    const user = userEvent.setup()
+    await user.keyboard('{Enter}{Tab}{Tab}{Enter}')
+    expect(onCitationClick.mock.calls[0]?.[0]).toBe('#cite-4')
+    expect(more).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard('{Escape}')
+    expect(more).toHaveFocus()
+    expect(screen.queryByRole('link', { name: '4' })).toBeNull()
   })
 
   it('answer mode keeps the conclusion + 3 points and folds the rest', () => {
@@ -79,14 +80,49 @@ describe('readable markdown', () => {
     expect(root.querySelector(':scope > p.mo-lead')).toHaveTextContent('一句话结论。')
   })
 
-  it('offers a wrap toggle only for long code lines', () => {
-    const long = 'x'.repeat(100)
-    render(<SafeMarkdown readable markdown={'```\n' + long + '\n```\n\n```\nshort\n```'} />)
-    const toggles = screen.getAllByRole('button', { name: '自动换行' })
-    expect(toggles).toHaveLength(1)
-    fireEvent.click(toggles[0])
-    expect(screen.getByRole('button', { name: '不换行' })).toHaveAttribute('aria-pressed', 'true')
-    expect(document.querySelector('.mo-codebox.is-wrap')).not.toBeNull()
+  it('offers wrapping based on rendered overflow and copies code exactly in either mode', async () => {
+    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(280)
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(408)
+    const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    const code = '  ' + 'x'.repeat(48) + '  \n\n  y  '
+    try {
+      const view = render(<SafeMarkdown readable markdown={'```\n' + code + '\n```'} />)
+      const wrap = screen.getByRole('button', { name: '自动换行' })
+      fireEvent.click(wrap)
+      expect(wrap).toHaveAttribute('aria-pressed', 'true')
+      expect(view.container.querySelector('.mo-codebox.is-wrap')).not.toBeNull()
+      await user.click(screen.getByRole('button', { name: '复制代码' }))
+      expect(writeText).toHaveBeenCalledWith(code)
+      fireEvent.click(wrap)
+      await user.click(screen.getByRole('button', { name: '复制代码' }))
+      expect(writeText).toHaveBeenLastCalledWith(code)
+      expect(writeText).toHaveBeenCalledTimes(2)
+    } finally {
+      clientWidth.mockRestore()
+      scrollWidth.mockRestore()
+      writeText.mockRestore()
+    }
+  })
+
+  it('only confirms copying the current code when a stream updates the block', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    const markdown = (code: string) => `\`\`\`text\n${code}\n\`\`\``
+    try {
+      const view = render(<SafeMarkdown markdown={markdown('first')} />)
+      const copy = screen.getByRole('button', { name: '复制代码' })
+      await user.click(copy)
+      expect(copy).toHaveTextContent('已复制')
+      view.rerender(<SafeMarkdown markdown={markdown('first and second')} />)
+      expect(copy).toHaveTextContent('复制代码')
+      expect(copy).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(writeText).toHaveBeenLastCalledWith('first and second')
+      expect(copy).toHaveTextContent('已复制')
+    } finally {
+      writeText.mockRestore()
+    }
   })
 
   it('non-readable markdown keeps chips in place but glues each to its preceding character', () => {

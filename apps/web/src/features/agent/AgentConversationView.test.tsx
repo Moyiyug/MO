@@ -83,15 +83,15 @@ function renderView() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  const ui = (
+  const ui = () => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
         <AgentConversationView conversationId={conversation.id} />
       </MemoryRouter>
     </QueryClientProvider>
   )
-  const rendered = render(ui)
-  return { ...rendered, rerenderView: () => rendered.rerender(ui) }
+  const rendered = render(ui())
+  return { ...rendered, rerenderView: () => rendered.rerender(ui()) }
 }
 
 describe('AgentConversationView', () => {
@@ -113,6 +113,40 @@ describe('AgentConversationView', () => {
     vi.mocked(useSubmitConversationMessage).mockReturnValue({
       mutateAsync: vi.fn(), isPending: false,
     } as never)
+  })
+
+  it('announces only a reconciled completion without replacing the live region', async () => {
+    const view = renderView()
+    await screen.findByText('已建立研究任务。')
+    const notice = screen.getByRole('status', { name: '回复进度' })
+    expect(notice).toBeEmptyDOMElement()
+
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      draftByTurn: { 'turn-2': '回复草稿' },
+      lifecycle: { phase: 'active', seq: 3, statusSeq: 0 },
+    })
+    view.rerenderView()
+    expect(screen.getByText('回复草稿')).toBeInTheDocument()
+    expect(notice).toBeEmptyDOMElement()
+
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lifecycle: { phase: 'failed', seq: 4, statusSeq: 4 },
+    })
+    view.rerenderView()
+    expect(notice).toBeEmptyDOMElement()
+
+    vi.mocked(useConversationStream).mockReturnValue({
+      ...emptyStream,
+      lifecycle: { phase: 'terminal', seq: 6, statusSeq: 6 },
+      completedMessageId: 'message-2',
+    })
+    view.rerenderView()
+    expect(notice).toHaveTextContent('回复已完成。')
+    const completion = notice.firstChild
+    view.rerenderView()
+    expect(notice.firstChild).toBe(completion)
   })
 
   it('keeps persisted messages visible when refreshing the cached conversation fails', async () => {
@@ -410,7 +444,7 @@ describe('AgentConversationView', () => {
     vi.mocked(useConversationStream).mockReturnValue({ ...emptyStream, connection: 'reconnecting' })
     renderView()
 
-    expect(await screen.findByRole('status')).toHaveTextContent('正在重新连接')
+    expect(await screen.findByText('正在重新连接…')).toHaveAttribute('role', 'status')
     expect(screen.getByText('此笔记本已归档（只读）')).toBeInTheDocument()
     expect(screen.getByLabelText('发送给 Agent')).toBeDisabled()
   })

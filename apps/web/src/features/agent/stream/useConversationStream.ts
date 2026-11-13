@@ -11,6 +11,7 @@ import {
 } from '@/api/conversations'
 import {
   MESSAGE_LIST_QUERY_CONSTRAINTS,
+  type Conversation,
   type ConversationEvent,
   type MessagePage,
 } from '@/types/agent'
@@ -110,6 +111,9 @@ export function useConversationStream(
     lastSeqRef.current = 0
     dispatch({ type: 'stream.reset' })
     if (!conversationId) return
+    // The event connection replays history from zero. The detail snapshot marks replies
+    // already persisted before this view opened, even when only the tail page is loaded.
+    const openingMessageSeq = queryClient.getQueryData<Conversation>(conversationKeys.detail(conversationId))?.last_message_seq
 
     const reconcilePersistedDrafts = () => {
       if (disposed || pendingCompletedMessageIds.size === 0) return
@@ -124,7 +128,11 @@ export function useConversationStream(
         if (!message?.turn_id) continue
         mergeIntoTimelineCaches(queryClient, conversationId, message)
         pendingCompletedMessageIds.delete(messageId)
-        dispatch({ type: 'assistant.reconciled', turnId: message.turn_id })
+        dispatch({
+          type: 'assistant.reconciled',
+          turnId: message.turn_id,
+          completedMessageId: openingMessageSeq !== undefined && message.seq > openingMessageSeq ? message.id : undefined,
+        })
       }
       if (pendingCompletedMessageIds.size === 0) reconciliationStartOffset = null
     }

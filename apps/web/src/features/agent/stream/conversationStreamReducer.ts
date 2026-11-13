@@ -10,6 +10,8 @@ export type ConversationConnectionState =
 export interface ConversationStreamState {
   lastSeq: number
   draftByTurn: Record<string, string>
+  completingMessageId?: string
+  completedMessageId?: string
   /** Display-only reasoning per turn (model.status kind=reasoning), one entry per model call. */
   reasoningByTurn?: Record<string, string[]>
   toolEvents: Record<string, ConversationEvent>
@@ -25,7 +27,7 @@ export interface ConversationStreamState {
 
 export type ConversationStreamAction =
   | { type: 'event.received'; event: ConversationEvent }
-  | { type: 'assistant.reconciled'; turnId: string }
+  | { type: 'assistant.reconciled'; turnId: string; completedMessageId?: string }
   | {
       type: 'connection.changed'
       connection: ConversationConnectionState
@@ -78,6 +80,10 @@ function projectEvent(
   if (lifecyclePhase) {
     next = {
       ...next,
+      completingMessageId: event.event_type === 'assistant.completed'
+        ? payloadString(event, 'message_id')
+        : lifecyclePhase === 'terminal' ? state.completingMessageId : undefined,
+      completedMessageId: lifecyclePhase === 'terminal' ? state.completedMessageId : undefined,
       lifecycle: {
         phase: lifecyclePhase,
         seq: event.seq,
@@ -169,7 +175,13 @@ export function conversationStreamReducer(
       if (!(action.turnId in state.draftByTurn)) return state
       const draftByTurn = { ...state.draftByTurn }
       delete draftByTurn[action.turnId]
-      return { ...state, draftByTurn }
+      return {
+        ...state,
+        draftByTurn,
+        completedMessageId: action.completedMessageId && action.completedMessageId === state.completingMessageId
+          ? action.completedMessageId
+          : state.completedMessageId,
+      }
     }
     case 'connection.changed':
       return state.connection === action.connection

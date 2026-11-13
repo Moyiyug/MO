@@ -11,7 +11,7 @@ import type { NotebookSource, RepoTreeNode } from '@/types/notebook'
 import { SOURCE_KIND_LABEL, paperLine, taskStatusLabel } from './notebookText'
 import { groupNodes } from './repoTree'
 import { SourceKindIcon } from './sourceIcons'
-import { SourceReader } from './SourceReader'
+import { SourceReader, type SourceReaderProps } from './SourceReader'
 import type { ChunkIndex } from './useChunkIndex'
 
 export interface SourcesPanelProps {
@@ -21,6 +21,7 @@ export interface SourcesPanelProps {
   chunks: ChunkIndex
   onAsk: (question: string) => void
   onCollapse?: () => void
+  returnToOrigin?: SourceReaderProps['returnToOrigin']
 }
 
 function originLabel(source: NotebookSource): string {
@@ -58,7 +59,7 @@ function sourceFilterOf(source: NotebookSource): Exclude<SourceFilter, 'all'> {
   return 'doc'
 }
 
-export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCollapse }: SourcesPanelProps) {
+export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCollapse, returnToOrigin }: SourcesPanelProps) {
   const preview = useAgentUiStore((state) => state.sourcePreview)
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
   const openDiscover = useAgentUiStore((state) => state.openDiscover)
@@ -76,7 +77,7 @@ export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCo
   const shown = activeFilter === 'all' ? sources : sources.filter((source) => sourceFilterOf(source) === activeFilter)
 
   if (preview && preview.notebookId === notebookId) {
-    return <SourceReader notebookId={notebookId} target={preview} chunks={chunks} onAsk={onAsk} />
+    return <SourceReader notebookId={notebookId} target={preview} chunks={chunks} onAsk={onAsk} returnToOrigin={returnToOrigin} />
   }
 
   return (

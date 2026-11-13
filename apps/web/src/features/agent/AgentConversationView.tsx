@@ -265,6 +265,7 @@ export function AgentConversationView({ conversationId, destination }: AgentConv
       destination={destination}
       messages={messages}
       streamConnection={stream.connection}
+      completedReplyId={stream.completedMessageId}
       archived={archived}
       activeTurn={activeTurn}
       onEvidence={(evidenceId) => openContext({ kind: 'evidence', id: evidenceId })}

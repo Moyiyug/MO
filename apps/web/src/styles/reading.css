@@ -55,7 +55,6 @@
 }
 .m3-reading code.mo-code-repeat { color: inherit; }
 .mo-codebox {
-  position: relative;
   min-width: 0;
   max-width: 100%;
   margin: 0 0 var(--m3-space-4);
@@ -77,25 +76,28 @@
   font: inherit;
   white-space: pre;
 }
-.mo-codebox.is-wrap pre, .mo-codebox.is-wrap pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.mo-codebox-wrap {
-  position: absolute;
-  inset-block-start: var(--m3-space-1);
-  inset-inline-end: var(--m3-space-2);
-  z-index: 1;
-  padding: 0 var(--m3-space-2);
-  border: 1px solid var(--m3-outline);
-  border-radius: var(--m3-r-xs);
-  background: var(--m3-surface);
+.m3-reading .mo-codebox.is-wrap pre,
+.m3-reading .mo-codebox.is-wrap pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.m3-code-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--m3-space-2);
+  margin-block-end: var(--m3-space-1);
   color: var(--m3-on-surface-variant);
   font-size: var(--m3-type-label);
   line-height: var(--m3-leading-label);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity var(--m3-t-fast) var(--m3-ease);
 }
-.mo-codebox:hover .mo-codebox-wrap, .mo-codebox-wrap:focus-visible, .mo-codebox-wrap[aria-pressed='true'] { opacity: 1; }
-.mo-codebox-wrap:hover { color: var(--m3-primary); }
+.m3-code-toolbar button {
+  min-height: var(--m3-touch-target);
+  padding-inline: var(--m3-space-3);
+  border: 1px solid var(--m3-outline-variant);
+  border-radius: var(--m3-r-full);
+  cursor: pointer;
+}
+.m3-code-toolbar button:hover,
+.m3-code-toolbar button[aria-pressed='true'] { background: var(--m3-primary-selected); color: var(--m3-primary); }
 
 .m3-reading .mo-md-table-wrap { max-width: 100%; margin: 0 0 var(--m3-space-4); overflow-x: auto; }
 .m3-reading table {
@@ -114,26 +116,58 @@
 }
 .m3-reading th { background: var(--m3-surface-container-low); font-weight: 650; }
 
-/* citations: one compact group at the end of each paragraph / point, glued to the last character */
+/* Keep adjacent citations next to the text they support. */
 .mo-cite-attach { white-space: nowrap; }
 .mo-read .mo-cite-group {
-  display: inline-flex; align-items: stretch; height: 1.25em; margin: 0 0 0 0.25em; padding: 0;
+  display: inline-flex; flex-wrap: wrap; align-items: center; margin: 0 0 0 0.25em; padding: 0;
   border: 1px solid var(--m3-info-line); border-radius: var(--m3-r-full);
-  background: var(--m3-primary-selected); overflow: hidden;
-  font-size: 0.66rem; line-height: 1; vertical-align: 0.32em; white-space: nowrap;
+  background: var(--m3-primary-selected);
+  font-size: var(--m3-type-label); line-height: 1; vertical-align: 0.13em; white-space: nowrap;
 }
 .mo-read .mo-cite-group .mo-cite {
   display: inline-flex; align-items: stretch; margin: 0; padding: 0;
   font-size: inherit; line-height: 1; vertical-align: baseline; top: 0;
 }
 .mo-read .mo-cite-group .mo-cite + .mo-cite { border-left: 1px solid var(--m3-info-line); }
-.mo-read .mo-cite-group .mo-cite a {
+.mo-read .mo-cite-group .mo-cite a,
+.m3-cite-more {
   display: inline-flex; align-items: center; min-width: 0; height: auto; margin: 0; padding: 0 0.4em;
   border: 0; border-radius: 0; background: transparent;
   color: var(--m3-primary) !important; font: 600 1em/1 var(--m3-font); font-variant-numeric: tabular-nums;
   text-decoration: none !important; vertical-align: baseline;
 }
+.mo-read .mo-cite-group .mo-cite a, .m3-cite-more { min-height: 1.5em; }
+.m3-cite-more { border-inline-start: 1px solid var(--m3-info-line); cursor: pointer; }
+.m3-cite-more:hover, .m3-cite-more[aria-expanded='true'] { background: var(--m3-surface-container-high); }
+.m3-cite-extra:not([hidden]) { display: inline-flex; flex-wrap: wrap; }
+.mo-cite-attach:has(.m3-cite-more[aria-expanded='true']) { white-space: normal; }
+.mo-read .mo-cite-group:has(.m3-cite-more[aria-expanded='true']) { max-width: 100%; border-radius: var(--m3-r-xs); }
 .mo-read .mo-cite-group .mo-cite a:hover, .mo-read .mo-cite-group .mo-cite a:focus-visible { background: var(--m3-primary); color: var(--m3-on-primary) !important; }
+.mo-read .mo-cite-group .mo-cite a[data-citation-pending] {
+  outline: 1px dashed var(--m3-outline);
+  outline-offset: -1px;
+  background: transparent;
+  cursor: default;
+}
+@media (pointer: coarse) {
+  .m3-cite-more { min-width: var(--m3-touch-target); min-height: var(--m3-touch-target); justify-content: center; }
+}
+.m3-stream-status {
+  display: flex;
+  align-items: center;
+  gap: var(--m3-space-2);
+  margin-block-start: var(--m3-space-2);
+  color: var(--m3-on-surface-variant);
+  font-size: var(--m3-type-control);
+  line-height: var(--m3-leading-control);
+}
+.mo-nb-reader .mo-nb-file-code { max-height: none; overflow-x: auto; }
+.m3-source-citation-unavailable {
+  margin-block-end: var(--m3-space-3);
+  color: var(--m3-on-surface-variant);
+  font-size: var(--m3-type-control);
+  line-height: var(--m3-leading-control);
+}
 /* single chips outside readable prose (notes, glossary, report): superscript-like, no extra line height */
 .mo-msg-prose:not(.mo-read) .mo-cite, .mo-nb-md .mo-msg-prose:not(.mo-read) .mo-cite, .mo-note-body:not(.mo-read) .mo-cite { vertical-align: 0.3em; line-height: 0; margin-left: 0.15em; }
 .mo-report-article-markdown .mo-cite { margin-left: 0.1em; vertical-align: super; line-height: 0; }
