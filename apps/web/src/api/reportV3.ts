@@ -7,6 +7,8 @@ import {
 
 import type {
   CanonicalReportSectionKey,
+  RegenerationPlan,
+  RegenerationPlanCreate,
   RegenerateSectionRequest,
   RegenerationResult,
   ReportQualityEvaluation,
@@ -23,6 +25,19 @@ import { artifactKeys } from './artifacts'
 import { api, REGENERATION_TIMEOUT_MS } from './client'
 import { reportKeys } from './report'
 import { taskKeys } from './tasks'
+
+export type { RegenerationPlan, RegenerationPlanCreate } from '@/types/reportRegeneration'
+
+export function createRegenerationPlan(taskId: string, payload: RegenerationPlanCreate): Promise<RegenerationPlan> {
+  return api(`${taskReportPath(taskId)}/regeneration-plans`, { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function approveRegenerationPlan(taskId: string, plan: RegenerationPlan, idempotencyKey: string): Promise<RegenerationPlan> {
+  return api(`${taskReportPath(taskId)}/regeneration-plans/${encodeURIComponent(plan.id)}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ expected_fingerprint: plan.fingerprint, approved_budget: plan.proposed_budget, idempotency_key: idempotencyKey, acknowledge_possible_duplicate_charge: false }),
+  })
+}
 
 function taskReportPath(taskId: string): string {
   return `/api/tasks/${encodeURIComponent(taskId)}/report`

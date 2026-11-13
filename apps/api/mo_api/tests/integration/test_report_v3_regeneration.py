@@ -90,6 +90,50 @@ async def test_targeted_regeneration_only_versions_target(client, seeded_v3_task
     assert all(after[key] == value for key, value in before.items() if key != "method_assessment")
 
 
+@pytest.mark.asyncio
+async def test_artifact_preview_approval_and_replay_bind_independent_versions(client, engine, seeded_v3_task):
+    """A report can advance without its owner artifact; all three HTTP actions stay separate."""
+    with Session(engine) as session:
+        repository = ReportSnapshotRepository(session)
+        for version in (2, 3):
+            base = repository.get_latest(seeded_v3_task)
+            repository.create_next(base.model_copy(update={
+                "id": f"independent-report-{version}",
+                "reader_contract_version": "reader-support-v2",
+            }), expected_base_version=version - 1)
+        session.commit()
+    prefix = f"/api/tasks/{seeded_v3_task}"
+    preview = await client.post(f"{prefix}/report/regeneration-plans", json={
+        "base_version": 3, "artifact_base_version": 1,
+        "target_kind": "artifact", "target_key": "method_assessment",
+        "feedback": "Separate evidence from maturity.", "feedback_category": "accuracy",
+        "idempotency_key": "independent-preview-01",
+    })
+    assert preview.status_code == 200
+    plan = preview.json()
+    assert plan["base_snapshot_version"] == 3
+    assert plan["base_artifact_version"] == 1
+    assert set(plan["rewrite_sections"]) == set(CANONICAL_SECTION_KEYS)
+    approved = await client.post(f"{prefix}/report/regeneration-plans/{plan['id']}/approve", json={
+        "expected_fingerprint": plan["fingerprint"], "approved_budget": plan["proposed_budget"],
+        "idempotency_key": "independent-approve-01",
+    })
+    assert approved.status_code == 200
+    assert (await _artifact_versions(client, seeded_v3_task))["method_assessment"] == 1
+    body = {
+        "base_version": 1, "feedback": "Separate evidence from maturity.", "feedback_category": "accuracy",
+        "idempotency_key": "independent-execute-01", "approved_regeneration_plan_id": plan["id"],
+        "expected_plan_fingerprint": plan["fingerprint"],
+    }
+    result = await client.post(f"{prefix}/artifacts/method_assessment/regenerate", json=body)
+    assert result.status_code == 200, result.text
+    assert result.json()["artifact"]["version"] == 2
+    assert result.json()["snapshot"]["version"] == 4
+    replay = await client.post(f"{prefix}/artifacts/method_assessment/regenerate", json=body)
+    assert replay.status_code == 200
+    assert replay.json() == result.json()
+
+
 def test_regeneration_feedback_category_is_typed_and_optional():
     assert (
         RegenerateSectionRequest(

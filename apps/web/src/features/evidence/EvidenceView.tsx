@@ -1,9 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useEvidence } from '@/api/evidence'
 import { useReportEvidenceIndex } from '@/api/reportV3'
 import { QueryState } from '@/components/common/QueryState'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { Button } from '@/components/ui/button'
+import { Segmented } from '@/components/ui/segmented'
+import { BasisNavigation } from '@/features/basis/BasisNavigation'
 import type { ArtifactType, EvidenceItem } from '@/types'
 
 import { EvidenceFilterBar } from './components/EvidenceFilterBar'
@@ -34,17 +38,20 @@ function TechnicalDetails({ evidenceId }: { evidenceId: string }) {
   )
 }
 
-export function EvidenceView({ taskId }: { taskId: string }) {
+export function EvidenceView({ taskId, embedded = false }: { taskId: string; embedded?: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const routeState = useMemo(() => parseEvidenceRouteState(searchParams), [searchParams])
+  const invalidReportVersion = searchParams.has('reportVersion') && !routeState.reportVersion
+  const [panel, setPanel] = useState<'index' | 'detail'>(routeState.evidenceId ? 'detail' : 'index')
+  const detailRef = useRef<HTMLDivElement>(null)
   const [filters, setFilters] = useState<EvidenceFilters>(() => ({
     ...DEFAULT_EVIDENCE_FILTERS,
     claimId: routeState.claimId,
     relationship: routeState.relationship,
   }))
-  const evidenceQuery = useEvidence(taskId)
+  const evidenceQuery = useEvidence(taskId, !routeState.reportVersion && !invalidReportVersion)
   const reportEvidenceQuery = useReportEvidenceIndex(taskId, routeState.reportVersion)
-  const relationshipQuery = useEvidenceRelationships(taskId)
+  const relationshipQuery = useEvidenceRelationships(taskId, !routeState.reportVersion && !invalidReportVersion)
   const targetEvidenceId = routeState.evidenceId
   const evidenceItems = useMemo(() => {
     if (!routeState.reportVersion) return evidenceQuery.data ?? EMPTY_EVIDENCE_ITEMS
@@ -62,8 +69,8 @@ export function EvidenceView({ taskId }: { taskId: string }) {
     }))
   }, [evidenceQuery.data, reportEvidenceQuery.data, routeState.reportVersion, taskId])
   const readerItems = useMemo(
-    () => Object.fromEntries((reportEvidenceQuery.data?.items ?? []).map((item) => [item.evidence_id, item])),
-    [reportEvidenceQuery.data],
+    () => Object.fromEntries((routeState.reportVersion ? reportEvidenceQuery.data?.items ?? [] : []).map((item) => [item.evidence_id, item])),
+    [reportEvidenceQuery.data, routeState.reportVersion],
   )
   const reportRelationships = useMemo(
     () => Object.fromEntries((reportEvidenceQuery.data?.items ?? []).map((item) => [item.evidence_id, item.relationship])),
@@ -103,7 +110,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
       if (value) next.set(key, value)
       else next.delete(key)
     }
-    setSearchParams(next)
+    if (next.toString() !== searchParams.toString()) setSearchParams(next)
   }
   const handleFiltersChange = (nextFilters: EvidenceFilters) => {
     setFilters(nextFilters)
@@ -127,6 +134,9 @@ export function EvidenceView({ taskId }: { taskId: string }) {
     ? evidenceItems.some((item) => item.id === targetEvidenceId) ? targetEvidenceId : undefined
     : filteredItems[0]?.id
   const selectedEvidence = evidenceItems.find((item) => item.id === selectedEvidenceId)
+  useEffect(() => {
+    if (panel === 'detail' && window.matchMedia?.('(width < 1100px)').matches) detailRef.current?.focus({ preventScroll: true })
+  }, [selectedEvidenceId, panel])
   const selectedRelationship = selectedEvidenceId
     ? activeRelationships[selectedEvidenceId]
     : undefined
@@ -150,30 +160,38 @@ export function EvidenceView({ taskId }: { taskId: string }) {
   }, [activeRelationships])
   const weakCount = evidenceItems.filter((item) => item.strength === 'weak').length
   const missingCount = evidenceItems.filter((item) => item.strength === 'missing').length
+  const targetOutsideFilters = Boolean(targetEvidenceId && evidenceItems.some((item) => item.id === targetEvidenceId) && !filterEvidence(evidenceItems, effectiveFilters, activeRelationships, undefined, reportRelationships, routeState.reportVersion ? exactClaimIds : undefined).some((item) => item.id === targetEvidenceId))
 
   return (
+    <>
+    {!embedded && <BasisNavigation taskId={taskId} active="evidence" />}
+    {invalidReportVersion ? <ActionFeedback state="read-error" description="链接中的报告版本无效，未载入当前版本证据。" /> : <>
+    <header className="m3-view-head"><h1 className="m3-page-title">证据工作台</h1><p className="m3-control-text text-m3-on-surface-variant">{routeState.reportVersion ? `报告版本 ${routeState.reportVersion} 的冻结证据 · 不混入后续来源` : '当前任务的来源与论断关系'}。选择证据后阅读原文与引用位置。</p></header>
     <QueryState
       isLoading={routeState.reportVersion ? reportEvidenceQuery.isLoading : evidenceQuery.isLoading}
       isError={routeState.reportVersion ? reportEvidenceQuery.isError : evidenceQuery.isError}
       error={routeState.reportVersion ? reportEvidenceQuery.error : evidenceQuery.error}
+      hasData={routeState.reportVersion ? Boolean(reportEvidenceQuery.data) : Boolean(evidenceQuery.data)}
       onRetry={() => {
         if (routeState.reportVersion) void reportEvidenceQuery.refetch()
         else void evidenceQuery.refetch()
       }}
-      isEmpty={evidenceItems.length === 0 && (reportEvidenceQuery.data?.unresolved_references?.length ?? 0) === 0}
+      isEmpty={!targetEvidenceId && evidenceItems.length === 0 && (reportEvidenceQuery.data?.unresolved_references?.length ?? 0) === 0}
       emptyTitle="尚无证据"
       emptyDescription="工作流产生的仓库、论文、Web、运行日志与用户确认证据会在此统一索引。"
     >
       {(reportEvidenceQuery.data?.unresolved_references?.length ?? 0) > 0 && routeState.reportVersion && (
         <p className="mo-page-shell py-4 text-sm text-m3-on-warn" role="status">
-          该版本的证据内容无法核实
+          该版本有证据内容无法核实
         </p>
       )}
-      {evidenceItems.length > 0 && (
-        <div className="m3-grid-2 m3-grid-2--400 m3-evi min-w-0">
+      {(evidenceItems.length > 0 || targetEvidenceId) && (
+        <>
+        <div className="m3-evi-panel-switch"><Segmented ariaLabel="证据工作区面板" value={panel} onChange={setPanel} options={[{ value: 'index', label: '证据索引' }, { value: 'detail', label: '证据详情' }]} /></div>
+        <div className="m3-grid-2 m3-grid-2--400 m3-evi min-w-0" data-evidence-panel={panel}>
           <div className="m3-panel m3-evi-main min-w-0">
-          <h1 className="sr-only">证据工作台</h1>
           <EvidenceFilterBar filters={effectiveFilters} claimOptions={claimOptions} artifactOptions={artifactOptions} onChange={handleFiltersChange} />
+          {targetOutsideFilters && <p className="m3-control-text text-m3-on-surface-variant" role="status">链接目标不符合当前筛选，已单独保留便于定位。</p>}
 
           <div className="m3-stats m3-evi-stats" aria-label="证据统计">
             <div className="m3-stat m3-stat--primary"><b>{filteredItems.length}</b><small>当前结果</small></div>
@@ -191,6 +209,7 @@ export function EvidenceView({ taskId }: { taskId: string }) {
           {targetEvidenceId && !selectedEvidence && (
             <div className="m3-notice m3-notice--warn m3-evi-notice">
               <p>链接指向的证据当前不存在，其他证据仍可浏览。</p>
+              <Button variant="outline" onClick={() => updateSearchParams({ evidence: undefined })}>清除链接目标</Button>
               <TechnicalDetails key={targetEvidenceId} evidenceId={targetEvidenceId} />
             </div>
           )}
@@ -205,11 +224,13 @@ export function EvidenceView({ taskId }: { taskId: string }) {
                 selectedEvidenceId={selectedEvidenceId}
                 targetEvidenceId={targetEvidenceId}
                 readerItems={readerItems}
-                onSelect={(evidenceId) => updateSearchParams({ evidence: evidenceId })}
+                evidenceNumbers={Object.fromEntries(evidenceItems.map((item, index) => [item.id, `E-${String(index + 1).padStart(2, '0')}`]))}
+                onSelect={(evidenceId) => { updateSearchParams({ evidence: evidenceId }); setPanel('detail') }}
               />
             </section>
           </div>
 
+            <div ref={detailRef} tabIndex={-1} className="m3-evi-detail min-w-0" aria-label="证据阅读区">
             <EvidenceRelationshipPanel
               taskId={taskId}
               evidence={selectedEvidence}
@@ -219,8 +240,12 @@ export function EvidenceView({ taskId }: { taskId: string }) {
               reportVersion={routeState.reportVersion}
               reportSection={routeState.section}
             />
+            </div>
         </div>
+        </>
       )}
     </QueryState>
+    </>}
+    </>
   )
 }

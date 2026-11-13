@@ -8,13 +8,13 @@ import {
 
 import { buildEvidenceRelationships } from './evidenceRelationships'
 
-export function useEvidenceRelationships(taskId: string) {
-  const indexQuery = useArtifactIndex(taskId)
+export function useEvidenceRelationships(taskId: string, enabled = true) {
+  const indexQuery = useArtifactIndex(taskId, { enabled })
   const artifactQueries = useQueries({
     queries: (indexQuery.data ?? []).map((summary) => ({
       queryKey: artifactKeys.detail(taskId, summary.artifact_type, summary.version),
       queryFn: () => fetchArtifact(taskId, summary.artifact_type, summary.version),
-      enabled: !indexQuery.isLoading && !indexQuery.isError,
+      enabled: enabled && !indexQuery.isLoading && !indexQuery.isError,
     })),
   })
   const artifacts = artifactQueries.flatMap((query) => query.data ? [query.data] : [])

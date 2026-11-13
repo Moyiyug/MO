@@ -14,6 +14,7 @@ from sqlmodel import Session
 from ..adapters.model_gateway import gateway as model_gateway_module
 from ..adapters.model_gateway.gateway import ModelGateway
 from ..models.report_v3 import (
+    CANONICAL_SECTION_KEYS,
     FeedbackCategory,
     RegenerationResult,
     RegenerateArtifactRequest,
@@ -200,9 +201,6 @@ class ResearchReportRegenerationService:
         self._guard_regeneration_entry(
             task_id, request.feedback, target_kind="artifact"
         )
-        self._reject_if_closure_exceeds_approval(
-            task_id, request, target_section=None
-        )
         if request.feedback_category in _NARRATIVE_ONLY_FEEDBACK_CATEGORIES:
             raise ReportV3Error(
                 "INVALID_FEEDBACK_CATEGORY",
@@ -216,6 +214,9 @@ class ResearchReportRegenerationService:
             return self._result_for_feedback(
                 task_id, artifact_type, reused, request.idempotency_key
             )
+        self._reject_if_closure_exceeds_approval(
+            task_id, request, target_section=None
+        )
         artifact_repo = ResearchArtifactRepository(self.session)
         latest = artifact_repo.get_latest(task_id, artifact_type)
         if latest is None:
@@ -226,7 +227,10 @@ class ResearchReportRegenerationService:
             raise ReportV3Error("VERSION_CONFLICT", "artifact base version is stale")
         latest_snapshot = ReportSnapshotRepository(self.session).get_latest(task_id)
         if latest_snapshot is not None:
-            self._claim_approved_plan(task_id, latest_snapshot, request)
+            self._claim_approved_plan(
+                task_id, latest_snapshot, request,
+                target_kind="artifact", target_key=artifact_type.value,
+            )
         snapshot = await self._regenerate(
             task_id=task_id,
             target_types=(artifact_type,),
@@ -616,7 +620,10 @@ class ResearchReportRegenerationService:
             expected_versions={kind: artifact.version for kind, artifact in artifacts.items()},
         )
 
-    def _claim_approved_plan(self, task_id: str, snapshot: ReportSnapshot, request: RegenerateArtifactRequest) -> None:
+    def _claim_approved_plan(
+        self, task_id: str, snapshot: ReportSnapshot, request: RegenerateArtifactRequest,
+        *, target_kind: str | None = None, target_key: str | None = None,
+    ) -> None:
         """V2 execution claims the approved plan. Legacy requests stay on the old protocol."""
         if snapshot.reader_contract_version == "reader-support-v2" and (
             not request.approved_regeneration_plan_id
@@ -630,12 +637,35 @@ class ResearchReportRegenerationService:
             return
         from .report_regeneration_plan import ReportRegenerationPlanService
 
+        if target_kind == "artifact":
+            from ..models.report_regeneration import RegenerationPlan, RegenerationPlanCreate
+            from ..storage.tables import ReportRegenerationPlanTable
+            from .report_context import source_fingerprint
+
+            row = self.session.get(ReportRegenerationPlanTable, request.approved_regeneration_plan_id)
+            if row is None or row.task_id != task_id:
+                raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "approved plan not found")
+            approved = RegenerationPlan.model_validate(row.plan)
+            expected = RegenerationPlanCreate(
+                base_version=snapshot.version, target_kind="artifact", target_key=target_key,
+                artifact_base_version=request.base_version,
+                feedback=request.feedback, feedback_category=request.feedback_category,
+                idempotency_key=approved.feedback_id,
+            )
+            if (approved.target_kind != target_kind or approved.target_key != target_key
+                    or approved.base_artifact_version != request.base_version
+                    or row.payload_hash != source_fingerprint(expected.model_dump(mode="json"))
+                    or set(approved.rewrite_sections) != set(CANONICAL_SECTION_KEYS)
+                    or approved.artifact_types_to_rebuild != (ArtifactType(target_key),)):
+                # Old previews without an exact artifact closure need a fresh preview and approval.
+                raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "artifact request differs from approved plan")
+
         ReportRegenerationPlanService(self.session).claim_for_execution(
             task_id,
             request.approved_regeneration_plan_id,
             fingerprint=request.expected_plan_fingerprint,
             idempotency_key=request.idempotency_key,
-            base_version=request.base_version,
+            base_version=snapshot.version,
         )
 
     def _reuse_feedback(

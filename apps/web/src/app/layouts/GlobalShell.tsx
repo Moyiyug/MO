@@ -58,7 +58,8 @@ export function GlobalShell() {
         tabIndex={-1}
         className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto"
       >
-        <RouteTransition locationKey={location.key}>
+        {/* Query and anchor navigation belong to the mounted page workspace. */}
+        <RouteTransition locationKey={location.pathname}>
           <ConversationNavigationContext.Provider value={resolveDestination}>
             <Outlet />
           </ConversationNavigationContext.Provider>

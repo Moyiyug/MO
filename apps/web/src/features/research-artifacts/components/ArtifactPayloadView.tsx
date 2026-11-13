@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
 import { ExperimentReviewPanel } from '@/components/ExperimentReviewPanel'
@@ -15,17 +15,20 @@ interface ArtifactPayloadViewProps {
   onOpenRepository: (repoId: string) => void
 }
 
-function evidencePath(taskId: string, evidenceId: string): string {
-  const search = new URLSearchParams({ evidence: evidenceId })
+function evidencePath(taskId: string, evidenceId: string, context: URLSearchParams): string {
+  const search = new URLSearchParams(context)
+  search.delete('tab')
+  search.set('evidence', evidenceId)
   return `${routePaths.tasks.section(taskId, 'evidence')}?${search.toString()}`
 }
 
 function EvidenceLinks({ taskId, evidenceIds }: { taskId: string; evidenceIds: string[] }) {
+  const [params] = useSearchParams()
   if (evidenceIds.length === 0) return <span className="text-xs text-m3-on-warn">暂无证据</span>
   return (
     <div className="flex flex-wrap gap-2">
       {evidenceIds.map((id, index) => (
-        <Link key={id} to={evidencePath(taskId, id)} className="mo-source-link gap-1">
+        <Link key={id} to={evidencePath(taskId, id, params)} className="mo-source-link gap-1">
           {isOpaqueId(id) ? `证据 ${index + 1}` : id}<ExternalLink className="h-3 w-3" aria-hidden />
         </Link>
       ))}

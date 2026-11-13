@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { artifactKeys } from './artifacts'
 import { reportKeys } from './report'
 import {
+  createRegenerationPlan,
+  approveRegenerationPlan,
   approveReportRecovery,
   confirmReportSnapshot,
   decideReportRecovery,
@@ -48,6 +50,18 @@ describe('Report V3 HTTP API', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('previews and approves exact independent identities without calling regeneration', async () => {
+    const plan = { id: 'plan /1', fingerprint: 'fp', status: 'proposed', proposed_budget: { max_logical_calls: 26, max_transport_attempts: 52, max_wall_seconds: 1200 } } as import('@/types').RegenerationPlan
+    const payload = { base_version: 3, artifact_base_version: 2, target_kind: 'artifact' as const, target_key: 'method_assessment', feedback: 'Clarify limits', idempotency_key: 'preview-1' }
+    mockJson(plan)
+    expect(await createRegenerationPlan(taskId, payload)).toEqual(plan)
+    expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/report/regeneration-plans', expect.objectContaining({ method: 'POST', body: JSON.stringify(payload) }))
+    mockJson({ ...plan, status: 'approved' })
+    await approveRegenerationPlan(taskId, plan, 'approve-1')
+    expect(fetch).toHaveBeenLastCalledWith('/api/tasks/task%20%2F%3F%23/report/regeneration-plans/plan%20%2F1/approve', expect.objectContaining({ method: 'POST', body: JSON.stringify({ expected_fingerprint: 'fp', approved_budget: plan.proposed_budget, idempotency_key: 'approve-1', acknowledge_possible_duplicate_charge: false }) }))
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('reads report versions, an exact snapshot, and latest quality', async () => {

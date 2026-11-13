@@ -1,7 +1,9 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { GlobalShell } from '@/app/layouts/GlobalShell'
 
 import { useEvidence } from '@/api/evidence'
 import { useReportEvidenceIndex } from '@/api/reportV3'
@@ -52,6 +54,46 @@ function MissingTargetHarness() {
 }
 
 describe('EvidenceView', () => {
+  it('retains a live search and source filter through evidence query navigation in the real shell', async () => {
+    render(<MemoryRouter initialEntries={['/tasks/task-1/evidence']}><Routes><Route element={<GlobalShell />}><Route path="/tasks/:taskId/evidence" element={<EvidenceView taskId="task-1" />} /></Route></Routes><LocationProbe /></MemoryRouter>)
+    const input = screen.getByRole('searchbox', { name: '搜索证据' })
+    await userEvent.type(input, 'Gamma')
+    expect(screen.getByRole('searchbox', { name: '搜索证据' })).toBe(input)
+    expect(input).toHaveValue('Gamma')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: '来源类型' }), 'web')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: '关联论断' }), 'claim-gamma')
+    expect(screen.getByTestId('location-search')).toHaveTextContent('claim=claim-gamma')
+    expect(input).toHaveValue('Gamma')
+    expect(screen.getByRole('combobox', { name: '来源类型' })).toHaveValue('web')
+    expect(within(screen.getByRole('list', { name: '证据列表' })).getByText('E-03')).toBeInTheDocument()
+  })
+
+  it('keeps current evidence numbering stable after filtering', async () => {
+    render(<MemoryRouter initialEntries={['/tasks/task-1/evidence']}><EvidenceView taskId="task-1" /></MemoryRouter>)
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: '来源类型' }), 'web')
+    const list = screen.getByRole('list', { name: '证据列表' })
+    expect(within(list).getByText('E-03')).toBeInTheDocument()
+    expect(within(list).queryByText('E-01')).not.toBeInTheDocument()
+  })
+
+  it('does not fall back to current evidence for a malformed historical version', () => {
+    render(<MemoryRouter initialEntries={['/tasks/task-1/evidence?reportVersion=bad']}><EvidenceView taskId="task-1" /></MemoryRouter>)
+    expect(useEvidence).toHaveBeenLastCalledWith('task-1', false)
+    expect(screen.getByText(/链接中的报告版本无效/)).toBeInTheDocument()
+    expect(screen.queryByText('Alpha implementation details')).not.toBeInTheDocument()
+  })
+
+  it('keeps the exact report return available even when all historical evidence is missing', () => {
+    vi.mocked(useReportEvidenceIndex).mockReturnValue({ data: { items: [], unresolved_references: [], later_versions: [] }, isLoading: false, isError: false } as never)
+    render(<MemoryRouter initialEntries={['/tasks/task-1/evidence?reportVersion=1&section=conclusion&evidence=deleted']}><EvidenceView taskId="task-1" /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: '在报告中查看' })).toHaveAttribute('href', '/tasks/task-1/report/conclusion?version=1&evidence=deleted')
+    expect(screen.getByText('链接的证据不存在')).toBeInTheDocument()
+  })
+  it('does not request latest evidence or latest artifact relationships in a historical report', () => {
+    render(<MemoryRouter initialEntries={['/tasks/task-1/evidence?reportVersion=1&section=conclusion']}><EvidenceView taskId="task-1" /></MemoryRouter>)
+    expect(useEvidence).toHaveBeenLastCalledWith('task-1', false)
+    expect(useEvidenceRelationships).toHaveBeenLastCalledWith('task-1', false)
+  })
   beforeEach(() => {
     vi.mocked(useEvidence).mockReturnValue({
       data: items,
@@ -277,7 +319,7 @@ describe('EvidenceView', () => {
 
     await userEvent.click(screen.getByText(/技术详情/))
     expect(screen.getByText('ev-strong')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /E02/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Beta benchmark/ }))
 
     expect(screen.queryByText('ev-strong')).not.toBeInTheDocument()
     expect(screen.queryByText('ev-weak')).not.toBeInTheDocument()

@@ -16,6 +16,7 @@ interface EvidenceListProps {
   targetEvidenceId?: string | null
   onSelect: (evidenceId: string) => void
   readerItems?: Readonly<Record<string, ReportEvidenceIndexItem>>
+  evidenceNumbers?: Readonly<Record<string, string>>
 }
 
 const STRENGTH_CLASS: Record<string, string> = {
@@ -40,6 +41,7 @@ export function EvidenceList({
   targetEvidenceId,
   onSelect,
   readerItems = {},
+  evidenceNumbers = {},
 }: EvidenceListProps) {
   const selectedRef = useRef<HTMLButtonElement | null>(null)
 
@@ -47,7 +49,7 @@ export function EvidenceList({
     if (!selectedEvidenceId || selectedEvidenceId !== targetEvidenceId) return
     selectedRef.current?.focus({ preventScroll: true })
     selectedRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [items, selectedEvidenceId, targetEvidenceId])
+  }, [selectedEvidenceId, targetEvidenceId])
 
   if (items.length === 0) {
     return <p className="m3-evi-empty">没有证据符合当前筛选。</p>
@@ -72,7 +74,7 @@ export function EvidenceList({
               <span className={cn('m3-lead m3-lead--sm', lead.hue)} aria-hidden><LeadIcon /></span>
               <div className="min-w-0">
               <div className="m3-evi-meta">
-                <span className="m3-evi-ref">{readerItem?.reader_ref ?? `E-${String(index + 1).padStart(2, '0')}`}</span>
+                <span className="m3-evi-ref">{readerItem?.reader_ref ?? evidenceNumbers[item.id] ?? `E-${String(index + 1).padStart(2, '0')}`}</span>
                 <span className="m3-evi-src">{source?.label ?? item.source_type}</span>
                 <span className={cn('m3-badge', STRENGTH_CLASS[item.strength])}>{strength?.label ?? item.strength}</span>
                 {targeted && <span className="m3-evi-target">链接目标</span>}

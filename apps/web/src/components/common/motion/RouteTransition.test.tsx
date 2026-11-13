@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Link, MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
+import { useEffect } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { GlobalShell } from '@/app/layouts/GlobalShell'
 
 import {
   RouteTransition,
@@ -9,16 +12,17 @@ import { getRouteTransitionMotion } from './routeTransitionMotion'
 
 describe('RouteTransition', () => {
   it('keeps input typed as soon as a destination becomes interactive', async () => {
-    function Shell() {
-      return <RouteTransition locationKey={useLocation().key}><Outlet /></RouteTransition>
+    const mounted = vi.fn()
+    function Destination() {
+      useEffect(() => { mounted() }, [])
+      return <input aria-label="搜索开题" />
     }
-
     render(
       <MemoryRouter initialEntries={['/start']}>
         <Routes>
-          <Route element={<Shell />}>
+          <Route element={<GlobalShell />}>
             <Route path="/start" element={<Link to="/history">全部历史</Link>} />
-            <Route path="/history" element={<input aria-label="搜索开题" />} />
+            <Route path="/history" element={<Destination />} />
           </Route>
         </Routes>
       </MemoryRouter>,
@@ -29,6 +33,19 @@ describe('RouteTransition', () => {
     fireEvent.change(input, { target: { value: '图谱' } })
     await waitFor(() => expect(screen.getByTestId('route-transition').getAttribute('data-route-key')).not.toBe(previousKey))
     expect(screen.getByRole('textbox', { name: '搜索开题' })).toHaveValue('图谱')
+    expect(mounted).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByTestId('route-transition')).toHaveLength(1)
+  })
+
+  it('retains the same input node across query and anchor changes', async () => {
+    render(<MemoryRouter initialEntries={['/history']}><Routes><Route element={<GlobalShell />}><Route path="/history" element={<><input aria-label="搜索开题" /><Link to="?filter=all">筛选</Link><Link to="?filter=all#results">定位</Link></>} /></Route></Routes></MemoryRouter>)
+    const input = screen.getByRole('textbox', { name: '搜索开题' })
+    fireEvent.change(input, { target: { value: '图谱' } })
+    fireEvent.click(screen.getByRole('link', { name: '筛选' }))
+    expect(screen.getByRole('textbox', { name: '搜索开题' })).toBe(input)
+    fireEvent.click(screen.getByRole('link', { name: '定位' }))
+    expect(screen.getByRole('textbox', { name: '搜索开题' })).toBe(input)
+    expect(input).toHaveValue('图谱')
   })
 
   it('uses a short translated entrance only when motion is allowed', () => {
@@ -48,7 +65,7 @@ describe('RouteTransition', () => {
     expect(JSON.stringify(motion)).not.toContain('"y"')
   })
 
-  it('keys only the outlet wrapper by React Router location key', async () => {
+  it('keys only the outlet wrapper by the supplied page identity', async () => {
     const { rerender } = render(
       <RouteTransition locationKey="entry-one">
         <p>First route</p>

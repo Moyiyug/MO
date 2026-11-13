@@ -1,100 +1,38 @@
-import { useRef, useState } from 'react'
-
+import { useReportVersions } from '@/api/reportV3'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
-import { createIdempotencyKey } from '@/lib/idempotencyKey'
-import type { ArtifactType, RegenerateArtifactRequest } from '@/types'
-
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { useRegenerationFlow } from '@/features/report/components/RegenerationFlow'
+import type { ArtifactType, RegenerateArtifactRequest, RegenerationResult } from '@/types'
 import { ARTIFACT_PRESENTATIONS } from '../artifactPresentation'
 
-interface ArtifactRegenerateDialogProps {
+export function ArtifactRegenerateDialog({ taskId, open, artifactType, baseVersion, onOpenChange, onRegenerate, onComplete, onDiscard, onReloadBase }: {
+  taskId: string
   open: boolean
   artifactType: ArtifactType
   baseVersion: number
-  pending: boolean
   onOpenChange: (open: boolean) => void
-  onRegenerate: (payload: RegenerateArtifactRequest) => Promise<void>
-}
-
-export function ArtifactRegenerateDialog({
-  open,
-  artifactType,
-  baseVersion,
-  pending,
-  onOpenChange,
-  onRegenerate,
-}: ArtifactRegenerateDialogProps) {
-  const [feedback, setFeedback] = useState('')
-  const requestRef = useRef<{ feedback: string; key: string } | null>(null)
-  const label = ARTIFACT_PRESENTATIONS[artifactType].label
-
-  const changeFeedback = (value: string) => {
-    setFeedback(value)
-    if (requestRef.current?.feedback !== value.trim()) requestRef.current = null
-  }
-
-  const changeOpen = (nextOpen: boolean) => {
-    if (!nextOpen && !pending) {
-      setFeedback('')
-      requestRef.current = null
-    }
-    onOpenChange(nextOpen)
-  }
-
-  const submit = async () => {
-    const normalized = feedback.trim()
-    if (!normalized || pending) return
-    if (!requestRef.current || requestRef.current.feedback !== normalized) {
-      requestRef.current = {
-        feedback: normalized,
-        key: createIdempotencyKey(`artifact:${artifactType}`),
-      }
-    }
-    await onRegenerate({
-      base_version: baseVersion,
-      feedback: normalized,
-      idempotency_key: requestRef.current.key,
-    })
-    setFeedback('')
-    requestRef.current = null
-    onOpenChange(false)
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>定向再生成{label}</DialogTitle>
-          <DialogDescription>
-            将基于版本 {baseVersion} 创建新版本。现有版本、反馈与历史会保留，不会就地覆盖。
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-2">
-          <Label htmlFor="artifact-regeneration-feedback">再生成反馈</Label>
-          <Textarea
-            id="artifact-regeneration-feedback"
-            value={feedback}
-            disabled={pending}
-            onChange={(event) => changeFeedback(event.target.value)}
-            placeholder="明确说明需要补强、更正或保留的内容"
-          />
-        </div>
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={pending} onClick={() => changeOpen(false)}>取消</Button>
-          <Button type="button" disabled={!feedback.trim() || pending} onClick={() => void submit()}>
-            创建新版本
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
+  onRegenerate: (payload: RegenerateArtifactRequest) => Promise<RegenerationResult>
+  onComplete: (result: RegenerationResult) => boolean
+  onDiscard: () => void
+  onReloadBase: () => Promise<number>
+}) {
+  const versions = useReportVersions(taskId, { enabled: open })
+  const reportVersion = versions.data?.reduce((latest, item) => Math.max(latest, item.version), 0)
+  const flow = useRegenerationFlow({ taskId, targetKind: 'artifact', targetKey: artifactType, baseVersion, reportVersion: versions.isError ? undefined : reportVersion, onExecute: onRegenerate, onComplete, onReloadBase: async () => { const result = await versions.refetch(); if (result.isError) throw result.error; const reportBase = result.data?.reduce((latest, item) => Math.max(latest, item.version), 0); if (!reportBase) throw new Error('No report version'); return { baseVersion: await onReloadBase(), reportVersion: reportBase } } })
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="m3-regeneration-dialog">
+      <DialogHeader>
+        <DialogTitle>定向再生成{ARTIFACT_PRESENTATIONS[artifactType].label}</DialogTitle>
+        <DialogDescription>将基于产物版本 {flow.baseVersion} 创建新版本。现有版本、反馈与历史会保留，不会就地覆盖。先核对服务端计划，批准后仍需单独执行。</DialogDescription>
+      </DialogHeader>
+      {versions.isError && <ActionFeedback state="read-error" description="无法核对报告版本，反馈仍保留。" action={<Button variant="outline" onClick={() => void versions.refetch()}>重试读取版本</Button>} />}
+      {!versions.isLoading && !versions.isError && !reportVersion && <ActionFeedback state="waiting" description="需先生成对应报告，才能预览产物重写的影响范围。" />}
+      {flow.content}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="ghost" disabled={!flow.canDiscard} onClick={() => { flow.discard(); onDiscard() }}>放弃本次反馈</Button>
+        <Button variant="outline" onClick={() => onOpenChange(false)}>关闭并保留反馈</Button>
+      </div>
+    </DialogContent>
+  </Dialog>
 }

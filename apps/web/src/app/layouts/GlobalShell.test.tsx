@@ -56,8 +56,7 @@ describe('GlobalShell', () => {
     )
     expect(shell).not.toHaveClass('overflow-hidden')
 
-    const source = GlobalShell.toString()
-    expect(source).not.toMatch(/\bpathname\b/)
+    expect(screen.getByTestId('route-transition')).toHaveAttribute('data-route-key', '/welcome')
   })
 
   it('keeps the shell and header mounted while only the outlet transitions', async () => {

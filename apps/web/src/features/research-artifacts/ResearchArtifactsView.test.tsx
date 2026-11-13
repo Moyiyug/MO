@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -11,6 +11,9 @@ import {
   useRegenerateArtifact,
 } from '@/api/artifacts'
 import { createIdempotencyKey } from '@/lib/idempotencyKey'
+import { MOError } from '@/api/client'
+import { useRegenerationUiStore } from '@/stores/regenerationUiStore'
+import { createRegenerationPlan, approveRegenerationPlan } from '@/api/reportV3'
 import {
   ARTIFACT_TYPES,
   type ArtifactSummary,
@@ -34,6 +37,19 @@ vi.mock('@/api/artifacts', async (importOriginal) => {
 vi.mock('@/lib/idempotencyKey', () => ({
   createIdempotencyKey: vi.fn(() => 'artifact-regenerate:uuid-1'),
 }))
+vi.mock('@/api/reportV3', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/reportV3')>(),
+  useReportVersions: () => ({ data: [{ version: 7 }], isError: false, isLoading: false }),
+  createRegenerationPlan: vi.fn(),
+  approveRegenerationPlan: vi.fn(),
+}))
+
+const previewPlan = {
+  id: 'plan-1', task_id: 'task-1', base_snapshot_version: 7, target_kind: 'artifact' as const,
+  target_key: 'research_brief', fingerprint: 'fingerprint-1', status: 'proposed' as const,
+  rewrite_sections: ['conclusion'], revalidate_sections: [], reuse_sections: [],
+  artifact_types_to_rebuild: ['research_brief'], proposed_budget: { max_logical_calls: 26, max_transport_attempts: 52, max_wall_seconds: 1200 },
+}
 
 const payloads: Record<ArtifactType, unknown> = {
   research_brief: {
@@ -158,8 +174,76 @@ function renderView(initialEntry = '/tasks/task-1/artifacts') {
 }
 
 describe('ResearchArtifactsView', () => {
+  it.each(['lost', 'success'] as const)('retains a pending operation across a real route unmount and late %s', async (outcome) => {
+    let settle!: (value: unknown) => void
+    let reject!: (error: unknown) => void
+    regenerate.mockImplementation(() => new Promise((resolve, fail) => { settle = resolve; reject = fail }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/tasks/task-1/artifacts?artifact=research_brief&version=1']}>
+      <Routes><Route path="/tasks/task-1/artifacts" element={<ResearchArtifactsView taskId="task-1" />} /><Route path="/tasks/task-1/evidence" element={<Link to="/tasks/task-1/artifacts?artifact=research_brief&version=1">返回产物</Link>} /></Routes><LocationProbe />
+    </MemoryRouter></QueryClientProvider>)
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Cross-route request')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '执行再生成' }))
+    expect(screen.getByRole('button', { name: '关闭并保留反馈' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: '关闭并保留反馈' }))
+    await userEvent.click(screen.getByRole('link', { name: '证据' }))
+    const result = { artifact: makeArtifact('research_brief', 2), snapshot: { version: 8 } }
+    if (outcome === 'success') {
+      await userEvent.click(screen.getByRole('link', { name: '返回产物' }))
+      await userEvent.click(screen.getByRole('button', { name: '继续本次再生成' }))
+      expect(screen.getByRole('button', { name: '执行再生成' })).toBeDisabled()
+      expect(screen.getByRole('textbox', { name: '再生成反馈' })).toBeDisabled()
+      expect(regenerate).toHaveBeenCalledTimes(1)
+      await userEvent.click(screen.getByRole('button', { name: '关闭并保留反馈' }))
+      await userEvent.click(screen.getByRole('link', { name: '证据' }))
+    }
+    latestBriefVersion = 2
+    await act(async () => { if (outcome === 'lost') reject(new MOError(0, 'transport_timeout', 'private')); else settle(result) })
+    expect(screen.getByTestId('location')).toHaveTextContent('/tasks/task-1/evidence')
+    await userEvent.click(screen.getByRole('link', { name: '返回产物' }))
+    await userEvent.click(screen.getByRole('button', { name: '继续本次再生成' }))
+    if (outcome === 'lost') {
+      expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Cross-route request')
+      const original = structuredClone(regenerate.mock.calls[0][0])
+      regenerate.mockResolvedValueOnce(result)
+      await userEvent.click(screen.getByRole('button', { name: '核对本次执行结果' }))
+      await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(2))
+      expect(regenerate.mock.calls[1][0]).toEqual(original)
+    } else {
+      expect(screen.getByText('新版本已生成')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: '查看新版本' }))
+      expect(regenerate).toHaveBeenCalledTimes(1)
+    }
+    expect(screen.getByTestId('location')).toHaveTextContent('version=2')
+  })
+
+  it('does not navigate or clear a different target draft when an earlier request finishes late', async () => {
+    let settle!: (value: unknown) => void
+    regenerate.mockImplementation(() => new Promise((resolve) => { settle = resolve }))
+    renderView()
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Earlier brief')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '执行再生成' }))
+    await userEvent.click(screen.getByRole('button', { name: '关闭并保留反馈' }))
+    await userEvent.click(screen.getByRole('button', { name: /方法评估/ }))
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Newer method input')
+    await act(async () => settle({ artifact: makeArtifact('research_brief', 2), snapshot: { version: 8 } }))
+    expect(screen.getByRole('dialog', { name: '定向再生成方法评估' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Newer method input')
+    expect(screen.getByTestId('location')).toHaveTextContent('artifact=method_assessment')
+    expect(screen.getByTestId('location')).not.toHaveTextContent('version=2')
+  })
   beforeEach(() => {
+    useRegenerationUiStore.setState({ drafts: {} })
     regenerate.mockReset()
+    vi.mocked(createRegenerationPlan).mockReset().mockResolvedValue(previewPlan as never)
+    vi.mocked(approveRegenerationPlan).mockReset().mockResolvedValue({ ...previewPlan, status: 'approved' } as never)
     latestBriefVersion = 1
     vi.mocked(createIdempotencyKey).mockClear()
     vi.mocked(useArtifactIndex).mockImplementation(() => ({
@@ -250,11 +334,17 @@ describe('ResearchArtifactsView', () => {
     await userEvent.click(screen.getByRole('button', { name: '定向再生成' }))
     const dialog = screen.getByRole('dialog', { name: '定向再生成研究简报' })
     expect(within(dialog).getByText(/现有版本、反馈与历史会保留/)).toBeInTheDocument()
-    const submit = within(dialog).getByRole('button', { name: '创建新版本' })
+    const submit = within(dialog).getByRole('button', { name: '预览再生成计划' })
     expect(submit).toBeDisabled()
 
     await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), '补充缺失的基准数据。')
     await userEvent.click(submit)
+
+    await waitFor(() => expect(createRegenerationPlan).toHaveBeenCalledWith('task-1', expect.objectContaining({ base_version: 7, artifact_base_version: 1, target_kind: 'artifact', target_key: 'research_brief' })))
+    expect(regenerate).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: '批准再生成计划' }))
+    expect(regenerate).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByRole('button', { name: '执行再生成' }))
 
     await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(1))
     expect(regenerate).toHaveBeenCalledWith({
@@ -264,6 +354,8 @@ describe('ResearchArtifactsView', () => {
         base_version: 1,
         feedback: '补充缺失的基准数据。',
         idempotency_key: 'artifact-regenerate:uuid-1',
+        approved_regeneration_plan_id: 'plan-1',
+        expected_plan_fingerprint: 'fingerprint-1',
       },
     })
     expect(createIdempotencyKey).toHaveBeenCalledTimes(1)
@@ -278,7 +370,9 @@ describe('ResearchArtifactsView', () => {
     const nextFeedback = within(nextDialog).getByRole('textbox', { name: '再生成反馈' })
     expect(nextFeedback).toHaveValue('')
     await userEvent.type(nextFeedback, '补充缺失的基准数据。')
-    await userEvent.click(within(nextDialog).getByRole('button', { name: '创建新版本' }))
+    await userEvent.click(within(nextDialog).getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '执行再生成' }))
 
     await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(2))
     expect(regenerate.mock.calls[1][0].payload).toMatchObject({
@@ -294,5 +388,57 @@ describe('ResearchArtifactsView', () => {
 
     expect(screen.getByRole('button', { name: '定向再生成' })).toBeDisabled()
     expect(screen.getByText(/历史版本仅供阅读/)).toBeInTheDocument()
+  })
+
+  it('keeps the basis tab and report context when selecting an artifact type and version', async () => {
+    latestBriefVersion = 2
+    renderView('/tasks/task-1/basis?tab=artifacts&reportVersion=7&section=conclusion')
+    await userEvent.click(screen.getByRole('button', { name: /证据图谱/ }))
+    expect(screen.getByTestId('location')).toHaveTextContent('tab=artifacts')
+    expect(screen.getByTestId('location')).toHaveTextContent('reportVersion=7')
+    await userEvent.click(screen.getByRole('button', { name: /研究简报/ }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: /版本/ }), '1')
+    expect(screen.getByTestId('location')).toHaveTextContent('tab=artifacts')
+    expect(screen.getByTestId('location')).toHaveTextContent('version=1')
+  })
+
+  it('retains unknown execution and its original request through dialog close and version updates', async () => {
+    regenerate.mockRejectedValueOnce(new MOError(0, 'transport_timeout', 'private failure'))
+    renderView()
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Preserve this exact request')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '执行再生成' }))
+    expect(await screen.findByText('结果待核对')).toBeInTheDocument()
+    expect(screen.queryByText('private failure')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toBeDisabled()
+    const original = structuredClone(regenerate.mock.calls[0][0])
+    latestBriefVersion = 2
+    await userEvent.click(screen.getByRole('button', { name: '关闭并保留反馈' }))
+    await userEvent.click(screen.getByRole('button', { name: '继续本次再生成' }))
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Preserve this exact request')
+    expect(regenerate).toHaveBeenCalledTimes(1)
+    regenerate.mockRejectedValueOnce(new MOError(409, 'VERSION_CONFLICT', 'private conflict'))
+    await userEvent.click(screen.getByRole('button', { name: '核对本次执行结果' }))
+    await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(2))
+    expect(regenerate.mock.calls[1][0]).toEqual(original)
+    expect(await screen.findByText('版本冲突')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Preserve this exact request')
+  })
+
+  it.each(['preview', 'approve'] as const)('reconciles an unknown %s with the same identity and never executes', async (stage) => {
+    if (stage === 'preview') vi.mocked(createRegenerationPlan).mockRejectedValueOnce(new MOError(0, 'transport_timeout', 'private'))
+    else vi.mocked(approveRegenerationPlan).mockRejectedValueOnce(new MOError(0, 'transport_timeout', 'private'))
+    renderView()
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Only approved changes')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    if (stage === 'approve') await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '核对本次计划状态' }))
+    const calls = stage === 'preview' ? vi.mocked(createRegenerationPlan).mock.calls : vi.mocked(approveRegenerationPlan).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toEqual(calls[1])
+    expect(regenerate).not.toHaveBeenCalled()
   })
 })

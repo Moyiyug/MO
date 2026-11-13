@@ -12,6 +12,8 @@ from ..models.report_regeneration import (
     RegenerationPlanCreate,
 )
 from ..models.report_recovery import ApprovedBudget
+from ..models.report_v3 import CANONICAL_SECTION_KEYS
+from ..models.research_artifact import ArtifactType
 from ..services.report_context import source_fingerprint
 from ..services.report_support_dependencies import plan_targeted_regeneration
 from ..services.report_v3_regeneration import (
@@ -82,6 +84,22 @@ class ReportRegenerationPlanService:
             target_section=target_section,
             feedback_category=request.feedback_category,
         )
+        if request.target_kind == "artifact":
+            if request.artifact_base_version is None:
+                raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "artifact preview requires its separate base version")
+            try:
+                artifact_type = ArtifactType(request.target_key)
+            except ValueError as exc:
+                raise ReportV3Error("ARTIFACT_NOT_FOUND", "artifact target not found", status_code=404) from exc
+            # The artifact entry rebuilds one artifact, then renders the entire report.
+            # It does not use the section entry's byte-preserving reuse path.
+            closure = {
+                "owner_artifact_type": artifact_type,
+                "artifact_types_to_rebuild": (artifact_type,),
+                "rewrite_sections": tuple(CANONICAL_SECTION_KEYS),
+                "revalidate_sections": (),
+                "reuse_sections": (),
+            }
         owner = closure["owner_artifact_type"]
         if request.target_kind == "section" and target_section not in SECTION_ARTIFACT_OWNER:
             raise ReportV3Error("ARTIFACT_NOT_FOUND", "section owner not found", status_code=404)
@@ -89,6 +107,7 @@ class ReportRegenerationPlanService:
             id=uuid4().hex,
             task_id=task_id,
             base_snapshot_version=request.base_version,
+            base_artifact_version=request.artifact_base_version if request.target_kind == "artifact" else None,
             contract_fingerprint=source_fingerprint({"task_id": task_id, "base": request.base_version}),
             target_kind=request.target_kind,
             target_key=request.target_key,
@@ -138,6 +157,12 @@ class ReportRegenerationPlanService:
         plan = RegenerationPlan.model_validate(row.plan)
         if plan.fingerprint != request.expected_fingerprint:
             raise ReportV3Error("VERSION_CONFLICT", "regeneration plan fingerprint is stale")
+        if row.status in {"approved", "claimed", "completed"}:
+            if request.approved_budget != plan.proposed_budget:
+                raise ReportV3Error("VERSION_CONFLICT", "approved budget cannot change on replay")
+            return plan
+        if row.status != "proposed":
+            raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "preview a new plan before approval")
         if request.approved_budget.max_logical_calls < plan.proposed_budget.max_logical_calls:
             raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "approved budget is smaller than the plan")
         approved = plan.model_copy(update={"status": "approved", "proposed_budget": request.approved_budget})

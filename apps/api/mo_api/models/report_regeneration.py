@@ -14,6 +14,7 @@ class RegenerationPlan(BaseModel):
     id: str
     task_id: str
     base_snapshot_version: int = Field(ge=1)
+    base_artifact_version: int | None = Field(default=None, ge=1)
     contract_fingerprint: str
     target_kind: Literal["section", "artifact", "report"]
     target_key: str
@@ -33,6 +34,7 @@ class RegenerationPlan(BaseModel):
 
 class RegenerationPlanCreate(BaseModel):
     base_version: int = Field(ge=1)
+    artifact_base_version: int | None = Field(default=None, ge=1)
     target_kind: Literal["section", "artifact", "report"]
     target_key: str
     feedback: str = Field(min_length=1)

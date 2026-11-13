@@ -6,6 +6,7 @@ import { getRouteTransitionMotion } from './routeTransitionMotion'
 
 interface RouteTransitionProps {
   children: ReactNode
+  /** Stable page identity (pathname), excluding query and anchor state. */
   locationKey: string
 }
 

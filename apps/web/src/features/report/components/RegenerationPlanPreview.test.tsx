@@ -22,9 +22,9 @@ describe('ReportRegenerationPreview', () => {
       <ReportRegenerationPreview plan={plan} onApprove={approve} onExecute={execute} scopeError="RESEARCH_REPLAN_REQUIRED" />,
     )
 
-    expect(screen.getByText('重写：conclusion')).toBeInTheDocument()
-    expect(screen.getByText('仅重检：decision_path')).toBeInTheDocument()
-    expect(screen.getByText('复用：experiment_plan')).toBeInTheDocument()
+    expect(screen.getByText('重写：结论')).toBeInTheDocument()
+    expect(screen.getByText('仅重检：决策路径')).toBeInTheDocument()
+    expect(screen.getByText('复用：实验计划')).toBeInTheDocument()
     expect(screen.getByText(regenerationNextStep('RESEARCH_REPLAN_REQUIRED'))).toBeInTheDocument()
     expect(regenerationNextStep('FULL_REGENERATION_REQUIRED')).toContain('全量报告重建')
     await user.click(screen.getByRole('button', { name: '批准再生成计划' }))

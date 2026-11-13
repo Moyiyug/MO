@@ -542,16 +542,18 @@ async def test_three_entries_do_not_send_an_empty_production_packet(engine, monk
             rewrite_sections=("method_comparison",),
             owner=ArtifactType.METHOD_ASSESSMENT,
         )
-        artifact_plan = _approved_plan(
-            session,
-            plan_id="plan-artifact-empty",
-            task_id=case.task_id,
-            target_kind="artifact",
-            target_key=ArtifactType.METHOD_ASSESSMENT.value,
-            feedback_category="accuracy",
-            rewrite_sections=(),
-            owner=ArtifactType.METHOD_ASSESSMENT,
-        )
+        from mo_api.models.report_regeneration import RegenerationPlanCreate, RegenerationPlanApprove
+        from mo_api.services.report_regeneration_plan import ReportRegenerationPlanService
+        plan_service = ReportRegenerationPlanService(session)
+        artifact_preview = plan_service.create(case.task_id, RegenerationPlanCreate(
+            base_version=1, artifact_base_version=1, target_kind="artifact", target_key=ArtifactType.METHOD_ASSESSMENT.value,
+            feedback="Correct one local assessment sentence.", feedback_category="accuracy",
+            idempotency_key="plan-artifact-empty",
+        ))
+        artifact_plan = plan_service.approve(case.task_id, artifact_preview.id, RegenerationPlanApprove(
+            expected_fingerprint=artifact_preview.fingerprint, approved_budget=artifact_preview.proposed_budget,
+            idempotency_key="approve-artifact-empty",
+        ))
         full_plan = _approved_plan(
             session,
             plan_id="plan-full-empty",

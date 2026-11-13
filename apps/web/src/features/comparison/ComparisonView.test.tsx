@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -51,6 +51,33 @@ const matrix: ComparisonMatrix = {
 const recompute = vi.fn()
 
 describe('ComparisonView', () => {
+  it('rejects negative and blank weights, permits a zero weight with a valid total', async () => {
+    render(<MemoryRouter><ComparisonView taskId="task-1" /></MemoryRouter>)
+    await userEvent.click(screen.getByText('权重编辑'))
+    const quality = screen.getByRole('spinbutton', { name: '权重 quality' })
+    const maturity = screen.getByRole('spinbutton', { name: '权重 maturity' })
+    await userEvent.clear(quality)
+    await userEvent.type(quality, '-0.5')
+    expect(screen.getByRole('button', { name: '应用权重' })).toBeDisabled()
+    await userEvent.clear(quality)
+    await userEvent.clear(maturity)
+    await userEvent.type(maturity, '1')
+    expect(screen.getByRole('button', { name: '应用权重' })).toBeDisabled()
+    expect(recompute).not.toHaveBeenCalled()
+    await userEvent.type(quality, '0')
+    await userEvent.click(screen.getByRole('button', { name: '应用权重' }))
+    expect(recompute).toHaveBeenCalledWith({ taskId: 'task-1', payload: { weights: { quality: 0, maturity: 1 } } })
+  })
+  it('offers focused option and dimension reading before opening the full table', async () => {
+    render(<MemoryRouter><ComparisonView taskId="task-1" /></MemoryRouter>)
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: '阅读方案' }), 'repo:b')
+    expect(screen.getByRole('region', { name: '逐项阅读' })).toHaveTextContent('Mixed results')
+    expect(screen.getByRole('region', { name: '逐项阅读' })).not.toHaveTextContent('Strong evidence')
+    await userEvent.click(screen.getByRole('radio', { name: '按维度' }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: '阅读维度' }), 'maturity')
+    expect(screen.getByRole('region', { name: '逐项阅读' })).toHaveTextContent('Stable releases')
+    expect(screen.getByRole('region', { name: '逐项阅读' })).toHaveTextContent('Limited releases')
+  })
   beforeEach(() => {
     recompute.mockReset()
     recompute.mockResolvedValue(matrix)
@@ -64,10 +91,10 @@ describe('ComparisonView', () => {
     render(<MemoryRouter><ComparisonView taskId="task-1" /></MemoryRouter>)
 
     expect(screen.getByRole('heading', { name: '加权排名' })).toBeInTheDocument()
-    expect(screen.getByText('Repository A')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Repository A' })).toBeInTheDocument()
     expect(screen.getByText('Use Repository A for quality-sensitive prototypes.')).toBeInTheDocument()
     expect(screen.getByText('No bounded runtime benchmark')).toBeInTheDocument()
-    expect(screen.getByText('Strong evidence')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: '逐项阅读' })).getByText('Strong evidence')).toBeInTheDocument()
     const evidenceLinks = screen.getAllByRole('link').filter((link) => link.getAttribute('href') === '/tasks/task-1/evidence?evidence=ev-1')
     expect(evidenceLinks).not.toHaveLength(0)
     for (const link of evidenceLinks) {
@@ -79,6 +106,7 @@ describe('ComparisonView', () => {
   it('makes the total constraint explicit and blocks invalid weight mutation', async () => {
     render(<MemoryRouter><ComparisonView taskId="task-1" /></MemoryRouter>)
 
+    await userEvent.click(screen.getByText('权重编辑'))
     expect(screen.getByText('权重总和 1.00')).toBeInTheDocument()
     const quality = screen.getByRole('spinbutton', { name: '权重 quality' })
     await userEvent.clear(quality)

@@ -28,8 +28,10 @@ const USED_BY_LABELS: Record<string, string> = {
   mechanism_explainer: '机理讲解',
 }
 
-function artifactPath(taskId: string, artifactType: EvidenceRelationship['artifacts'][number]['artifactType'], version: number) {
+function artifactPath(taskId: string, artifactType: EvidenceRelationship['artifacts'][number]['artifactType'], version: number, reportVersion?: number, section?: string) {
   const search = new URLSearchParams({ artifact: artifactType, version: String(version) })
+  if (reportVersion) search.set('reportVersion', String(reportVersion))
+  if (section) search.set('section', section)
   return `${routePaths.tasks.section(taskId, 'artifacts')}?${search.toString()}`
 }
 
@@ -57,6 +59,9 @@ export function EvidenceRelationshipPanel({
     <aside className="m3-panel m3-sticky-side m3-evi-side min-w-0" role="region" aria-label="证据关系">
       <p className="m3-evi-kicker">关联 · 论断 · 产物</p>
       <h2 className="m3-evi-side-title">证据关系</h2>
+      {reportVersion && reportSection && (
+        <Link to={routePaths.tasks.reportSectionEvidence(taskId, reportSection, reportVersion, evidence?.id ?? missingTargetId ?? '')} className="inline-flex text-sm text-m3-primary">在报告中查看</Link>
+      )}
 
       {missingTargetId && !evidence && (
         <div className="mt-4 border border-m3-warn-line bg-m3-warn-surface p-3 text-sm text-m3-on-warn">
@@ -72,20 +77,13 @@ export function EvidenceRelationshipPanel({
 
       {evidence && (
         <>
-          <div className="mt-4 border-t border-[var(--mo-line)] pt-3">
+          <div className="mt-4 border-t border-[var(--m3-outline-variant)] pt-3">
             {evidence.source_type === 'paper' && evidence.quote_or_summary.includes('\n>') ? (
               <PaperExcerpt item={evidence} className="mt-2" />
             ) : (
               <p className="mt-2 text-sm">{toPlainText(evidence.quote_or_summary)}</p>
             )}
-            {reportVersion && reportSection && (
-              <Link
-                to={routePaths.tasks.reportSectionEvidence(taskId, reportSection, reportVersion, evidence.id)}
-                className="mt-3 inline-flex text-xs text-m3-on-primary-container hover:underline"
-              >
-                在报告中查看
-              </Link>
-            )}
+            <p className="mt-3 text-m3-on-surface-variant">原文位置：{evidence.locator || '来源未提供定位信息'}</p>
             <TechnicalDetails
               key={evidence.id}
               evidenceId={evidence.id}
@@ -99,7 +97,7 @@ export function EvidenceRelationshipPanel({
             )}
           </div>
 
-          <section className="mt-5 border-t border-[var(--mo-line)] pt-4">
+          <section className="mt-5 border-t border-[var(--m3-outline-variant)] pt-4">
             <h3 className="text-sm font-semibold">关联论断</h3>
             {!relationship || relationship.claims.length === 0 ? <p className="mt-2 text-sm text-m3-on-surface-variant">暂无可解析的论断关系。</p> : (
               <div className="mt-3 space-y-3">
@@ -107,7 +105,7 @@ export function EvidenceRelationshipPanel({
                   <article key={`${claim.artifactId}-${claim.claimId}`} className="m3-sheet-card">
                     <ClaimLabel label={claim.label} />
                     <p className="mt-2 text-sm">{cardText(claim.claim)}</p>
-                    <Link to={artifactPath(taskId, claim.artifactType, claim.artifactVersion)} className="mt-2 inline-flex items-center gap-1 text-xs text-m3-on-primary-container hover:underline">
+                    <Link to={artifactPath(taskId, claim.artifactType, claim.artifactVersion, reportVersion, reportSection)} className="mt-2 inline-flex items-center gap-1 text-xs text-m3-on-primary-container hover:underline">
                       {ARTIFACT_PRESENTATIONS[claim.artifactType].label} · 版本 {claim.artifactVersion}<ExternalLink className="h-3 w-3" aria-hidden />
                     </Link>
                   </article>
@@ -116,13 +114,13 @@ export function EvidenceRelationshipPanel({
             )}
           </section>
 
-          <section className="mt-5 border-t border-[var(--mo-line)] pt-4">
+          <section className="mt-5 border-t border-[var(--m3-outline-variant)] pt-4">
             <h3 className="text-sm font-semibold">关联产物</h3>
             {!relationship || relationship.artifacts.length === 0 ? <p className="mt-2 text-sm text-m3-on-surface-variant">暂无可解析的产物关系。</p> : (
               <ul className="mt-2 space-y-2">
                 {relationship.artifacts.map((artifact) => (
                   <li key={artifact.artifactId}>
-                    <Link to={artifactPath(taskId, artifact.artifactType, artifact.version)} className="inline-flex items-center gap-1 text-sm text-m3-on-primary-container hover:underline">
+                    <Link to={artifactPath(taskId, artifact.artifactType, artifact.version, reportVersion, reportSection)} className="inline-flex items-center gap-1 text-sm text-m3-on-primary-container hover:underline">
                       {ARTIFACT_PRESENTATIONS[artifact.artifactType].label} · 版本 {artifact.version}<ExternalLink className="h-3 w-3" aria-hidden />
                     </Link>
                   </li>
