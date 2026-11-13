@@ -90,8 +90,9 @@ export function QueryState({
     return <ActionFeedback state="read-error" description={readErrorDescription(error)} action={retry} />
   }
 
+  let content = children
   if (isEmpty || isNoMatch) {
-    return (
+    content = (
       <ActionFeedback
         state={isNoMatch ? 'no-match' : 'empty'}
         title={emptyTitle}
@@ -117,10 +118,8 @@ export function QueryState({
         }
       />
     )
-  }
-
-  if (isBlocked) {
-    return (
+  } else if (isBlocked) {
+    content = (
       <ActionFeedback
         state="waiting"
         title={blockedTitle}
@@ -139,7 +138,7 @@ export function QueryState({
   return (
     <>
       {isError && hasData ? <ActionFeedback state="stale" description="仍显示上次读取的内容。" action={retry} /> : null}
-      {children}
+      {content}
     </>
   )
 }

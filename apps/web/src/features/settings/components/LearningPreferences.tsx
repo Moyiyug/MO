@@ -173,11 +173,11 @@ export function LearningPreferences() {
             <p className="m3-settings-row-title">关注视角</p>
             <p className="m3-settings-row-sub">回答偏重设计思路还是实现细节，已有笔记本可单独调整</p>
           {query.isPending && !server ? <ActionFeedback state="loading" title="正在读取学习偏好" /> : null}
-          {query.isError && !server ? (
+          {query.isError ? (
             <ActionFeedback
-              state="read-error"
-              description="学习偏好读取失败，请重试。"
-              action={<Button variant="outline" size="sm" onClick={() => void query.refetch()}>重试</Button>}
+              state={server ? 'stale' : 'read-error'}
+              description={server ? '仍显示上次读取的学习偏好。' : '学习偏好读取失败，请重试。'}
+              action={<Button variant="outline" size="sm" onClick={() => void query.refetch()}>{server ? '重试读取' : '重试'}</Button>}
             />
           ) : null}
           {server && shown ? (

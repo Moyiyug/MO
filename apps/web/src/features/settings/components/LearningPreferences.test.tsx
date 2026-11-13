@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { LearningPreferences } from '@/types/learningPreferences'
+import { learningPreferenceKeys } from '@/api/learningPreferences'
 
 import { LearningPreferences as LearningPreferencesView } from './LearningPreferences'
 
@@ -61,8 +62,7 @@ function mockServer(initial: LearningPreferences = { lens: 'engineering', level:
   }
 }
 
-function renderView() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+function renderView(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <LearningPreferencesView />
@@ -128,6 +128,28 @@ describe('LearningPreferences', () => {
     server.setFailGet(false)
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect(await screen.findByRole('radio', { name: '工程思路' })).toBeChecked()
+  })
+
+  it('keeps a failed save draft visible and retries only the read after a cache refresh fails', async () => {
+    const server = mockServer()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    renderView(client)
+    await screen.findByRole('radio', { name: '工程思路' })
+    server.setPatchStatus(422)
+    fireEvent.click(screen.getByRole('radio', { name: '实现细节' }))
+    await screen.findByRole('alert')
+
+    server.setFailGet(true)
+    await act(() => client.invalidateQueries({ queryKey: learningPreferenceKeys.global() }))
+    expect(await screen.findByRole('status')).toHaveTextContent('状态暂未同步')
+    expect(screen.getByRole('radio', { name: '实现细节' })).toBeChecked()
+    expect(screen.getByText(/已保存的默认偏好仍是工程思路/)).toBeInTheDocument()
+
+    server.setFailGet(false)
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    await waitFor(() => expect(screen.queryByText('状态暂未同步')).not.toBeInTheDocument())
+    expect(screen.getByRole('radio', { name: '实现细节' })).toBeChecked()
+    expect(server.calls.filter((call) => call.method === 'PATCH')).toHaveLength(1)
   })
 
   it('patches the changed lens and leaves existing notebooks untouched', async () => {

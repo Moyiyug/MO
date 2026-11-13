@@ -137,3 +137,33 @@ it('places confirmation focus on cancel and requires the explicit destructive ac
   expect(remove).toHaveBeenCalledOnce()
   expect(trigger).toHaveFocus()
 })
+
+it.each([false, true])('closes the confirmation on tabbing out (shift: %s)', async (shift) => {
+  const user = userEvent.setup()
+  const remove = vi.fn()
+  render(
+    <>
+      <button type="button">前一个入口</button>
+      <Menu label="对象操作" items={[
+        { key: 'delete', label: '删除', onSelect: remove, confirm: { text: '删除这个笔记？', confirmLabel: '确认删除' } },
+      ]} trigger={(props) => <button type="button" {...props}>对象操作</button>} />
+      <button type="button">后一个入口</button>
+    </>,
+  )
+  await user.click(screen.getByRole('button', { name: '对象操作' }))
+  await user.keyboard('{Enter}')
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  expect(screen.getByRole('group', { name: '删除这个笔记？' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '取消' })).toHaveFocus()
+
+  if (!shift) {
+    await user.tab()
+    expect(screen.getByRole('button', { name: '确认删除' })).toHaveFocus()
+  }
+  await user.tab({ shift })
+  expect(screen.queryByRole('group', { name: '删除这个笔记？' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '对象操作' })).toHaveFocus()
+  await user.tab({ shift })
+  expect(screen.getByRole('button', { name: shift ? '前一个入口' : '后一个入口' })).toHaveFocus()
+  expect(remove).not.toHaveBeenCalled()
+})

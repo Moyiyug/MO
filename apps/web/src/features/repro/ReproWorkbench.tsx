@@ -415,7 +415,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
         </div>}
       />
       {q.isError ? (
-        <ActionFeedback state="stale" description="仍显示上次读取的运行详情。"
+        <ActionFeedback state="stale" className="repro-refresh-feedback" description="仍显示上次读取的运行详情。"
           action={<Button variant="outline" size="sm" onClick={() => void q.refetch()}>重新读取</Button>} />
       ) : null}
       {mine.length || hasQuestions || decision.hasFeedback ? (
@@ -433,7 +433,6 @@ export function ReproWorkbench({ runId }: { runId: string }) {
         <section className="repro-center" aria-label="运行日志">
           <ReproPlanPanel run={run} onRevised={(next) => navigate(routePaths.repro.run(next.id))}
             onRefresh={() => q.refetch({ throwOnError: true })} />
-          {q.error ? <p className="m-4 text-sm text-m3-error" role="status">运行读取失败，保留上次内容。状态暂未同步。</p> : null}
           {run.readonly ? <p className="m-4 text-sm text-m3-on-surface-variant" role="status">历史报告可读；不自动恢复旧进程或重跑命令。</p> : null}
           {run.recoverable ? <div className="m-4 space-y-2">
             <p className="text-sm text-m3-on-surface-variant">服务确认此尝试尚未执行任何仓库命令。可创建新尝试，核对后再开始执行。</p>

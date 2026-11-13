@@ -37,7 +37,7 @@ export function Menu({
   className,
   header,
 }: {
-  trigger: (props: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': 'menu'; 'aria-controls': string }) => ReactNode
+  trigger: (props: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup'?: 'menu'; 'aria-controls': string }) => ReactNode
   items: MenuItem[]
   align?: 'start' | 'end'
   side?: 'top' | 'bottom'
@@ -58,8 +58,8 @@ export function Menu({
     setOpen(false)
     setConfirming(null)
     setPos(null)
-    if (restoreFocus) wrap.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus({ preventScroll: true })
-  }, [])
+    if (restoreFocus) wrap.current?.querySelector<HTMLElement>(`[aria-controls="${id}"]`)?.focus({ preventScroll: true })
+  }, [id])
 
   const openMenu = useCallback((edge: 'first' | 'last') => {
     focusEdge.current = edge
@@ -139,8 +139,15 @@ export function Menu({
       close(true)
       return
     }
-    if (event.key === 'Tab' && !confirming) {
-      close(true)
+    if (event.key === 'Tab') {
+      const confirmButtons = event.currentTarget.querySelectorAll('.ui-menu-confirm button')
+      const boundary = event.shiftKey ? confirmButtons[0] : confirmButtons[confirmButtons.length - 1]
+      if (!boundary || event.target === boundary) {
+        // The trigger, not the end of the document where the popover is portaled,
+        // is the starting point for the next Tab or Shift+Tab.
+        event.preventDefault()
+        close(true)
+      }
       return
     }
     if (confirming) return
@@ -169,9 +176,9 @@ export function Menu({
     <div
       ref={menu}
       id={id}
-      role="menu"
+      role={pending?.confirm ? undefined : 'menu'}
       tabIndex={-1}
-      aria-label={label}
+      aria-label={pending?.confirm ? undefined : label}
       className={cn('ui-menu ui-popover', floating && 'is-floating')}
       data-align={align}
       data-side={floating ? (pos?.side ?? side) : side}
@@ -242,7 +249,7 @@ export function Menu({
           if (open) setPos(null)
         },
         'aria-expanded': open,
-        'aria-haspopup': 'menu',
+        'aria-haspopup': pending?.confirm ? undefined : 'menu',
         'aria-controls': id,
       })}
       {popover && floating && typeof document !== 'undefined' ? createPortal(popover, document.body) : popover}

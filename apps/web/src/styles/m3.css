@@ -84,6 +84,7 @@
   --m3-space-6: 1.5rem;
   --m3-space-8: 2rem;
   --m3-space-12: 3rem;
+  --m3-touch-target: 48px;
   --m3-page-gutter: var(--m3-space-6);
   --m3-focus-color: var(--m3-primary);
   --m3-focus-width: 2px;
@@ -1235,6 +1236,29 @@
 @media (width < 600px) {
   :root { --m3-page-gutter: var(--m3-space-3); }
   .m3-page-title { font-size: var(--m3-type-page-compact); line-height: var(--m3-leading-page-compact); }
+}
+@media (pointer: coarse) {
+  :is(.m3-dialog .ui-btn, .m3-feedback-action > .ui-btn, .m3-workspace-header > .ui-btn,
+      .ui-menu-item, .ui-menu-confirm .ui-btn, .mo-nb-head-tools .ui-btn,
+      .mo-nb-panel-switch > button, .ui-seg > button) {
+    min-width: var(--m3-touch-target);
+    min-height: var(--m3-touch-target);
+  }
+  .m3-dialog > header, .m3-dialog > .m3-section-title { padding-inline-end: var(--m3-touch-target); }
+  .m3-dialog .m3-dialog-header { min-height: var(--m3-touch-target); padding-inline-end: var(--m3-touch-target); }
+  .mo-nb-panel-switch, .ui-menu-confirm > div { flex-wrap: wrap; }
+  .mo-nb-head-tools { flex-wrap: wrap; justify-content: flex-end; }
+  .mo-nb-head-tools > .ui-menu-wrap { flex: none; }
+  .ui-seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    height: auto;
+    max-width: 100%;
+    border-radius: var(--m3-r-lg);
+  }
+  .ui-seg-thumb { display: none; }
+  .ui-seg > button { white-space: normal; overflow-wrap: anywhere; }
+  .ui-seg > button[aria-checked='true'] { background: var(--m3-surface); }
 }
 @media (prefers-reduced-motion: reduce) {
   .mo-nb-col > *, .mo-nb-chat > *, .mo-agent-thread > li,
