@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +9,7 @@ import { ProposalListView } from './ProposalListView'
 
 const navigate = vi.fn()
 const createProposal = vi.fn()
+const refetch = vi.fn()
 
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
@@ -40,6 +41,7 @@ vi.mock('@/api/proposals', () => ({
     isLoading: false,
     isError: false,
     data: mockData,
+    refetch,
   }),
   useCreateProposal: () => ({ isPending: false, mutateAsync: createProposal }),
 }))
@@ -60,12 +62,47 @@ describe('ProposalListView hub', () => {
     mockData = [row()]
     navigate.mockReset()
     createProposal.mockReset()
+    refetch.mockReset()
   })
 
   it('uses MoMark and has no 历史 popover button', () => {
     renderHub()
     expect(screen.getByRole('img', { name: 'MO' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^历史$/ })).toBeNull()
+  })
+
+  it('fills a suggested idea without creating a proposal and submits the selected depth', async () => {
+    createProposal.mockResolvedValue({ conversation_id: 'example' })
+    renderHub()
+    const suggestion = within(screen.getByRole('group', { name: '研究想法示例' })).getAllByRole('button')[0]
+    fireEvent.click(suggestion)
+    const seed = screen.getByRole('textbox', { name: '研究想法' })
+    expect(seed).toHaveValue(suggestion.textContent)
+    expect(createProposal).not.toHaveBeenCalled()
+    const deep = screen.getByRole('radio', { name: /深入/ })
+    expect(deep).toHaveAttribute('type', 'radio')
+    fireEvent.click(deep)
+    fireEvent.click(screen.getByRole('button', { name: '开始开题' }))
+    await waitFor(() => expect(createProposal).toHaveBeenCalledWith({ seed: suggestion.textContent, depth: 'deep' }))
+  })
+
+  it('requires a list read after a lost create response and offers the matching record without replaying the write', async () => {
+    createProposal.mockRejectedValue(new TypeError('Connection interrupted'))
+    refetch.mockResolvedValue({ data: [...mockData, row({ id: 'new', conversation_id: 'new', title: '待核对的新记录', seed: '待核对的想法' })] })
+    renderHub()
+    const seed = screen.getByRole('textbox', { name: '研究想法' })
+    fireEvent.change(seed, { target: { value: '待核对的想法' } })
+    const start = screen.getByRole('button', { name: '开始开题' })
+    fireEvent.click(start)
+    const check = await screen.findByRole('button', { name: '核对开题列表' })
+    expect(start).toBeDisabled()
+    expect(seed).toHaveValue('待核对的想法')
+    fireEvent.click(check)
+    const candidate = await screen.findByRole('button', { name: '待核对的新记录' })
+    expect(navigate).not.toHaveBeenCalled()
+    expect(createProposal).toHaveBeenCalledTimes(1)
+    fireEvent.click(candidate)
+    expect(navigate).toHaveBeenCalledWith('/proposals/new', { state: { returnToPreviousEntry: true } })
   })
 
   it('shows float recent card and 全部历史 for a single proposal', () => {

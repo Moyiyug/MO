@@ -52,10 +52,9 @@ import { useChatFollow } from './useChatFollow'
 import { useStudioGeneration } from './useStudioGeneration'
 import { activateWorkspacePanel, closeWorkspacePanel, initialWorkspaceSelection, resolveWorkspaceLayout, WORKSPACE_GAP, WORKSPACE_RAIL_WIDTH, type WorkspaceSelection } from './workspaceLayout'
 import { useProposal } from '@/api/proposals'
-import { ProposalPanel } from '@/features/proposal/ProposalPanel'
+import { ProposalCurrentStage, ProposalPanel, ProposalProgress } from '@/features/proposal/ProposalPanel'
 import { ProposalStageRail } from '@/features/proposal/ProposalStageRail'
 import { ProposalEmptyState } from '@/features/proposal/ProposalEmptyState'
-import { useProposalAction } from '@/api/proposals'
 import type { ProposalStage } from '@/types/proposal'
 
 /** Typography only — no disclosure fold on chat bubbles (playtest: users hated mid-answer「展开详情»). */
@@ -279,7 +278,6 @@ export function NotebookLayout({
     setSelection(activateWorkspacePanel(citationOrigin.selection, citationOrigin.panel))
   }
   const proposal = useProposal(conversationId, isProposal, isProposal && activeTurn)
-  const proposalAction = useProposalAction(conversationId)
   const [viewingStage, setViewingStage] = useState<ProposalStage | null>(null)
   const proposalStage = proposal.data?.stage
   const [seenStage, setSeenStage] = useState(proposalStage)
@@ -437,6 +435,15 @@ export function NotebookLayout({
           isProposal={isProposal}
         />
       </HeaderPortal>
+      {isProposal && proposal.data ? <ProposalCurrentStage view={proposal.data} visiblePanels={layout.panels} onOpen={(panel) => {
+        setViewingStage(null)
+        panelButtons.current[panel]?.focus({ preventScroll: true })
+        showPanel(panel)
+      }} /> : null}
+      {isProposal && proposal.isError ? <ActionFeedback state={proposal.data ? 'stale' : 'read-error'}
+        description={proposal.data ? '仍显示上次读取的开题进度。' : '无法读取开题进度。'}
+        action={<button type="button" className="m3-btn m3-btn--outlined" disabled={proposal.isFetching}
+          onClick={() => void refetchProposal()}>重试</button>} /> : null}
       <ResponsiveWorkspace
         labels={{ left: isProposal ? '进度' : '来源', main: isProposal ? '讨论' : guidedOn ? '引导学习' : '对话', right: isProposal ? '契约' : 'Studio' }}
         visiblePanels={layout.panels}
@@ -476,15 +483,13 @@ export function NotebookLayout({
         panels={{
           left: isProposal ? (
             proposal.data ? (
-              <ProposalStageRail view={proposal.data} viewing={viewingStage ?? proposal.data.stage} onView={(stage) => {
-                setViewingStage(stage)
-                if (!rightVisible) {
-                  panelButtons.current.right?.focus({ preventScroll: true })
-                  showPanel('right')
-                }
-              }}
-                busy={proposalAction.isPending} onUpgrade={() => proposalAction.mutate({ type: 'depth', depth: 'deep' })} />
-            ) : <aside className="mo-nb-col"><LoaderBlock phase="正在读取开题进度" /></aside>
+              <ProposalStageRail key={conversationId} view={proposal.data} viewing={viewingStage ?? proposal.data.stage}
+                onView={setViewingStage} busy={activeTurn || archived || runBlocked}>
+                <ProposalProgress view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived || runBlocked}
+                  onReturnCurrent={() => setViewingStage(null)}
+                  onAsk={(text, opts) => void send(text, opts?.explain ? { skill: 'notebook-qa' } : {})} />
+              </ProposalStageRail>
+            ) : <aside className="mo-nb-col">{proposal.isPending ? <LoaderBlock phase="正在读取开题进度" /> : null}</aside>
           ) : (
             <SourcesPanel
               notebookId={conversationId}
@@ -539,7 +544,7 @@ export function NotebookLayout({
           ) : (
           <section className="mo-nb-chat" aria-label="对话">
             <header className="mo-nb-col-head mo-nb-chat-head">
-              <h2>对话</h2>
+              <h2>{isProposal ? '讨论' : '对话'}</h2>
               <div className="mo-nb-head-tools">
                 {modeSwitch}
                 <ChatMenu onOpenSettings={openSettings} onCompact={onCompact} />
@@ -632,7 +637,7 @@ export function NotebookLayout({
           ),
           right: isProposal ? (
             proposal.data ? (
-              <ProposalPanel view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived}
+              <ProposalPanel key={conversationId} view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived || runBlocked}
                 onAsk={(text, opts) => void send(text, opts?.explain ? { skill: 'notebook-qa' } : {})} />
             ) : <aside className="mo-nb-col" />
           ) : (

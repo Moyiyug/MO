@@ -331,8 +331,9 @@ describe('TaskLayout', () => {
 
     renderTaskLayout()
 
-    expect(screen.getByText('加载失败')).toBeInTheDocument()
-    expect(screen.getByText('Task request failed')).toBeInTheDocument()
+    expect(screen.getByText('读取失败')).toBeInTheDocument()
+    expect(screen.getByText('暂时无法读取所需数据。')).toBeInTheDocument()
+    expect(screen.queryByText('Task request failed')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
   })
 })

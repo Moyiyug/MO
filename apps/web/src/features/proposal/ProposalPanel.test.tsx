@@ -3,10 +3,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { proposalKeys } from '@/api/proposals'
 import type { ProposalView } from '@/types/proposal'
 
 import {
   ProposalPanel,
+  ProposalProgress,
   SCAN_LANDSCAPE_ASK,
   BUILD_MAP_ASK,
   DRAFT_CONTRACT_ASK,
@@ -38,15 +40,122 @@ function renderPanel(view: ProposalView, onAsk = vi.fn()) {
   const qc = new QueryClient()
   render(
     <QueryClientProvider client={qc}><MemoryRouter>
+      <ProposalProgress view={view} viewing={view.stage} busy={false} onAsk={onAsk} />
       <ProposalPanel view={view} viewing={view.stage} busy={false} onAsk={onAsk} />
     </MemoryRouter></QueryClientProvider>,
   )
   return onAsk
 }
 
+function renderChangingPanel(initial: ProposalView) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const onAsk = vi.fn()
+  const element = (view: ProposalView, viewing = view.stage) => (
+    <QueryClientProvider client={qc}><MemoryRouter>
+      <ProposalProgress view={view} viewing={viewing} busy={false} onAsk={onAsk} />
+      <ProposalPanel view={view} viewing={viewing} busy={false} onAsk={onAsk} />
+    </MemoryRouter></QueryClientProvider>
+  )
+  const rendered = render(element(initial))
+  return {
+    view: (view: ProposalView, viewing?: ProposalView['stage']) => rendered.rerender(element(view, viewing)),
+    cache: () => qc.getQueryData<ProposalView>(proposalKeys.detail(initial.conversation_id)),
+  }
+}
+
 afterEach(() => { vi.restoreAllMocks(); resetStageKickoffsForTests() })
 
 describe('ProposalPanel', () => {
+  it('keeps all contract fields across earlier stage views and explicit conflict reload failures', async () => {
+    const initial = base({ stage: 'contract', contract: { ...base().contract, research_question: '已保存' } })
+    const current = { ...initial, contract: { ...initial.contract, research_question: '远端更新' } }
+    const read = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(current)))
+    const panel = renderChangingPanel(initial)
+    const question = () => screen.getByRole('textbox', { name: '研究问题' })
+    fireEvent.change(question(), { target: { value: '本地草稿' } })
+    panel.view(initial, 'intake')
+    panel.view(initial, 'converge')
+    expect(question()).toHaveValue('本地草稿')
+    panel.view(current)
+    expect(question()).toHaveValue('本地草稿')
+    expect(screen.getByRole('button', { name: '保存契约' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '载入最新契约' }))
+    expect(await screen.findByText('无法载入最新契约，草稿已保留。')).toBeInTheDocument()
+    expect(question()).toHaveValue('本地草稿')
+    fireEvent.click(screen.getByRole('button', { name: '载入最新契约' }))
+    await waitFor(() => expect(question()).toHaveValue('远端更新'))
+    expect(read.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true)
+  })
+
+  it('retains newer typing when an earlier save is confirmed', async () => {
+    const initial = base({ stage: 'contract', contract: { ...base().contract, research_question: '已保存', version: 1 } })
+    const saved = { ...initial, contract: { ...initial.contract, research_question: '已提交' } }
+    let confirm: (response: Response) => void = () => { throw new Error('save was not sent') }
+    const write = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(resolve => { confirm = resolve }))
+    const panel = renderChangingPanel(initial)
+    const question = screen.getByRole('textbox', { name: '研究问题' })
+    fireEvent.change(question, { target: { value: '已提交' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存契约' }))
+    fireEvent.change(question, { target: { value: '请求之后的编辑' } })
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+    confirm(new Response(JSON.stringify(saved)))
+    await waitFor(() => expect(panel.cache()).toEqual(saved))
+    panel.view(saved)
+    expect(question).toHaveValue('请求之后的编辑')
+    expect(await screen.findByText(/仍有未保存/)).toBeInTheDocument()
+  })
+
+  it('keeps derivation selection on failure and guards a rapid duplicate click', async () => {
+    const task = { id: 't1', title: '比较方法', goal: '评价数据', template: 'research_landscape', research_mode: 'paper_only' as const,
+      repo_urls: [], paper_urls: [], task_id: null }
+    const initial = base({ stage: 'contract', gate: { ok: false, reason: null, can_derive: true },
+      contract: { ...base().contract, research_question: '对照问题' }, task_proposals: [task] })
+    const derived = { ...initial, task_proposals: [{ ...task, task_id: 'new-task' }] }
+    const write = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'private server detail' }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(derived)))
+    const panel = renderChangingPanel(initial)
+    const check = screen.getByRole('checkbox', { name: /比较方法/ })
+    fireEvent.click(check)
+    fireEvent.click(screen.getByRole('button', { name: /创建 1 个任务/ }))
+    expect(await screen.findByRole('alert')).not.toHaveTextContent('private server detail')
+    expect(check).toBeChecked()
+    const derive = screen.getByRole('button', { name: /创建 1 个任务/ })
+    fireEvent.click(derive)
+    fireEvent.click(derive)
+    await waitFor(() => expect(panel.cache()).toEqual(derived))
+    panel.view(derived)
+    expect(screen.getByRole('link', { name: /比较方法/ })).toHaveAttribute('href', '/tasks/new-task/plan')
+    expect(write.mock.calls).toHaveLength(2)
+    expect(write.mock.calls.every(([url]) => String(url).endsWith('/derive'))).toBe(true)
+  })
+
+  it('scopes a passing check to the saved design and honors the stale review after saving text', async () => {
+    const check = { schema_version: 1 as const, design_hash: 'a'.repeat(64), source_binding: 'b'.repeat(64),
+      status: 'conditionally_consistent' as const, issues: [], checked_fields: ['objective'], unconfirmed_fields: [] }
+    const initial = base({ stage: 'contract', gate: { ok: false, reason: null },
+      contract: { ...base().contract, research_question: '原问题', version: 1 },
+      experiment_design: { objective: '比较方法' }, experiment_review: check })
+    const stale = { ...initial, contract: { ...initial.contract, research_question: '修改后的问题' },
+      gate: { ok: false, reason: '请先核对影响实验方案的条件。', can_force: false, can_derive: false },
+      experiment_review: { ...check, status: 'needs_information' as const, issues: [
+        { code: 'DESIGN_REVIEW_STALE', field: 'experiment_design', severity: 'question' as const, message: '契约条件或引用来源已变化，请重新核对实验设计。' },
+      ], checked_fields: [], unconfirmed_fields: ['experiment_design'] },
+    }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(stale)))
+    const panel = renderChangingPanel(initial)
+    fireEvent.change(screen.getByRole('textbox', { name: '研究问题' }), { target: { value: '修改后的问题' } })
+    expect(screen.getByText(/未保存文字尚未核对/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '保存契约' }))
+    await waitFor(() => expect(panel.cache()).toEqual(stale))
+    panel.view(stale)
+    expect(screen.getByText(/最近冻结版本 v1/)).toBeInTheDocument()
+    expect(screen.getByText('还需确认')).toBeInTheDocument()
+    expect(screen.queryByText('已核对已知条件')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '核对实验条件' })).toBeEnabled()
+  })
   it('submits frontier answers; 不知道 sends an empty answer for the default', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(base()), { status: 200 }))
     renderPanel(base({ frontier: { stage: 'intake', round: 1, open: true, questions: [

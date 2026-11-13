@@ -36,7 +36,7 @@ export function ProposalHistoryView() {
         <Link to={routePaths.proposals()} className="mo-pr-history-back">
           <ArrowLeft aria-hidden="true" /> 返回
         </Link>
-        <h1>全部开题</h1>
+        <h1 className="m3-page-title">全部开题</h1>
         <label className="mo-pr-history-search">
           <Search aria-hidden="true" />
           <input

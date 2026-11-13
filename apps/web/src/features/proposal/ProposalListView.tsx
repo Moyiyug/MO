@@ -1,24 +1,28 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
-
 import { useCreateProposal, useProposals } from '@/api/proposals'
-import { notebookErrorText } from '@/api/notebooks'
 import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 import { useFocusNewEntry } from '@/app/navigationContext'
 import { routePaths } from '@/app/routePaths'
 import { MoMark } from '@/components/brand/MoLogo'
-import { LoaderBlock } from '@/components/ui/loading'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { notebookWriteUnconfirmed } from '@/features/notebook/notebookWrites'
 import type { ProposalDepth, ProposalSummary } from '@/types/proposal'
 
 import { ProposalCard } from './ProposalCard'
 import { RECENT_N } from './proposalDisplay'
 
-/**
- * 开题 hub — Gemini homepage feel.
- * Centered greeting + soft prompt + depth chips + CTA; float recent cards below;
- * full list via「展开全部」→ /proposals/history (Task 3 wires the route).
- */
+const examples = [
+  '小模型靠检索能否追上大模型的问答效果？',
+  '有限算力下，如何比较不同的向量索引？',
+]
+
+const depthOptions = [
+  { value: 'fast', label: '快速', description: '先缩小范围，确定一个可研究的问题。' },
+  { value: 'deep', label: '深入', description: '多比较几种方向，逐项质询关键假设。' },
+] as const
+
 export function ProposalListView() {
   const list = useProposals()
   const create = useCreateProposal()
@@ -26,10 +30,14 @@ export function ProposalListView() {
   const { hash } = useLocation()
   useFocusNewEntry(hash, 'proposal-seed')
   const composing = useRef(false)
+  const editor = useRef<HTMLTextAreaElement>(null)
   const submitting = useRef(false)
   const [seed, setSeed] = useState('')
   const [depth, setDepth] = useState<ProposalDepth>('fast')
   const [error, setError] = useState<string | null>(null)
+  const [unconfirmed, setUnconfirmed] = useState<{
+    seed: string; depth: ProposalDepth; before: string[]; state: 'unchecked' | 'checking' | 'failed' | 'checked'; candidates?: ProposalSummary[];
+  } | null>(null)
 
   const sorted = useMemo(() => {
     const rows = [...(list.data ?? [])]
@@ -45,19 +53,42 @@ export function ProposalListView() {
 
   const start = async () => {
     const trimmedSeed = seed.trim()
-    if (!trimmedSeed || submitting.current || create.isPending) return
+    if (!trimmedSeed || submitting.current || create.isPending ||
+      (unconfirmed && (unconfirmed.state !== 'checked' || unconfirmed.candidates?.length))) return
     submitting.current = true
     setError(null)
+    const before = sorted.map(proposal => proposal.id)
+    setUnconfirmed(null)
     try {
       const view = await create.mutateAsync({ seed: trimmedSeed, depth })
-      setSeed('')
+      if (!view?.conversation_id) {
+        setUnconfirmed({ seed: trimmedSeed, depth, before, state: 'unchecked' })
+        return
+      }
       navigate(routePaths.proposal(view.conversation_id), { state: { returnToPreviousEntry: true } })
     } catch (e) {
-      setError(notebookErrorText(e, '没能创建开题，请重试。'))
+      if (notebookWriteUnconfirmed(e)) setUnconfirmed({ seed: trimmedSeed, depth, before, state: 'unchecked' })
+      else setError('没能创建开题。想法已保留，请重试。')
     } finally {
       submitting.current = false
     }
   }
+
+  const reconcile = async () => {
+    if (!unconfirmed || unconfirmed.state === 'checking') return
+    setUnconfirmed({ ...unconfirmed, state: 'checking' })
+    try {
+      const latest = await list.refetch({ cancelRefetch: true, throwOnError: true })
+      if (!latest.data) throw new Error('Missing proposal list')
+      // The list exposes a truncated seed and carries no request identity. Offer candidates for the user to inspect.
+      const candidates = latest.data.filter(p => !unconfirmed.before.includes(p.id)
+        && p.depth === unconfirmed.depth && p.seed === Array.from(unconfirmed.seed).slice(0, 200).join(''))
+      setUnconfirmed({ ...unconfirmed, state: 'checked', candidates })
+    } catch {
+      setUnconfirmed({ ...unconfirmed, state: 'failed' })
+    }
+  }
+  const awaitingRead = unconfirmed && unconfirmed.state !== 'checked'
 
   return (
     <div className="mo-pr-gemini">
@@ -66,19 +97,21 @@ export function ProposalListView() {
           <span className="mo-pr-gemini-mark">
             <MoMark title="MO" />
           </span>
-          <h1>你想研究什么？</h1>
+          <h1 className="m3-page-title">你想研究什么？</h1>
           <p>一句话就行，可以很模糊。导师会带你从想法走到可执行的研究任务。</p>
         </header>
 
         <section className="mo-pr-gemini-prompt" aria-label="新建开题">
           <textarea
+            ref={editor}
             id="proposal-seed"
             rows={3}
+            maxLength={2000}
             aria-label="研究想法"
             onCompositionStart={() => { composing.current = true }}
             onCompositionEnd={() => { composing.current = false }}
             value={seed}
-            placeholder="例如：小模型靠检索能否追上大模型的问答效果"
+            placeholder="写下你的研究想法"
             onChange={(e) => setSeed(e.target.value)}
             onKeyDown={(e) => {
               if (shouldSubmitOnEnter(e, composing.current)) {
@@ -87,46 +120,53 @@ export function ProposalListView() {
               }
             }}
           />
+          <div className="mo-pr-examples" role="group" aria-label="研究想法示例">
+            {examples.map(example => (
+              <button key={example} type="button" className="m3-btn m3-btn--outlined" onClick={() => {
+                setSeed(example)
+                editor.current?.focus()
+              }}>{example}</button>
+            ))}
+          </div>
           <div className="mo-pr-gemini-prompt-bar">
-            <div className="mo-pr-gemini-chips" role="radiogroup" aria-label="深度档位">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={depth === 'fast'}
-                className={depth === 'fast' ? 'is-on' : ''}
-                onClick={() => setDepth('fast')}
-              >
-                快速 · 约 8 轮
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={depth === 'deep'}
-                className={depth === 'deep' ? 'is-on' : ''}
-                onClick={() => setDepth('deep')}
-              >
-                深入 · 约 16 轮
-              </button>
-            </div>
+            <fieldset className="mo-pr-depth-options">
+              <legend>开题深度</legend>
+              {depthOptions.map(option => (
+                <label key={option.value} className="mo-pr-radio">
+                  <input type="radio" name="proposal-depth" value={option.value} checked={depth === option.value}
+                    aria-label={option.label} aria-describedby={`proposal-depth-${option.value}`} onChange={() => setDepth(option.value)} />
+                  <span><strong>{option.label}</strong><span id={`proposal-depth-${option.value}`}>{option.description}</span></span>
+                </label>
+              ))}
+            </fieldset>
             <button
               type="button"
-              className="mo-pr-gemini-go"
-              disabled={create.isPending}
+              className="m3-btn m3-btn--filled"
+              disabled={create.isPending || !seed.trim() || Boolean(awaitingRead || unconfirmed?.candidates?.length)}
               onClick={() => void start()}
             >
               开始开题
               <ArrowRight aria-hidden="true" />
             </button>
           </div>
-          {error ? <p role="alert" className="mo-pr-error">{error}</p> : null}
+          {error ? <ActionFeedback state="submit-error" description={error} /> : null}
+          {create.isPending ? <ActionFeedback state="pending" title="正在创建开题" /> : null}
+          {unconfirmed ? <ActionFeedback state="unknown" description={unconfirmed.state === 'failed'
+            ? '开题列表读取失败，想法已保留。'
+            : unconfirmed.state === 'checked'
+              ? unconfirmed.candidates?.length ? '发现可能对应的开题。请先打开记录核对。' : '列表暂未找到可能对应的开题。你可以继续核对，或明确重新提交。'
+              : '暂时无法确认开题是否已创建。想法已保留。'}
+            action={<button type="button" className="m3-btn m3-btn--outlined" disabled={unconfirmed.state === 'checking'}
+              onClick={() => void reconcile()}>核对开题列表</button>} /> : null}
+          {unconfirmed?.candidates?.map(candidate => <button key={candidate.id} type="button" className="m3-btn m3-btn--text"
+            onClick={() => openProposal(candidate)}>{candidate.title}</button>)}
         </section>
 
         <section className="mo-pr-gemini-recent" aria-label="最近开题">
-          {list.isLoading ? <LoaderBlock /> : null}
+          {list.isLoading ? <ActionFeedback state="loading" title="正在读取开题记录" /> : null}
           {list.isError ? (
-            <p role="alert" className="ui-callout ui-callout--danger">
-              开题列表暂时无法加载。
-            </p>
+            <ActionFeedback state={list.data ? 'stale' : 'read-error'} description={list.data ? '仍显示上次读取的开题。' : '开题列表暂时无法加载。'}
+              action={<button type="button" className="m3-btn m3-btn--outlined" disabled={list.isFetching} onClick={() => void list.refetch()}>重试</button>} />
           ) : null}
           {!list.isLoading && !list.isError && recent.length === 0 ? (
             <p className="mo-pr-gemini-muted">还没有开题。在上方写下想法即可开始。</p>

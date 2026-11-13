@@ -1,5 +1,9 @@
 import { Check, Circle, CircleDot, History, Rocket, Telescope } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
 
+import { useProposalAction, useProposalActionPending, useReadCurrentProposal } from '@/api/proposals'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { notebookWriteUnconfirmed } from '@/features/notebook/notebookWrites'
 import type { ProposalStage, ProposalView } from '@/types/proposal'
 
 const STAGE_HINT: Record<ProposalStage, string> = {
@@ -9,17 +13,45 @@ const STAGE_HINT: Record<ProposalStage, string> = {
   vet: '方向质询与选择',
   contract: '研究契约与任务',
 }
+const STATE_TEXT = { done: '已完成', active: '当前阶段', todo: '未开始', stale: '待更新' }
 
 export interface ProposalStageRailProps {
   view: ProposalView
   viewing: ProposalStage
   onView: (stage: ProposalStage) => void
-  onUpgrade: () => void
   busy?: boolean
+  children?: ReactNode
 }
 
-export function ProposalStageRail({ view, viewing, onView, onUpgrade, busy }: ProposalStageRailProps) {
+export function ProposalStageRail({ view, viewing, onView, busy, children }: ProposalStageRailProps) {
   const { limits } = view
+  const action = useProposalAction(view.conversation_id)
+  const actionPending = useProposalActionPending(view.conversation_id)
+  const readCurrent = useReadCurrentProposal(view.conversation_id)
+  const [feedback, setFeedback] = useState<'unknown' | 'failed' | 'checking' | 'read-failed' | 'read' | null>(null)
+  const upgrading = useRef(false)
+  async function upgrade() {
+    if (busy || actionPending || upgrading.current) return
+    upgrading.current = true
+    setFeedback(null)
+    try {
+      const latest = await action.mutateAsync({ type: 'depth', depth: 'deep' })
+      if (latest?.depth !== 'deep') setFeedback('unknown')
+    } catch (error) {
+      setFeedback(notebookWriteUnconfirmed(error) ? 'unknown' : 'failed')
+    } finally {
+      upgrading.current = false
+    }
+  }
+  async function check() {
+    setFeedback('checking')
+    try {
+      const latest = await readCurrent()
+      setFeedback(latest.depth === 'deep' ? null : 'read')
+    } catch {
+      setFeedback('read-failed')
+    }
+  }
   return (
     <aside className="mo-nb-col mo-pr-rail" aria-label="开题阶段">
       <header className="mo-nb-col-head"><h2>开题进度</h2></header>
@@ -31,11 +63,11 @@ export function ProposalStageRail({ view, viewing, onView, onUpgrade, busy }: Pr
             return (
               <li key={s.id}>
                 <button type="button" className={`mo-pr-step is-${s.state} ${viewing === s.id ? 'is-viewing' : ''}`}
-                  aria-current={s.state === 'active' ? 'step' : undefined} onClick={() => onView(s.id)}>
+                  aria-current={s.id === view.stage ? 'step' : undefined} aria-pressed={viewing === s.id} onClick={() => onView(s.id)}>
                   <span className="mo-pr-step-dot" aria-hidden="true"><Icon /></span>
                   <span className="mo-pr-step-text">
                     <strong>{i + 1}. {s.label}</strong>
-                    <small>{s.state === 'stale' ? '前面改过，可能需要更新' : STAGE_HINT[s.id]}</small>
+                    <small>{s.id === view.stage ? STATE_TEXT.active : STATE_TEXT[s.state]} · {STAGE_HINT[s.id]}</small>
                   </span>
                   {s.rounds ? <span className="mo-pr-step-count" title="已问轮数">{s.rounds}</span> : null}
                 </button>
@@ -43,15 +75,22 @@ export function ProposalStageRail({ view, viewing, onView, onUpgrade, busy }: Pr
             )
           })}
         </ol>
-        <section className="mo-pr-depth" aria-label="深度档位">
-          <h3>深度档位</h3>
+        {children}
+        <details className="mo-pr-depth">
+          <summary>开题深度 · {view.depth === 'deep' ? '深入' : '快速'}</summary>
           <p><strong>{view.depth === 'deep' ? '深入' : '快速'}</strong>：每阶段最多 {limits.stage_rounds} 轮、全程 {limits.total_rounds} 轮，每轮 ≤{limits.per_round} 题；已用 {view.round_count} 轮。</p>
+          {feedback === 'failed' ? <ActionFeedback state="submit-error" description="未能升级开题深度，请重试。" /> : null}
+          {feedback === 'checking' ? <ActionFeedback state="loading" title="正在读取开题深度" /> : null}
+          {feedback === 'read' ? <ActionFeedback state="unknown" description="服务端仍显示快速模式。可以重新提交升级。" /> : null}
+          {feedback === 'unknown' || feedback === 'read-failed' ? <ActionFeedback state="unknown"
+            description={feedback === 'read-failed' ? '开题进度读取失败。' : '暂时无法确认开题深度是否更新。'}
+            action={<button type="button" className="m3-btn m3-btn--outlined" onClick={() => void check()}>核对开题深度</button>} /> : null}
           {view.depth === 'fast' ? (
-            <button type="button" className="ui-btn ui-btn--secondary" disabled={busy} onClick={onUpgrade}>
+            <button type="button" className="m3-btn m3-btn--outlined" disabled={busy || actionPending || feedback === 'unknown' || feedback === 'checking' || feedback === 'read-failed'} onClick={() => void upgrade()}>
               <Rocket aria-hidden="true" />升级为深入
             </button>
           ) : null}
-        </section>
+        </details>
       </div>
     </aside>
   )

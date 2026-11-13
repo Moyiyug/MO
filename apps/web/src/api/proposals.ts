@@ -1,16 +1,24 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { ProposalContractPatch, ProposalDepth, ProposalStage, ProposalSummary, ProposalView, LandscapeLabel } from '@/types/proposal'
 
-import { api } from './client'
+import { MOError, api } from './client'
 
 export const proposalKeys = {
   all: ['proposals'] as const,
   list: () => ['proposals', 'list'] as const,
   detail: (cid: string) => ['proposals', cid] as const,
+  action: (cid: string) => ['proposal-action', cid] as const,
 }
 
 const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) })
+async function readProposal(cid: string, signal?: AbortSignal) {
+  const view = await api<ProposalView>(`/api/proposals/${encodeURIComponent(cid)}`, { signal })
+  if (view?.conversation_id !== cid || !view.contract || !Array.isArray(view.task_proposals)) {
+    throw new MOError(200, 'unexpected_status', 'Missing current proposal data')
+  }
+  return view
+}
 
 export function useProposals() {
   return useQuery({ queryKey: proposalKeys.list(), queryFn: () => api<ProposalSummary[]>('/api/proposals') })
@@ -19,16 +27,26 @@ export function useProposals() {
 export function useProposal(cid: string | undefined, enabled = true, poll = false) {
   return useQuery({
     queryKey: proposalKeys.detail(cid ?? ''),
-    queryFn: () => api<ProposalView>(`/api/proposals/${encodeURIComponent(cid!)}`),
+    queryFn: ({ signal }) => readProposal(cid!, signal),
     enabled: Boolean(cid) && enabled,
     refetchInterval: poll ? 2500 : false,
     retry: false,
   })
 }
 
+export function useReadCurrentProposal(cid: string) {
+  const qc = useQueryClient()
+  return async () => {
+    const queryKey = proposalKeys.detail(cid)
+    await qc.cancelQueries({ queryKey, exact: true })
+    return qc.fetchQuery({ queryKey, queryFn: ({ signal }) => readProposal(cid, signal), staleTime: 0, retry: false })
+  }
+}
+
 export function useCreateProposal() {
   const qc = useQueryClient()
   return useMutation({
+    retry: false,
     mutationFn: (body: { seed: string; depth: ProposalDepth; title?: string }) => api<ProposalView>('/api/proposals', post(body), 201),
     onSuccess: () => qc.invalidateQueries({ queryKey: proposalKeys.all }),
   })
@@ -67,10 +85,18 @@ function request(cid: string, a: ProposalAction): Promise<ProposalView> {
 export function useProposalAction(cid: string) {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: proposalKeys.action(cid),
+    retry: false,
     mutationFn: (a: ProposalAction) => request(cid, a),
-    onSuccess: (view) => {
+    onSuccess: async (view) => {
+      if (view?.conversation_id !== cid) return
+      await qc.cancelQueries({ queryKey: proposalKeys.detail(cid), exact: true })
       qc.setQueryData(proposalKeys.detail(cid), view)
       void qc.invalidateQueries({ queryKey: proposalKeys.list() })
     },
   })
+}
+
+export function useProposalActionPending(cid: string) {
+  return useIsMutating({ mutationKey: proposalKeys.action(cid), exact: true }) > 0
 }

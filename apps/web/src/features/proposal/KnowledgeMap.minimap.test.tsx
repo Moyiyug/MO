@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { MapNode } from '@/types/proposal'
+import type { CheckpointResult, MapNode } from '@/types/proposal'
 
 import { KnowledgeMap } from './KnowledgeMap'
 
@@ -63,4 +63,20 @@ describe('KnowledgeMap minimap', () => {
     expect(screen.queryByRole('button', { name: '小地图' })).toBeNull()
     expect(screen.queryByTestId('km-minimap')).toBeNull()
   })
+})
+
+it('keeps a late result with its submitted concept while the list remains usable', async () => {
+  let confirm: (receipt: CheckpointResult) => void = () => { throw new Error('answer was not submitted') }
+  const onAnswer = vi.fn(() => new Promise<CheckpointResult>(resolve => { confirm = resolve }))
+  render(<KnowledgeMap nodes={[node('甲概念'), node('乙概念')]} defaultView="list" onAnswer={onAnswer} onAskAgent={vi.fn()} />)
+  const list = screen.getByRole('list', { name: '概念列表' })
+  fireEvent.click(screen.getByRole('radio', { name: '甲' }))
+  fireEvent.click(screen.getByRole('button', { name: '提交' }))
+  fireEvent.click(within(list).getByRole('button', { name: /乙概念/ }))
+  confirm({ node_id: '甲概念', correct: true, status: 'mastered', answer_index: 0, explain: '甲的解析', your_answer: '甲', correct_answer: '甲' })
+  await waitFor(() => expect(screen.getByRole('button', { name: '不知道' })).toBeEnabled())
+  expect(screen.queryByText('甲的解析')).not.toBeInTheDocument()
+  fireEvent.click(within(list).getByRole('button', { name: /甲概念/ }))
+  expect(screen.getByText('甲的解析')).toBeInTheDocument()
+  expect(onAnswer).toHaveBeenCalledExactlyOnceWith('甲概念', 0)
 })

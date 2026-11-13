@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
-  Controls,
   Handle,
   MarkerType,
   MiniMap,
@@ -14,8 +13,10 @@ import {
   type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Check, CircleHelp, MessageCircleQuestion, TriangleAlert, X } from 'lucide-react'
+import { Check, CircleHelp, Maximize, MessageCircleQuestion, Minus, Plus, TriangleAlert, X } from 'lucide-react'
 
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { notebookWriteUnconfirmed } from '@/features/notebook/notebookWrites'
 import type { CheckpointResult, MapEdge, MapNode } from '@/types/proposal'
 
 import { persistedResult } from './knowledgeResult'
@@ -59,6 +60,7 @@ export interface KnowledgeMapProps {
   nodes: MapNode[]
   edges?: MapEdge[]
   busy?: boolean
+  defaultView?: 'list' | 'graph'
   onAnswer: (nodeId: string, choice: number | null) => Promise<CheckpointResult | undefined>
   onAskAgent: (text: string) => void
 }
@@ -75,27 +77,43 @@ function FitOnLayout({ token }: { token: string }) {
   const { fitView } = useReactFlow()
   useEffect(() => {
     const id = requestAnimationFrame(() => {
-      fitView({ padding: 0.22, maxZoom: 1.15, duration: 200 })
+      fitView({ padding: 0.22, maxZoom: 1.15 })
     })
     return () => cancelAnimationFrame(id)
   }, [token, fitView])
   return null
 }
 
-function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent }: KnowledgeMapProps) {
+function MapControls() {
+  const { zoomIn, zoomOut, fitView } = useReactFlow()
+  return (
+    <div className="mo-km-controls" role="group" aria-label="关系图缩放">
+      <button type="button" className="m3-btn m3-btn--icon" aria-label="放大关系图" onClick={() => void zoomIn()}><Plus aria-hidden="true" /></button>
+      <button type="button" className="m3-btn m3-btn--icon" aria-label="缩小关系图" onClick={() => void zoomOut()}><Minus aria-hidden="true" /></button>
+      <button type="button" className="m3-btn m3-btn--icon" aria-label="适应画布" onClick={() => void fitView({ padding: 0.22 })}><Maximize aria-hidden="true" /></button>
+    </div>
+  )
+}
+
+type Answer = { choice: number | null; result: CheckpointResult | null; error?: 'unknown' | 'failed' }
+
+function KnowledgeMapInner({ nodes, edges: edgesProp, busy, defaultView = 'graph', onAnswer, onAskAgent }: KnowledgeMapProps) {
   const [selectedId, setSelectedId] = useState<string | null>(() => nodes.find((n) => n.status === 'untested')?.id ?? nodes[0]?.id ?? null)
-  const [choice, setChoice] = useState<number | null>(null)
-  const [result, setResult] = useState<CheckpointResult | null>(null)
+  const [presentation, setPresentation] = useState(defaultView)
+  const [answers, setAnswers] = useState<Record<string, Answer>>({})
+  const [submitting, setSubmitting] = useState<string | null>(null)
+  const locked = useRef(false)
   const [minimapOpen, setMinimapOpen] = useState(false)
   const showMinimapToggle = nodes.length > 3
-  const selected = nodes.find((n) => n.id === selectedId) ?? null
-  // Restore the stored answer whenever the selection changes (render-time reset, no effect cascade).
-  const [seenSelectedId, setSeenSelectedId] = useState<string | null | undefined>(undefined)
-  if (seenSelectedId !== selectedId) {
-    setSeenSelectedId(selectedId)
-    const prior = selected ? persistedResult(selected) : null
-    setChoice(prior ? selected!.last_answer ?? null : null)
-    setResult(prior)
+  const selected = nodes.find(n => n.id === selectedId) ?? nodes[0]
+  const savedResult = selected ? persistedResult(selected) : null
+  const answer = selected ? answers[selected.id] ?? { choice: selected.last_answer, result: savedResult } : null
+  const choice = answer?.choice ?? null
+  const result = answer?.result ?? null
+  const disabled = Boolean(busy || submitting)
+
+  function setAnswer(id: string, next: Answer) {
+    setAnswers(previous => ({ ...previous, [id]: next }))
   }
 
   const mapEdges = useMemo(() => collectMapEdges(nodes, edgesProp), [nodes, edgesProp])
@@ -137,7 +155,6 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
   const flowEdges = useMemo<Edge[]>(
     () => mapEdges.map((e) => {
       const mastered = e.kind === 'prereq' && nodes.find((x) => x.id === e.source)?.status === 'mastered'
-      const animated = e.kind === 'related'
       const hierarchical = e.kind === 'prereq'
       const sy = pos[e.source]?.y ?? 0
       const ty = pos[e.target]?.y ?? 0
@@ -153,10 +170,9 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
         targetHandle,
         type: hierarchical || !sameBand ? 'smoothstep' : 'bezier',
         className: `mo-km-edge is-${e.kind} ${mastered ? 'is-mastered' : ''}`,
-        animated,
         label: EDGE_KIND_LABEL[e.kind],
-        labelStyle: { fontSize: 10, fill: '#5f6368' },
-        labelBgStyle: { fill: '#fff', fillOpacity: 0.85 },
+        labelStyle: { fill: 'var(--m3-on-surface-variant)' },
+        labelBgStyle: { fill: 'var(--m3-surface)' },
         labelBgPadding: [4, 2] as [number, number],
         markerEnd: e.kind === 'prereq'
           ? { type: MarkerType.ArrowClosed, width: 16, height: 16 }
@@ -175,16 +191,37 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
   const counts = { mastered: nodes.filter((n) => n.status === 'mastered').length, gap: nodes.filter((n) => n.status === 'gap').length }
 
   const submit = async (value: number | null) => {
-    if (!selected) return
-    const r = await onAnswer(selected.id, value)
-    if (r) setResult(r)
+    if (!selected || disabled || locked.current) return
+    const id = selected.id
+    locked.current = true
+    setSubmitting(id)
+    try {
+      const receipt = await onAnswer(id, value)
+      setAnswer(id, receipt?.node_id === id ? { choice: value, result: receipt } : { choice: value, result: null, error: 'unknown' })
+    } catch (error) {
+      setAnswer(id, { choice: value, result: null, error: notebookWriteUnconfirmed(error) ? 'unknown' : 'failed' })
+    } finally {
+      setSubmitting(null)
+      locked.current = false
+    }
   }
 
   const nameOf = (id: string) => nodes.find((n) => n.id === id)?.label ?? id
 
   return (
     <div className="mo-km" aria-label="知识地图">
-      <div className="mo-km-canvas">
+      <div className="mo-km-modes" role="group" aria-label="知识地图视图">
+        <button type="button" className="m3-btn m3-btn--outlined" aria-pressed={presentation === 'list'} onClick={() => setPresentation('list')}>概念列表</button>
+        <button type="button" className="m3-btn m3-btn--outlined" aria-pressed={presentation === 'graph'} onClick={() => setPresentation('graph')}>关系图</button>
+      </div>
+      {presentation === 'list' ? (
+        <ul className="mo-km-list" aria-label="概念列表">
+          {nodes.map(node => <li key={node.id}><button type="button" className="mo-km-list-node"
+            aria-pressed={selected?.id === node.id} onClick={() => setSelectedId(node.id)}>
+            <strong>{node.label}</strong><span>{MASTERY_TEXT[node.status]}</span>
+          </button></li>)}
+        </ul>
+      ) : <div className="mo-km-canvas">
         <ReactFlow
           nodes={flowNodes}
           edges={flowEdges}
@@ -200,7 +237,7 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
         >
           <FitOnLayout token={layoutToken} />
           <Background gap={20} size={1.2} color="var(--m3-outline-variant)" />
-          <Controls showInteractive={false} position="bottom-left" />
+          <MapControls />
           {showMinimapToggle && minimapOpen ? (
             <MiniMap
               key={layoutToken}
@@ -211,14 +248,14 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
               ariaLabel="知识地图缩略图"
               style={{ width: 200, height: 140 }}
               offsetScale={2}
-              bgColor="var(--ui-surface, #fff)"
-              maskColor="rgba(47, 79, 208, 0.10)"
-              nodeStrokeColor="#ffffff"
+              bgColor="var(--m3-surface)"
+              maskColor="color-mix(in srgb, var(--m3-primary) 10%, transparent)"
+              nodeStrokeColor="var(--m3-surface)"
               nodeStrokeWidth={2}
               nodeBorderRadius={6}
               nodeColor={(n) => {
                 const s = (n.data as KNodeData | undefined)?.node?.status
-                return s === 'mastered' ? '#34a853' : s === 'gap' ? '#f29900' : '#9aa0a6'
+                return s === 'mastered' ? 'var(--m3-ok)' : s === 'gap' ? 'var(--m3-warn)' : 'var(--m3-outline)'
               }}
             />
           ) : null}
@@ -247,7 +284,7 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
             )}
           </div>
         ) : null}
-      </div>
+      </div>}
       {selected ? (
         <aside className="mo-km-card" aria-label={`检查题：${selected.label}`}>
           <header>
@@ -270,10 +307,11 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
             {selected.question.options.map((opt, i) => {
               const state = result ? (i === result.answer_index ? 'is-right' : i === choice ? 'is-wrong' : '') : choice === i ? 'is-picked' : ''
               return (
-                <button key={i} type="button" role="radio" aria-checked={choice === i} disabled={Boolean(result) || busy}
-                  className={`mo-km-option ${state}`} onClick={() => setChoice(i)}>
-                  <span className="mo-km-letter">{String.fromCharCode(65 + i)}</span>{opt}
-                </button>
+                <label key={i} className={`mo-km-option ${state}`}>
+                  <input type="radio" name={`checkpoint-${selected.id}`} checked={choice === i} disabled={Boolean(result) || disabled}
+                    onChange={() => setAnswer(selected.id, { choice: i, result: null })} />
+                  <span>{opt}</span>
+                </label>
               )
             })}
           </div>
@@ -285,18 +323,24 @@ function KnowledgeMapInner({ nodes, edges: edgesProp, busy, onAnswer, onAskAgent
               {!result.correct ? <p className="mo-km-note">已记为背景缺口，并写进研究契约的假设。</p> : null}
               <div className="mo-km-actions">
                 {!result.correct ? (
-                  <button type="button" className="ui-btn ui-btn--primary" onClick={() => onAskAgent(explainRequest(selected, result.your_answer, result.correct_answer))}>
+                  <button type="button" className="m3-btn m3-btn--filled" disabled={disabled} onClick={() => onAskAgent(explainRequest(selected, result.your_answer, result.correct_answer))}>
                     <MessageCircleQuestion aria-hidden="true" />让 Agent 讲解
                   </button>
                 ) : null}
-                <button type="button" className="ui-btn ui-btn--secondary" onClick={() => setResult(null)}>再答一次</button>
+                <button type="button" className="m3-btn m3-btn--outlined" disabled={disabled}
+                  onClick={() => setAnswer(selected.id, { choice, result: null })}>再答一次</button>
               </div>
             </div>
           ) : (
-            <div className="mo-km-actions">
-              <button type="button" className="ui-btn ui-btn--primary" disabled={choice === null || busy} onClick={() => void submit(choice)}>提交</button>
-              <button type="button" className="ui-btn ui-btn--ghost" disabled={busy} onClick={() => { setChoice(null); void submit(null) }}>不知道</button>
-            </div>
+            <>
+              {submitting === selected.id ? <ActionFeedback state="pending" title="正在提交答案" /> : null}
+              {answer?.error === 'failed' ? <ActionFeedback state="submit-error" description="答案已保留，请重试。" /> : null}
+              {answer?.error === 'unknown' ? <ActionFeedback state="unknown" description="暂时无法确认答案是否已记录。可查看进度后再继续。" /> : null}
+              <div className="mo-km-actions">
+                <button type="button" className="m3-btn m3-btn--filled" disabled={choice === null || disabled} onClick={() => void submit(choice)}>提交</button>
+                <button type="button" className="m3-btn m3-btn--text" disabled={disabled} onClick={() => void submit(null)}>不知道</button>
+              </div>
+            </>
           )}
         </aside>
       ) : null}

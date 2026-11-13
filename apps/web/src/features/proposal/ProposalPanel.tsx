@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { ArrowRight, BookOpen, CheckCircle2, ExternalLink, FileSignature, GraduationCap, ListChecks, Map as MapIcon, Radar, Sparkles, Undo2 } from 'lucide-react'
-
 import { useQueryClient } from '@tanstack/react-query'
 
-import { useProposalAction } from '@/api/proposals'
-import { notebookErrorText, notebookKeys } from '@/api/notebooks'
-import { routePaths } from '@/app/routePaths'
+import { useProposalAction, useProposalActionPending, useReadCurrentProposal, type ProposalAction } from '@/api/proposals'
+import { notebookKeys } from '@/api/notebooks'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { ExperimentReviewPanel } from '@/components/ExperimentReviewPanel'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { notebookWriteUnconfirmed } from '@/features/notebook/notebookWrites'
 import type { ExperimentDesign } from '@/types/experimentDesign'
-import type { CheckpointResult, LandscapeLabel, ProposalQuestion, ProposalStage, ProposalView, ResearchContract } from '@/types/proposal'
+import type { CheckpointResult, LandscapeLabel, ProposalQuestion, ProposalStage, ProposalView } from '@/types/proposal'
 
 import { KnowledgeMap } from './KnowledgeMap'
+import { ContractEditor } from './ContractEditor'
+import { stageKickoffStarted } from './stageKickoffs'
+import { TaskProposals } from './TaskProposals'
+import { useContractEditor } from './useContractEditor'
 
 const STAGE_ORDER: ProposalStage[] = ['intake', 'landscape', 'converge', 'vet', 'contract']
 
@@ -24,8 +27,6 @@ export const PROPOSE_DIRECTIONS_ASK = '请提出候选方向，并给每个方�
 export const PROPOSE_TASKS_ASK = '请把研究契约拆成 1–4 个研究任务提议（没有代码就用仅论文）。'
 
 type KickoffKind = 'landscape' | 'landscape-map' | 'converge' | 'vet' | 'contract-draft' | 'contract-tasks'
-
-import { stageKickoffStarted } from './stageKickoffs'
 
 function kickoffNeeded(view: ProposalView, stage: ProposalStage): KickoffKind | null {
   if (stage === 'landscape') {
@@ -60,171 +61,271 @@ const SEVERITY_ZH = { low: '低', medium: '中', high: '高' } as const
 const severityLabel = (s: keyof typeof SEVERITY_ZH) => `质询风险 · ${SEVERITY_ZH[s]}`
 const RESOLUTION_ZH = { accepted: '已接受', rebutted: '已反驳', assumption: '记为假设' } as const
 
-export interface ProposalPanelProps {
+type ProposalPanelProps = {
   view: ProposalView
   viewing: ProposalStage
   busy: boolean
   onAsk: (text: string, opts?: { explain?: boolean }) => void
 }
 
-export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps) {
-  const action = useProposalAction(view.conversation_id)
+function stageNext(view: ProposalView) {
+  if (view.frontier?.open) return { text: '回答待确认的问题。', panel: 'left' } as const
+  if (view.gate.can_force === false || view.gate.can_derive === false) return {
+    text: '核对实验条件后继续。', detail: view.gate.reason, panel: 'right',
+  } as const
+  if (view.guided_offer?.status === 'pending') return { text: '决定是否先补充背景知识。', panel: 'left' } as const
+  if (view.stage === 'contract') {
+    if (!view.contract.research_question.trim()) return { text: '起草并保存研究契约。', panel: 'right' } as const
+    if (!view.task_proposals.length) return { text: '将契约拆成研究任务。', panel: 'right' } as const
+    if (view.task_proposals.some(task => !task.task_id)) return { text: '确认契约，选择要派生的任务。', panel: 'right' } as const
+    return { text: '打开已关联任务，查看研究计划。', panel: 'right' } as const
+  }
+  if (view.gate.ok) return { text: '可以进入下一阶段。', panel: 'left' } as const
+  return {
+    text: {
+      intake: '在讨论中补充动机与约束。',
+      landscape: '查看领域全景，标记值得继续的方向。',
+      converge: '将范围收敛成一个研究问题。',
+      vet: '选择方向并处理待回应的质询。',
+    }[view.stage],
+    detail: view.gate.reason,
+    panel: view.stage === 'intake' ? 'main' : view.stage === 'converge' ? 'right' : 'left',
+  } as const
+}
+
+export function ProposalCurrentStage({ view, visiblePanels, onOpen }: {
+  view: ProposalView
+  visiblePanels: readonly string[]
+  onOpen: (panel: 'left' | 'main' | 'right') => void
+}) {
+  const next = stageNext(view)
+  const label = view.stages.find(stage => stage.id === view.stage)?.label
+  return (
+    <section className="mo-pr-current" aria-label="当前开题进度">
+      <p><strong>当前阶段 · {label}</strong><span>{next.text}</span>{'detail' in next && next.detail ? <span>{next.detail}</span> : null}</p>
+      {!visiblePanels.includes(next.panel) ? <button type="button" className="m3-btn m3-btn--filled" onClick={() => onOpen(next.panel)}>
+        {next.panel === 'left' ? '打开当前进度' : next.panel === 'right' ? '打开研究契约' : '返回讨论'}
+      </button> : null}
+    </section>
+  )
+}
+
+function useRunProposal(cid: string) {
+  const action = useProposalAction(cid)
   const qc = useQueryClient()
+  const pending = useProposalActionPending(cid)
+  const locked = useRef(false)
+  const execute = async (input: ProposalAction) => {
+    if (locked.current || pending) return undefined
+    locked.current = true
+    try {
+      const next = await action.mutateAsync(input)
+      if (input.type === 'guidedOffer' && input.decision === 'accept') {
+        void qc.invalidateQueries({ queryKey: notebookKeys.settings(cid) })
+      }
+      return next?.conversation_id === cid ? next : undefined
+    } finally {
+      locked.current = false
+    }
+  }
+  return { execute, pending }
+}
+
+export function ProposalProgress({ view, viewing, busy, onAsk, onReturnCurrent }: ProposalPanelProps & {
+  onReturnCurrent?: () => void
+}) {
+  const action = useRunProposal(view.conversation_id)
+  const pending = busy || action.pending
   const [mapOpen, setMapOpen] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const run = async (a: Parameters<typeof action.mutateAsync>[0]) => {
+  const mapTrigger = useRef<HTMLElement | null>(null)
+  const [error, setError] = useState<'unknown' | 'failed' | null>(null)
+  const readCurrent = useReadCurrentProposal(view.conversation_id)
+  const [checking, setChecking] = useState(false)
+  const run = async (input: ProposalAction) => {
     setError(null)
     try {
-      const next = await action.mutateAsync(a)
-      if (a.type === 'guidedOffer' && a.decision === 'accept') {
-        void qc.invalidateQueries({ queryKey: notebookKeys.settings(view.conversation_id) })
-      }
+      const next = await action.execute(input)
+      if (!next && input.type !== 'checkpoint') setError('unknown')
       return next
-    } catch (e) {
-      setError(notebookErrorText(e, '操作没有成功，请重试。'))
+    } catch (error) {
+      if (input.type === 'checkpoint') throw error
+      setError(notebookWriteUnconfirmed(error) ? 'unknown' : 'failed')
       return undefined
     }
   }
-  const pending = busy || action.isPending
-  const stageInfo = view.stages.find((s) => s.id === viewing)!
+  const stageInfo = view.stages.find(stage => stage.id === viewing)
   const isCurrent = viewing === view.stage
-  const design = view.experiment_design
-  const review = view.experiment_review
-  const experimentPending = Boolean(design || review) && review?.status !== 'conditionally_consistent'
-  const experimentDraftNotice = design
-    ? '以下文字可编辑，可能与上方结构化实验条件不同。请先核对待确认的实验条件。'
-    : '以下文字可编辑。实验条件仍待核对。'
-  const draftNotice = experimentPending ? experimentDraftNotice : undefined
   const earlier = STAGE_ORDER.indexOf(viewing) < STAGE_ORDER.indexOf(view.stage)
+  const frontier = isCurrent && view.frontier?.open && view.frontier.stage === viewing ? view.frontier : undefined
+  const advancing = isCurrent && view.stage !== 'contract'
+  const ready = advancing && view.gate.ok && !frontier && view.guided_offer?.status !== 'pending'
+  const blocked = advancing && view.gate.can_force === false
   const nodes = view.knowledge_map?.nodes ?? []
-  const mapEdges = view.knowledge_map?.edges
-  const kickoff = isCurrent && viewing === view.stage ? kickoffNeeded(view, view.stage) : null
-  // One-shot auto agent turn when landing on a stage whose first pass is clearly automatic.
-  const autoKickArmed = useRef<string | null>(null)
+  const kickoff = isCurrent ? kickoffNeeded(view, view.stage) : null
   useEffect(() => {
-    if (!kickoff || pending || view.frontier?.open) return
+    if (!kickoff || pending || view.frontier?.open || view.gate.can_force === false || view.gate.can_derive === false) return
     const key = `${view.conversation_id}:${kickoff}`
-    if (stageKickoffStarted.has(key) || autoKickArmed.current === key) return
+    if (stageKickoffStarted.has(key)) return
     stageKickoffStarted.add(key)
-    autoKickArmed.current = key
     onAsk(KICKOFF_ASK[kickoff])
-  }, [kickoff, pending, view.frontier?.open, view.conversation_id, onAsk])
+  }, [kickoff, pending, view.frontier?.open, view.gate.can_force, view.gate.can_derive, view.conversation_id, onAsk])
 
+  function openMap(trigger: HTMLElement) {
+    mapTrigger.current = trigger
+    setMapOpen(true)
+  }
   return (
-    <aside className="mo-nb-col mo-pr-panel" aria-label="开题面板">
-      <header className="mo-nb-col-head">
-        <h2>{stageInfo.label}</h2>
-        <div className="mo-nb-head-tools">
-          {nodes.length ? (
-            <button type="button" className="ui-btn ui-btn--secondary" onClick={() => setMapOpen(true)}>
-              <MapIcon aria-hidden="true" />知识地图
-            </button>
-          ) : null}
+    <section className="mo-pr-progress" aria-label="阶段工作">
+      <h3 className="m3-section-title">{stageInfo?.label}</h3>
+      {error ? <ActionFeedback state={error === 'unknown' ? 'unknown' : 'submit-error'} description={
+        error === 'unknown' ? '暂时无法确认操作结果。请先查看当前开题进度。' : '操作没有成功，请核对后重试。'
+      } action={error === 'unknown' ? <button type="button" className="m3-btn m3-btn--outlined" disabled={checking} onClick={async () => {
+        setChecking(true)
+        try {
+          await readCurrent()
+          setError(null)
+        } catch {
+          // The cached progress and the unresolved result remain visible.
+        } finally {
+          setChecking(false)
+        }
+      }}>核对当前进度</button> : null} /> : null}
+      {isCurrent ? <GuidedOfferCard view={view} busy={pending} mainAction={!frontier}
+        onResolve={decision => void run({ type: 'guidedOffer', decision })} /> : null}
+      {!isCurrent ? (
+        <div className="mo-pr-banner">
+          <span>{stageInfo?.state === 'stale' ? '上游有修改，内容待更新。' : stageInfo?.state === 'done' ? '这是已完成阶段的记录。' : '这一阶段还未开始。'}</span>
+          {onReturnCurrent ? <button type="button" className="m3-btn m3-btn--text" onClick={onReturnCurrent}>查看当前阶段</button> : null}
+          {earlier ? <button type="button" className="m3-btn m3-btn--outlined" disabled={pending} onClick={async () => {
+            if (await run({ type: 'back', stage: viewing })) onReturnCurrent?.()
+          }}><Undo2 aria-hidden="true" />回到这一步修改</button> : null}
         </div>
-      </header>
-      <div className="mo-nb-col-body mo-pr-body">
-        {error ? <p role="alert" className="mo-pr-error">{error}</p> : null}
-        <GuidedOfferCard view={view} busy={pending} onResolve={(decision) => void run({ type: 'guidedOffer', decision })} />
-        {earlier ? (
-          <div className="mo-pr-banner">
-            <span>这是已完成的阶段。</span>
-            <button type="button" className="ui-btn ui-btn--ghost" disabled={pending} onClick={() => void run({ type: 'back', stage: viewing })}>
-              <Undo2 aria-hidden="true" />回到这一步修改
-            </button>
-          </div>
-        ) : null}
-
-        {isCurrent && view.frontier?.open ? <FrontierCards key={`${view.frontier.stage}-${view.frontier.round}`} questions={view.frontier.questions} busy={pending} onSubmit={(answers) => void run({ type: 'answers', answers })} /> : null}
-
-        {viewing === 'intake' ? <IntakeView view={view} /> : null}
-        {viewing === 'landscape' ? (
-          <LandscapeWall view={view} busy={pending} isCurrent={isCurrent} onAsk={onAsk}
-            onLabel={(itemId, label) => void run({ type: 'label', itemId, label })} />
-        ) : null}
-        {viewing === 'landscape' || viewing === 'converge' ? (
-          <GapsView view={view} onOpenMap={() => setMapOpen(true)} onAsk={onAsk} />
-        ) : null}
-        {(['converge', 'vet', 'contract'] as ProposalStage[]).includes(viewing) && (
-          <>
-            <ExperimentReviewPanel review={review} busy={pending} onReview={isCurrent ? () =>
-              onAsk('请核对当前实验设计。根据已有来源修订有冲突或待确认的条件，并写入研究契约。') : undefined} />
-            {design && <ExperimentDeclarations design={design} />}
-          </>
-        )}
-        {viewing === 'converge' ? (
-          <>
-            {!(view.contract.research_question || '').trim() ? (
-              <StageKickoffCta
-                testId="draft-contract"
-                label="起草研究契约"
-                hint="根据全景收敛出一个研究问题，并写入契约草案。"
-                busy={pending} isCurrent={isCurrent}
-                onAsk={() => onAsk(DRAFT_CONTRACT_ASK)}
-                icon={<FileSignature aria-hidden="true" />}
-              />
-            ) : null}
-            <ContractEditor contract={view.contract} busy={pending} compact draftNotice={draftNotice}
-              onSave={(fields) => void run({ type: 'contract', fields })} />
-          </>
-        ) : null}
-        {viewing === 'vet' ? (
-          <DirectionsView view={view} busy={pending} isCurrent={isCurrent} onAsk={onAsk}
-            onChoose={(directionId) => void run({ type: 'choose', directionId })}
-            onResolve={(critiqueId, resolution) => void run({ type: 'resolve', critiqueId, resolution })} />
-        ) : null}
-        {viewing === 'contract' ? (
-          <>
-            {!(view.contract.research_question || '').trim() ? (
-              <StageKickoffCta
-                testId="draft-contract"
-                label="起草研究契约"
-                hint="契约还没有研究问题，先让 Agent 起草一版。"
-                busy={pending} isCurrent={isCurrent}
-                onAsk={() => onAsk(DRAFT_CONTRACT_ASK)}
-                icon={<FileSignature aria-hidden="true" />}
-              />
-            ) : null}
-            <ContractEditor contract={view.contract} busy={pending} draftNotice={draftNotice}
-              onSave={(fields) => void run({ type: 'contract', fields })} />
-            <TaskProposals view={view} busy={pending} isCurrent={isCurrent} onAsk={onAsk}
-              onDerive={(ids) => void run({ type: 'derive', proposalIds: ids })} />
-          </>
-        ) : null}
-
-        {view.answered.some((a) => a.stage === viewing) ? (
-          <section className="mo-pr-section" aria-label="已回答">
-            <h3>已回答</h3>
-            <ul className="mo-pr-answered">
-              {view.answered.filter((a) => a.stage === viewing).map((a) => (
-                <li key={a.id}><span>{a.question}</span><strong>{a.answer}</strong>{a.source === 'default' ? <em>默认值</em> : null}</li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-      </div>
-      {isCurrent && view.stage !== 'contract' ? (
-        <footer className="mo-pr-foot">
-          <p className={view.gate.ok ? 'is-ok' : ''}>{view.gate.ok ? '可以进入下一阶段' : view.gate.reason}</p>
-          <button type="button" className={`ui-btn ${view.gate.ok ? 'ui-btn--primary' : 'ui-btn--secondary'}`} disabled={pending || view.gate.can_force === false}
-            title={view.gate.can_force === false ? view.gate.reason ?? undefined : view.gate.ok ? undefined : '条件未满足；仍可手动跳过'}
+      ) : null}
+      {frontier ? <FrontierCards key={`${frontier.stage}-${frontier.round}`} questions={frontier.questions} busy={pending}
+        onSubmit={answers => void run({ type: 'answers', answers })} /> : null}
+      {advancing ? (
+        <div className="mo-pr-foot">
+          <p>{view.gate.ok ? '可以进入下一阶段' : view.gate.reason}</p>
+          <button type="button" className={`m3-btn ${ready ? 'm3-btn--filled' : 'm3-btn--outlined'}`}
+            disabled={pending || blocked || Boolean(frontier)}
             onClick={() => void run({ type: 'advance', force: !view.gate.ok })}>
-            {view.gate.ok || view.gate.can_force === false ? '下一阶段' : '跳过，继续'}<ArrowRight aria-hidden="true" />
+            {view.gate.ok || blocked ? '下一阶段' : '跳过，继续'}<ArrowRight aria-hidden="true" />
           </button>
-        </footer>
+        </div>
+      ) : null}
+      {viewing === 'intake' ? <IntakeView view={view} /> : null}
+      {viewing === 'landscape' ? <LandscapeWall view={view} busy={pending || Boolean(frontier)} isCurrent={isCurrent}
+        onAsk={onAsk} onLabel={(itemId, label) => void run({ type: 'label', itemId, label })}
+        mainAction={!frontier && !ready && view.guided_offer?.status !== 'pending'} /> : null}
+      {viewing === 'landscape' || viewing === 'converge' ? <GapsView view={view} onOpenMap={openMap}
+        onAsk={onAsk} busy={pending || !isCurrent || Boolean(frontier)} /> : null}
+      {viewing !== 'landscape' && viewing !== 'converge' && nodes.length > 0 ? <button type="button"
+        className="m3-btn m3-btn--outlined justify-self-start" onClick={event => openMap(event.currentTarget)}>
+        <MapIcon aria-hidden="true" />查看全景（知识地图）
+      </button> : null}
+      {viewing === 'vet' ? <DirectionsView view={view} busy={pending || Boolean(frontier)} isCurrent={isCurrent} onAsk={onAsk}
+        mainAction={!frontier && !ready && view.guided_offer?.status !== 'pending' && !blocked}
+        onChoose={directionId => void run({ type: 'choose', directionId })}
+        onResolve={(critiqueId, resolution) => void run({ type: 'resolve', critiqueId, resolution })} /> : null}
+      {viewing === 'contract' ? <p>研究契约、实验条件和关联任务可在「契约」中查看。</p> : null}
+      {view.answered.some(answer => answer.stage === viewing) ? (
+        <details className="mo-pr-section">
+          <summary>已回答的问题</summary>
+          <ul className="mo-pr-answered">
+            {view.answered.filter(answer => answer.stage === viewing).map(answer => (
+              <li key={answer.id}><span>{answer.question}</span><strong>{answer.answer}</strong>{answer.source === 'default' ? <em>默认值</em> : null}</li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       <Dialog open={mapOpen} onOpenChange={setMapOpen}>
-        <DialogContent className="mo-km-dialog">
+        <DialogContent className="mo-km-dialog" returnFocusRef={mapTrigger}>
           <DialogTitle className="mo-km-title">知识地图 · 基础检查</DialogTitle>
-          <p className="mo-km-sub">点节点作答；答错会记为背景缺口。可以跳过，不影响继续开题。</p>
-          <KnowledgeMap nodes={nodes} edges={mapEdges} busy={pending}
+          <DialogDescription className="mo-km-sub">选择概念查看先备知识和检查题。检查可选。</DialogDescription>
+          <KnowledgeMap nodes={nodes} edges={view.knowledge_map?.edges} busy={pending || !isCurrent} defaultView="list"
             onAnswer={async (nodeId, choice) => {
-              const v = await run({ type: 'checkpoint', nodeId, choice })
-              return v?.result as CheckpointResult | undefined
+              const current = await run({ type: 'checkpoint', nodeId, choice })
+              return current?.result as CheckpointResult | undefined
             }}
-            onAskAgent={(text) => { setMapOpen(false); onAsk(text, { explain: true }) }} />
+            onAskAgent={text => { setMapOpen(false); onAsk(text, { explain: true }) }} />
         </DialogContent>
       </Dialog>
+    </section>
+  )
+}
+export function ProposalPanel({ view, viewing, busy, onAsk }: ProposalPanelProps) {
+  const action = useRunProposal(view.conversation_id)
+  const readCurrent = useReadCurrentProposal(view.conversation_id)
+  const pending = busy || action.pending
+  const frontier = Boolean(view.frontier?.open)
+  const editor = useContractEditor(view.contract,
+    async fields => (await action.execute({ type: 'contract', fields }))?.contract,
+    async () => (await readCurrent()).contract)
+  const design = view.experiment_design
+  const review = view.experiment_review
+  const hasRq = Boolean(view.contract.research_question.trim())
+  const checkNeeded = view.gate.can_force === false || view.gate.can_derive === false
+  const draftNotice = editor.dirty
+    ? '实验设计检查针对服务端已声明的条件与来源。下方未保存文字尚未核对。'
+    : review && review.status !== 'conditionally_consistent'
+      ? design ? '以下文字可编辑，可能与上方结构化实验条件不同。请先核对待确认的实验条件。' : '以下文字可编辑。实验条件仍待核对。'
+      : undefined
+  const isFinal = view.stage === 'contract'
+  const hasTasks = view.task_proposals.length > 0
+  const askReview = !frontier && !editor.dirty && !editor.blocked ? () =>
+    onAsk('请核对当前实验设计。根据已有来源修订有冲突或待确认的条件，并写入研究契约。') : undefined
+  return (
+    <aside className="mo-nb-col mo-pr-panel" aria-label="开题面板">
+      <header className="mo-nb-col-head"><h2>研究契约</h2></header>
+      <div className="mo-nb-col-body mo-pr-body">
+        {design ? <ExperimentDeclarations design={design} /> : null}
+        {review || STAGE_ORDER.indexOf(view.stage) >= 2 ? <ExperimentReviewPanel review={review} busy={pending}
+          onReview={askReview} bindingDetails emphasizeAction={checkNeeded} /> : null}
+        {!hasRq && (view.stage === 'converge' || isFinal) ? <StageKickoffCta testId="draft-contract"
+          label="起草研究契约" hint="结合已有资料写出研究问题、范围和成功标准。"
+          busy={pending || frontier || editor.dirty || checkNeeded} isCurrent={true} mainAction={!checkNeeded && !frontier && !editor.dirty}
+          onAsk={() => onAsk(DRAFT_CONTRACT_ASK)} icon={<FileSignature aria-hidden="true" />} /> : null}
+        <ContractEditor contract={view.contract} editor={editor} busy={pending} compact={viewing !== 'contract'}
+          draftNotice={draftNotice} mainAction={editor.dirty && !frontier} />
+        {isFinal && !hasTasks && hasRq ? <StageKickoffCta testId="propose-tasks" label="拆成研究任务"
+          hint="根据保存的契约提出 1–4 个研究任务。"
+          busy={pending || editor.dirty || editor.blocked || checkNeeded || frontier} isCurrent={true}
+          mainAction={!editor.dirty && !checkNeeded && !frontier}
+          onAsk={() => onAsk(PROPOSE_TASKS_ASK)} icon={<ListChecks aria-hidden="true" />} /> : null}
+        {hasTasks && (isFinal || view.task_proposals.some(task => task.task_id)) ? <TaskProposals view={view} busy={pending || editor.blocked || frontier}
+          dirty={editor.dirty} mainAction={isFinal && !editor.dirty && !checkNeeded && !frontier}
+          onDerive={proposalIds => action.execute({ type: 'derive', proposalIds })} readCurrent={readCurrent} /> : null}
+        <ContractVersions versions={view.contract_versions} />
+      </div>
     </aside>
+  )
+}
+
+function ContractVersions({ versions }: { versions: ProposalView['contract_versions'] }) {
+  if (!versions.length) return null
+  return (
+    <details className="mo-pr-section mo-pr-versions">
+      <summary>冻结版本（{versions.length}）</summary>
+      {[...versions].reverse().map(({ version, at, contract }) => (
+        <details key={version}>
+          <summary>v{version} · <time dateTime={at}>{at.slice(0, 10)}</time></summary>
+          {contract ? <>
+            <p>{contract.research_question}</p>
+            <dl>
+              {([
+                ['范围', contract.scope], ['纳入标准', contract.inclusion_criteria], ['排除标准', contract.exclusion_criteria],
+                ['成功标准', contract.success_criteria], ['必须覆盖', contract.must_cover], ['假设', contract.assumptions], ['未知', contract.unknowns],
+              ] as const).filter(([, values]) => values?.length).map(([label, values]) => (
+                <div key={label}><dt>{label}</dt><dd><ul>{values.map((value, index) => <li key={index}>{value}</li>)}</ul></dd></div>
+              ))}
+            </dl>
+            {contract.direction ? <p>研究方向 · {contract.direction}</p> : null}
+            {contract.experiment_design ? <ExperimentDeclarations design={contract.experiment_design} /> : null}
+            {contract.experiment_review ? <ExperimentReviewPanel review={contract.experiment_review} bindingDetails /> : null}
+          </> : <p>这个版本的正文不可用。</p>}
+        </details>
+      ))}
+    </details>
   )
 }
 
@@ -232,7 +333,7 @@ function FrontierCards({ questions, busy, onSubmit }: { questions: ProposalQuest
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [defaulted, setDefaulted] = useState<Record<string, boolean>>({})
   const [seenQuestions, setSeenQuestions] = useState(questions)
-  if (seenQuestions !== questions) {
+  if (seenQuestions !== questions && JSON.stringify(seenQuestions) !== JSON.stringify(questions)) {
     setSeenQuestions(questions)
     setAnswers({})
     setDefaulted({})
@@ -248,19 +349,21 @@ function FrontierCards({ questions, busy, onSubmit }: { questions: ProposalQuest
           {q.options.length ? (
             <div className="mo-pr-chips" role="radiogroup" aria-label={q.question}>
               {q.options.map((o) => (
-                <button key={o} type="button" role="radio" aria-checked={answers[q.id] === o && !defaulted[q.id]}
-                  className={`ui-chip ${answers[q.id] === o && !defaulted[q.id] ? 'is-on' : ''}`} onClick={() => set(q.id, o)}>{o}</button>
+                <label key={o} className="mo-pr-radio">
+                  <input type="radio" name={`proposal-${q.id}`} checked={answers[q.id] === o && !defaulted[q.id]}
+                    disabled={busy} onChange={() => set(q.id, o)} />{o}
+                </label>
               ))}
             </div>
           ) : null}
           <input className="mo-pr-input" aria-label={`回答：${q.question}`} placeholder="或者用自己的话回答" value={defaulted[q.id] ? '' : answers[q.id] ?? ''}
             onChange={(e) => set(q.id, e.target.value)} />
-          <button type="button" className={`ui-chip mo-pr-default ${defaulted[q.id] ? 'is-on' : ''}`} onClick={() => set(q.id, '不知道', true)}>
+          <button type="button" className="m3-btn m3-btn--outlined mo-pr-default" aria-pressed={Boolean(defaulted[q.id])} disabled={busy} onClick={() => set(q.id, '不知道', true)}>
             不知道，用推荐：{q.recommended_answer}
           </button>
         </article>
       ))}
-      <button type="button" className="ui-btn ui-btn--primary" disabled={busy}
+      <button type="button" className="m3-btn m3-btn--filled" disabled={busy}
         onClick={() => onSubmit(questions.map((q) => ({ id: q.id, answer: answers[q.id] ?? '' })))}>
         提交回答
       </button>
@@ -269,15 +372,15 @@ function FrontierCards({ questions, busy, onSubmit }: { questions: ProposalQuest
   )
 }
 
-function StageKickoffCta({ testId, label, hint, busy, isCurrent, onAsk, icon }: {
+function StageKickoffCta({ testId, label, hint, busy, isCurrent, onAsk, icon, mainAction }: {
   testId: string; label: string; hint: string; busy: boolean; isCurrent: boolean
-  onAsk: () => void; icon: ReactNode
+  onAsk: () => void; icon: ReactNode; mainAction?: boolean
 }) {
   const can = isCurrent && !busy
   return (
     <div className="mo-pr-empty-cta" role="status">
       <p>{hint}</p>
-      <button type="button" className="ui-btn ui-btn--primary" disabled={!can} data-testid={testId} onClick={onAsk}>
+      <button type="button" className={`m3-btn ${mainAction ? 'm3-btn--filled' : 'm3-btn--outlined'}`} disabled={!can} data-testid={testId} onClick={onAsk}>
         {icon}{label}
       </button>
       {!isCurrent ? <p className="mo-pr-hint">回到当前阶段后才能继续。</p> : null}
@@ -300,9 +403,10 @@ function IntakeView({ view }: { view: ProposalView }) {
   )
 }
 
-function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel }: {
+function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel, mainAction }: {
   view: ProposalView; busy: boolean; isCurrent: boolean
   onAsk: (text: string) => void; onLabel: (id: string, l: LandscapeLabel | null) => void
+  mainAction: boolean
 }) {
   if (!view.landscape.length) {
     return (
@@ -311,6 +415,7 @@ function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel }: {
         label="扫描全景"
         hint="Agent 会先扫描这个领域，再把代表工作按方法族摆在这里。"
         busy={busy} isCurrent={isCurrent}
+        mainAction={mainAction}
         onAsk={() => onAsk(SCAN_LANDSCAPE_ASK)}
         icon={<Radar aria-hidden="true" />}
       />
@@ -342,8 +447,8 @@ function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel }: {
                 ) : null}
                 <div className="mo-pr-chips" role="group" aria-label={`标记 ${i.title}`}>
                   {LABELS.map((l) => (
-                    <button key={l.value} type="button" disabled={busy} aria-pressed={i.label === l.value}
-                      className={`ui-chip ${i.label === l.value ? 'is-on' : ''}`} onClick={() => onLabel(i.id, i.label === l.value ? null : l.value)}>{l.text}</button>
+                    <button key={l.value} type="button" disabled={busy || !isCurrent} aria-pressed={i.label === l.value}
+                      className="m3-btn m3-btn--outlined" onClick={() => onLabel(i.id, i.label === l.value ? null : l.value)}>{l.text}</button>
                   ))}
                 </div>
               </article>
@@ -355,10 +460,11 @@ function LandscapeWall({ view, busy, isCurrent, onAsk, onLabel }: {
   )
 }
 
-function GuidedOfferCard({ view, busy, onResolve }: {
+function GuidedOfferCard({ view, busy, onResolve, mainAction }: {
   view: ProposalView
   busy: boolean
   onResolve: (decision: 'accept' | 'decline') => void
+  mainAction: boolean
 }) {
   const offer = view.guided_offer
   if (!offer || offer.status !== 'pending') return null
@@ -369,10 +475,10 @@ function GuidedOfferCard({ view, busy, onResolve }: {
         <strong>{offer.prompt_zh || `检测到基础缺口「${offer.topic}」，是否进入引导学习？`}</strong>
         {offer.reason ? <p>{offer.reason}</p> : <p>进入后按路线一步步补「{offer.topic}」；也可以先留在开题对话里继续问。</p>}
         <div className="mo-pr-guided-offer-actions">
-          <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={() => onResolve('accept')}>
+          <button type="button" className={`m3-btn ${mainAction ? 'm3-btn--filled' : 'm3-btn--outlined'}`} disabled={busy} onClick={() => onResolve('accept')}>
             进入引导学习
           </button>
-          <button type="button" className="ui-btn ui-btn--ghost" disabled={busy} onClick={() => onResolve('decline')}>
+          <button type="button" className="m3-btn m3-btn--text" disabled={busy} onClick={() => onResolve('decline')}>
             先留在开题对话
           </button>
         </div>
@@ -381,7 +487,9 @@ function GuidedOfferCard({ view, busy, onResolve }: {
   )
 }
 
-function GapsView({ view, onOpenMap, onAsk }: { view: ProposalView; onOpenMap: () => void; onAsk: (t: string) => void }) {
+function GapsView({ view, onOpenMap, onAsk, busy }: {
+  view: ProposalView; onOpenMap: (trigger: HTMLElement) => void; onAsk: (t: string) => void; busy: boolean
+}) {
   const nodes = view.knowledge_map?.nodes ?? []
   const hasContext = view.gaps.length || nodes.length || view.landscape.length || view.scan.length
   if (!hasContext) return null
@@ -396,18 +504,19 @@ function GapsView({ view, onOpenMap, onAsk }: { view: ProposalView; onOpenMap: (
         <p className="mo-pr-empty-hint">全景已有材料时，可生成知识地图做基础概念检查。</p>
       )}
       {nodes.length ? (
-        <button type="button" className="ui-btn ui-btn--secondary" onClick={onOpenMap}><MapIcon aria-hidden="true" />打开知识地图做检查</button>
+        <button type="button" className="m3-btn m3-btn--outlined" onClick={event => onOpenMap(event.currentTarget)}><MapIcon aria-hidden="true" />查看全景（知识地图）</button>
       ) : (
-        <button type="button" className="ui-btn ui-btn--primary" data-testid="build-knowledge-map" onClick={() => onAsk(BUILD_MAP_ASK)}>生成知识地图</button>
+        <button type="button" className="m3-btn m3-btn--outlined" disabled={busy} data-testid="build-knowledge-map" onClick={() => onAsk(BUILD_MAP_ASK)}>生成知识地图</button>
       )}
     </section>
   )
 }
 
-function DirectionsView({ view, busy, isCurrent, onAsk, onChoose, onResolve }: {
+function DirectionsView({ view, busy, isCurrent, onAsk, onChoose, onResolve, mainAction }: {
   view: ProposalView; busy: boolean; isCurrent: boolean
   onAsk: (text: string) => void; onChoose: (id: string) => void
   onResolve: (id: string, r: 'accepted' | 'rebutted' | 'assumption') => void
+  mainAction: boolean
 }) {
   if (!view.directions.length) {
     return (
@@ -416,6 +525,7 @@ function DirectionsView({ view, busy, isCurrent, onAsk, onChoose, onResolve }: {
         label="提出候选方向"
         hint={`Agent 会提出 ${view.limits.directions.join('–')} 个候选方向并逐个质询（新颖性、可行性、可证伪性……）。`}
         busy={busy} isCurrent={isCurrent}
+        mainAction={mainAction}
         onAsk={() => onAsk(PROPOSE_DIRECTIONS_ASK)}
         icon={<Sparkles aria-hidden="true" />}
       />
@@ -435,6 +545,8 @@ function DirectionsView({ view, busy, isCurrent, onAsk, onChoose, onResolve }: {
             {d.summary ? <p>{d.summary}</p> : null}
             {d.research_question ? <p className="mo-pr-rq">研究问题：{d.research_question}</p> : null}
             {d.critiques.length ? (
+              <details open={view.chosen_direction === d.id}>
+              <summary>查看 {d.critiques.length} 条质询</summary>
               <ul className="mo-pr-crits">
                 {d.critiques.map((c) => (
                   <li key={c.id} className={`sev-${c.severity}`}>
@@ -443,16 +555,17 @@ function DirectionsView({ view, busy, isCurrent, onAsk, onChoose, onResolve }: {
                     {c.resolution ? <em>{RESOLUTION_ZH[c.resolution]}</em> : (
                       <div className="mo-pr-chips">
                         {(['accepted', 'rebutted', 'assumption'] as const).map((r) => (
-                          <button key={r} type="button" className="ui-chip" disabled={busy} onClick={() => onResolve(c.id, r)}>{RESOLUTION_ZH[r]}</button>
+                          <button key={r} type="button" className="m3-btn m3-btn--outlined" disabled={busy || !isCurrent} onClick={() => onResolve(c.id, r)}>{RESOLUTION_ZH[r]}</button>
                         ))}
                       </div>
                     )}
                   </li>
                 ))}
               </ul>
+              </details>
             ) : null}
-            <button type="button" className={`ui-btn ${view.chosen_direction === d.id ? 'ui-btn--secondary' : 'ui-btn--primary'}`} disabled={busy || view.chosen_direction === d.id}
-              onClick={() => onChoose(d.id)}>{view.chosen_direction === d.id ? '已选这个方向' : '选这个方向'}</button>
+            {isCurrent && view.chosen_direction !== d.id ? <button type="button" className="m3-btn m3-btn--outlined" disabled={busy}
+              onClick={() => onChoose(d.id)}>选这个方向</button> : null}
           </article>
         ))}
       </div>
@@ -470,6 +583,7 @@ function ExperimentDeclarations({ design }: { design: ExperimentDesign }) {
   const {
     total_samples: total, held_out_samples: heldOut, disjoint_query_base: disjoint,
     planned_base_sizes: sizes, evaluation_goal: goal, candidate_scope: candidate, truth_scope: truth,
+    objective, returned_k: returned, truth_k: truthK, varied_factors: factors, claimed_single_factor: single,
   } = design
   let capacity: string | undefined
   if (disjoint === true && total != null && heldOut != null) {
@@ -477,124 +591,36 @@ function ExperimentDeclarations({ design }: { design: ExperimentDesign }) {
     capacity = remaining < 0 ? '无可用底库' : `${total} − ${heldOut} = ${remaining} 条`
   }
   const entries = [
+    ['实验目标', objective],
     ['数据总量', total != null ? `${total} 条` : undefined],
     ['查询留出量', heldOut != null ? `${heldOut} 条` : undefined],
     ['查询与底库', disjoint == null ? undefined : disjoint ? '互斥' : '可重叠'],
     ['底库容量上限（按声明）', capacity],
     ['计划底库规模', sizes?.length ? `${sizes.join('、')} 条` : undefined],
-    ['评测目标', goal && evaluationGoalLabels[goal]],
+    ['评测目标', goal && (evaluationGoalLabels[goal] ?? '其他')],
     ['候选库范围', candidate],
     ['真值范围', truth],
+    ['返回数量', returned != null ? String(returned) : undefined],
+    ['真值数量', truthK != null ? String(truthK) : undefined],
+    ['变化因素', factors?.length ? factors.join('、') : undefined],
+    ['单变量条件', single == null ? undefined : single ? '单变量' : '多变量'],
   ].filter(([, value]) => value)
   if (!entries.length) return null
   return (
-    <section aria-label="结构化实验条件" className="grid gap-2 rounded-xl bg-m3-surface-container-low p-3 text-sm text-m3-on-surface">
+    <section aria-label="结构化实验条件" className="mo-pr-declarations grid gap-2 rounded-xl bg-m3-surface-container-low p-3 m3-control-text text-m3-on-surface">
       <h3 className="font-medium">结构化实验条件</h3>
       <dl className="grid gap-y-2">
         {entries.map(([label, value]) => (
-          <div key={label} className="grid grid-cols-[minmax(0,9rem)_1fr] gap-x-2">
+          <div key={label} className={`mo-pr-declaration ${label === '实验目标' || label === '候选库范围' || label === '真值范围' || label === '变化因素' ? 'is-text' : ''}`}>
             <dt className="text-m3-on-surface-variant">{label}</dt>
             <dd className="min-w-0 break-words">{value}</dd>
           </div>
         ))}
       </dl>
-    </section>
-  )
-}
-
-const LIST_FIELDS: { key: keyof ResearchContract; label: string }[] = [
-  { key: 'scope', label: '范围' },
-  { key: 'inclusion_criteria', label: '纳入标准' },
-  { key: 'exclusion_criteria', label: '排除标准' },
-  { key: 'success_criteria', label: '成功标准' },
-  { key: 'must_cover', label: '必须覆盖' },
-  { key: 'assumptions', label: '假设（含默认值）' },
-  { key: 'unknowns', label: '未知 / 待验证' },
-]
-
-function contractDraft(contract: ResearchContract): Record<string, string> {
-  return {
-    research_question: contract.research_question ?? '',
-    ...Object.fromEntries(LIST_FIELDS.map((f) => [f.key, ((contract[f.key] as string[]) ?? []).join('\n')])),
-  }
-}
-
-function ContractEditor({ contract, busy, compact, draftNotice, onSave }: {
-  contract: ResearchContract; busy: boolean; compact?: boolean; draftNotice?: string; onSave: (f: Partial<ResearchContract>) => void
-}) {
-  const [draft, setDraft] = useState<Record<string, string>>(() => contractDraft(contract))
-  const [seenContract, setSeenContract] = useState(contract)
-  if (seenContract !== contract) {
-    setSeenContract(contract)
-    setDraft(contractDraft(contract))
-  }
-  const fields = compact ? LIST_FIELDS.filter((f) => ['scope', 'success_criteria', 'assumptions'].includes(f.key)) : LIST_FIELDS
-  const save = () => onSave({
-    research_question: draft.research_question,
-    ...Object.fromEntries(fields.map((f) => [f.key, (draft[f.key] ?? '').split('\n').map((x) => x.trim()).filter(Boolean)])),
-  })
-  const title = draftNotice ? '研究契约草稿' : '研究契约'
-  return (
-    <section className="mo-pr-section mo-pr-contract" aria-label={title}>
-      <h3><FileSignature aria-hidden="true" />{title}{contract.version ? <small> v{contract.version}</small> : !draftNotice && <small> 草稿</small>}</h3>
-      {draftNotice && <p className="text-sm text-m3-on-surface-variant">{draftNotice}</p>}
-      <label className="mo-pr-field">
-        <span>研究问题</span>
-        <textarea rows={3} value={draft.research_question ?? ''} onChange={(e) => setDraft((d) => ({ ...d, research_question: e.target.value }))} />
-      </label>
-      {fields.map((f) => (
-        <label key={f.key} className="mo-pr-field">
-          <span>{f.label}<small>每行一条</small></span>
-          <textarea rows={Math.max(2, (draft[f.key] ?? '').split('\n').length)} value={draft[f.key] ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))} />
-        </label>
-      ))}
-      <button type="button" className="ui-btn ui-btn--secondary" disabled={busy} onClick={save}>保存契约</button>
-    </section>
-  )
-}
-
-function TaskProposals({ view, busy, isCurrent, onAsk, onDerive }: {
-  view: ProposalView; busy: boolean; isCurrent: boolean
-  onAsk: (text: string) => void; onDerive: (ids: string[]) => void
-}) {
-  const [picked, setPicked] = useState<string[]>([])
-  if (!view.task_proposals.length) {
-    const hasRq = Boolean((view.contract.research_question || '').trim())
-    if (!hasRq) return null
-    return (
-      <StageKickoffCta
-        testId="propose-tasks"
-        label="拆成研究任务"
-        hint="契约定稿后，Agent 会把它拆成 1–4 个研究任务（可选“仅论文”）。"
-        busy={busy} isCurrent={isCurrent}
-        onAsk={() => onAsk(PROPOSE_TASKS_ASK)}
-        icon={<ListChecks aria-hidden="true" />}
-      />
-    )
-  }
-  const open = view.task_proposals.filter((t) => !t.task_id)
-  return (
-    <section className="mo-pr-section" aria-label="派生任务">
-      <h3>派生研究任务</h3>
-      <ul className="mo-pr-tasks">
-        {view.task_proposals.map((t) => (
-          <li key={t.id}>
-            {t.task_id ? (
-              <Link to={routePaths.tasks.section(t.task_id, 'plan')} className="mo-pr-task-link"><CheckCircle2 aria-hidden="true" />{t.title}<span>已创建 · 去看计划</span></Link>
-            ) : (
-              <label>
-                <input type="checkbox" checked={picked.includes(t.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, t.id] : p.filter((x) => x !== t.id)))} />
-                <span><strong>{t.title}</strong><small>{t.research_mode === 'paper_only' ? '仅论文' : '仓库 + 论文'} · {t.goal}</small></span>
-              </label>
-            )}
-          </li>
-        ))}
-      </ul>
-      {open.length ? (
-        <button type="button" className="ui-btn ui-btn--primary" disabled={busy || !picked.length || view.gate.can_derive === false} onClick={() => { onDerive(picked); setPicked([]) }}>
-          {picked.length ? `冻结契约并创建 ${picked.length} 个任务` : '先勾选要创建的任务'}
-        </button>
-      ) : null}
+      {Object.entries(design.evidence_refs ?? {}).length > 0 ? <details>
+        <summary>声明条件的来源标记</summary>
+        <p>{[...new Set(Object.values(design.evidence_refs ?? {}).flat())].join('、')}</p>
+      </details> : null}
     </section>
   )
 }

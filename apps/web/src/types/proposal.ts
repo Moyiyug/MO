@@ -165,6 +165,7 @@ export interface ProposalView {
   experiment_design?: ExperimentDesign
   experiment_review?: ExperimentReview
   contract_versions: { version: number; at: string; contract?: ResearchContract & {
+    direction?: string | null
     experiment_design?: ExperimentDesign; experiment_review?: ExperimentReview
   } }[]
   task_proposals: TaskProposal[]

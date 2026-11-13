@@ -16,6 +16,8 @@ export function ProposalCard({
   onOpen: (p: ProposalSummary) => void
 }) {
   const title = displayTitle(p)
+  const fullTitle = (p.title || '').trim()
+  const displayedTitle = !fullTitle || /^开题[：:]/.test(fullTitle) ? (p.seed || '').trim() || title : fullTitle
   const stage = p.stage as ProposalStage
   const stageZh = STAGE_ZH[stage]
   const continueHint = stage === 'landscape' ? '继续全景' : '继续开题'
@@ -24,7 +26,8 @@ export function ProposalCard({
       type="button"
       data-stage={stage}
       className={`${variant === 'float' ? 'mo-pr-float-card' : 'mo-pr-grid-card'} is-stage-${stage}`}
-      aria-label={`${continueHint}：${title}（${stageZh}）`}
+      aria-label={`${continueHint}：${displayedTitle}（${stageZh}）`}
+      title={displayedTitle}
       onClick={() => onOpen(p)}
     >
       <strong className="mo-pr-card-title">{title}</strong>
@@ -32,12 +35,7 @@ export function ProposalCard({
         <span className={`mo-pr-tag is-stage-${stage}`}>{stageZh}</span>
         <time dateTime={String(p.updated_at)}>{relativeTime(p.updated_at)}</time>
       </span>
-      {variant === 'float' ? (
-        <span className="mo-pr-card-go" aria-hidden="true">
-          <span className="mo-pr-card-go-text">{continueHint}</span>
-          <ArrowRight />
-        </span>
-      ) : null}
+      <span className="mo-pr-card-go" aria-hidden="true">{continueHint}<ArrowRight /></span>
     </button>
   )
 }
