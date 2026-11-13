@@ -1,6 +1,9 @@
 import asyncio
 import os
 import shutil
+import tempfile
+from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -78,19 +81,27 @@ bwrap_ok = shutil.which("bwrap") is not None and BwrapBackend().available()
 
 
 @pytest.mark.skipif(not bwrap_ok, reason="bwrap not usable here")
-async def test_bwrap_workspace_write_and_denial(tmp_path):
+async def test_bwrap_workspace_write_and_denial(tmp_path, monkeypatch):
     provider = SandboxProvider([BwrapBackend()])
     ws = tmp_path / "ws"
     ws.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    session_id = uuid4().hex
+    policy = SandboxPolicy("workspace-write", str(ws), session_id=session_id)
     ok = await run_confined(["bash", "-c", "echo hi > a.txt && cat a.txt"],
-                            SandboxPolicy("workspace-write", str(ws), session_id="t1"), provider)
+                            policy, provider)
     assert ok.outcome == "ok" and ok.stdout.strip() == "hi" and ok.enforcement == "full"
     # /tmp is a private per-session dir, so writes there never reach the host /tmp
-    priv = await run_confined(["bash", "-c", f"echo x > {tmp_path}/outside.txt"],
-                              SandboxPolicy("workspace-write", str(ws), session_id="t1"), provider)
-    assert priv.outcome == "ok" and not (tmp_path / "outside.txt").exists()
+    sandbox_path = f"/tmp/mo-sbx-probe-{session_id}.txt"
+    priv = await run_confined(
+        ["bash", "-c", 'echo x > "$1" && cat "$1"', "bash", sandbox_path],
+        policy,
+        provider,
+    )
+    assert priv.outcome == "ok" and priv.stdout.strip() == "x", priv
+    assert not Path(sandbox_path).exists()
     denied = await run_confined(["bash", "-c", "echo x > /usr/mo-sbx-probe.txt"],
-                                SandboxPolicy("workspace-write", str(ws), session_id="t1"), provider)
+                                policy, provider)
     assert denied.outcome == "denied"
     ro = await run_confined(["bash", "-c", "echo x > b.txt"], SandboxPolicy("read-only", str(ws)), provider)
     assert ro.outcome == "denied" and not (ws / "b.txt").exists()
