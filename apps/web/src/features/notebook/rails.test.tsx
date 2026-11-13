@@ -15,7 +15,7 @@ const { SourcesRail, StudioRail } = await import('./NotebookRails')
 const { useStudioGeneration } = await import('./useStudioGeneration')
 
 function RailWorkspace({ notes, enabledSources, onOpenNote }: { notes: NotebookNote[]; enabledSources: number; onOpenNote: (id: string) => void }) {
-  const generation = useStudioGeneration('nb', notes, enabledSources, false)
+  const generation = useStudioGeneration('nb', notes, enabledSources, false, true)
   return <StudioRail notebookId="nb" notes={notes} enabledSources={enabledSources} generation={generation} onExpand={vi.fn()} onOpenNote={onOpenNote} />
 }
 

@@ -168,20 +168,12 @@ export function useUpdateSource() {
         method: 'PATCH',
         body: JSON.stringify({ enabled }),
       }),
-    onMutate: async ({ notebookId, sourceId, enabled }) => {
+    onSuccess: async (source, { notebookId, sourceId }) => {
       const key = notebookKeys.sources(notebookId)
-      await client.cancelQueries({ queryKey: key })
-      const previous = client.getQueryData<NotebookSource[]>(key)
+      await client.cancelQueries({ queryKey: key, exact: true })
       client.setQueryData<NotebookSource[]>(key, (items) =>
-        items?.map((item) => (item.id === sourceId ? { ...item, enabled } : item)),
+        items?.map((item) => item.id === sourceId ? source : item),
       )
-      return { previous, key }
-    },
-    onError: (_e, _v, context) => {
-      if (context?.previous) client.setQueryData(context.key, context.previous)
-    },
-    onSettled: (_d, _e, { notebookId }) => {
-      void client.invalidateQueries({ queryKey: notebookKeys.sources(notebookId) })
     },
   })
 }
@@ -200,6 +192,7 @@ export function useNotebookNotes(notebookId: string | undefined) {
     queryKey: notebookKeys.notes(notebookId ?? ''),
     queryFn: () => api<NotebookNote[]>(`${nb(notebookId!)}/notes`),
     enabled: Boolean(notebookId),
+    refetchOnMount: 'always',
     // Studio outputs generate in the background: poll while any is still generating.
     refetchInterval: (query) =>
       (query.state.data ?? []).some((note) => note.status === 'generating') ? 2500 : false,
@@ -624,6 +617,7 @@ export function useDiscoverRun(notebookId: string | undefined, enabled = true) {
     queryKey: notebookKeys.discover(notebookId ?? ''),
     queryFn: () => api<DiscoverRun | null>(`${nb(notebookId ?? '')}/discover/latest`),
     enabled: Boolean(notebookId) && enabled,
+    refetchOnMount: 'always',
     refetchInterval: (query) => (query.state.data?.status === 'running' ? 1500 : false),
   })
 }

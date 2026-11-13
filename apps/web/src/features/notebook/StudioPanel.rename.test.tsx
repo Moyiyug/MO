@@ -34,7 +34,7 @@ function note(extra: Partial<NotebookNote> = {}): NotebookNote {
 
 function renderPanel(openNoteId: string | null, setOpenNoteId = vi.fn(), notes = [note()]) {
   function Workspace() {
-    const generation = useStudioGeneration('nb', notes, 1, false)
+    const generation = useStudioGeneration('nb', notes, 1, false, true)
     return (
     <StudioPanel
       notebookId="nb"

@@ -1401,7 +1401,17 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
 }
 .m3-studio-group .mo-studio-tiles > :last-child:nth-child(odd) { grid-column: auto; }
+.m3-studio-group .mo-studio-tile { min-height: var(--m3-touch-target); }
+.m3-studio-group .mo-studio-tile-main {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: var(--m3-touch-target);
+  padding: var(--m3-space-1) var(--m3-space-2) var(--m3-space-1) var(--m3-space-3);
+}
 .m3-studio-group .mo-studio-tile-main b { overflow-wrap: anywhere; }
+.m3-studio-group .mo-studio-tile-main small { white-space: normal; }
+.m3-studio-group .mo-studio-tile-more { margin-inline-end: 0; }
 .m3-studio-group .mo-studio-actions,
 .m3-studio-group .mo-studio-custom-foot { flex-wrap: wrap; }
 .m3-studio-group .mo-studio-row b,

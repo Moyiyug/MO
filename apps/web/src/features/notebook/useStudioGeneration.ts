@@ -5,7 +5,7 @@ import type { NotebookNote, StudioIntent, StudioKind } from '@/types/notebook'
 
 import { notebookWriteUnconfirmed } from './notebookWrites'
 
-export function useStudioGeneration(notebookId: string, notes: NotebookNote[], enabledSources: number, runBlocked: boolean) {
+export function useStudioGeneration(notebookId: string, notes: NotebookNote[], enabledSources: number, runBlocked: boolean, notesVerified: boolean) {
   const start = useStartStudio()
   const submitting = useRef(false)
   const [unconfirmed, setUnconfirmed] = useState<Partial<Record<StudioKind, string[]>>>({})
@@ -15,7 +15,7 @@ export function useStudioGeneration(notebookId: string, notes: NotebookNote[], e
   )
   const pendingKind = start.isPending ? start.variables?.kind : undefined
   const canRun = (kind: StudioKind) =>
-    !runBlocked && enabledSources > 0 && !start.isPending && !generating.has(kind) && !unconfirmedKinds.includes(kind)
+    notesVerified && !runBlocked && enabledSources > 0 && !start.isPending && !generating.has(kind) && !unconfirmedKinds.includes(kind)
 
   function run(kind: StudioKind, options?: { focus?: string; intent?: StudioIntent; onStarted?: (note: NotebookNote) => void }) {
     if (submitting.current || !canRun(kind)) return false

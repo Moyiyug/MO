@@ -10,14 +10,16 @@ import { StudioRail } from './NotebookRails'
 import type { ChunkIndex } from './useChunkIndex'
 import { useStudioGeneration } from './useStudioGeneration'
 
-const { startMutate, updateMutate } = vi.hoisted(() => ({ startMutate: vi.fn(), updateMutate: vi.fn() }))
+const { startMutate, updateMutate, toSourceMutate } = vi.hoisted(() => ({
+  startMutate: vi.fn(), updateMutate: vi.fn(), toSourceMutate: vi.fn(),
+}))
 
 vi.mock('@/api/notebooks', () => ({
   useStartStudio: () => ({ mutate: startMutate, isPending: false, variables: undefined }),
   useCreateNote: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteNote: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateNote: () => ({ mutate: updateMutate, isPending: false, isError: false, error: null }),
-  useNoteToSource: () => ({ mutate: vi.fn(), isPending: false, isSuccess: false }),
+  useNoteToSource: () => ({ mutate: toSourceMutate, isPending: false, isSuccess: false }),
   useNotebookRunBlocked: () => false,
   notebookErrorText: () => '标题没有保存。',
   downloadFile: vi.fn(),
@@ -34,9 +36,10 @@ function note(extra: Partial<NotebookNote> = {}): NotebookNote {
   } as unknown as NotebookNote
 }
 
-function renderPanel(openNoteId: string | null, setOpenNoteId = vi.fn(), notes = [note()]) {
+function renderPanel(openNoteId: string | null, setOpenNoteId?: (id: string | null) => void, notes = [note()]) {
   function Workspace() {
-    const generation = useStudioGeneration('nb', notes, 1, false)
+    const [id, setId] = useState(openNoteId)
+    const generation = useStudioGeneration('nb', notes, 1, false, true)
     return (
     <StudioPanel
       notebookId="nb"
@@ -49,20 +52,70 @@ function renderPanel(openNoteId: string | null, setOpenNoteId = vi.fn(), notes =
       onEvidence={vi.fn()}
       onResearch={vi.fn()}
       onOpenSettings={vi.fn()}
-      openNoteId={openNoteId}
-      setOpenNoteId={setOpenNoteId}
+      openNoteId={id}
+      setOpenNoteId={setOpenNoteId ?? setId}
     />)
   }
   return render(<Workspace />)
 }
 
 describe('studio note content editing', () => {
+  it('retains custom focus and intent on a failed start and after visiting a note', async () => {
+    const user = userEvent.setup()
+    startMutate.mockClear()
+    renderPanel(null)
+    await user.click(screen.getByRole('button', { name: '定制学习指南' }))
+    await user.type(screen.getByRole('textbox', { name: '学习材料重点' }), '比较检索方案')
+    await user.selectOptions(screen.getByRole('combobox', { name: '组织方式' }), 'experiment')
+    await user.click(screen.getByRole('button', { name: '生成' }))
+    act(() => {
+      const callbacks = startMutate.mock.calls[0][1]
+      callbacks.onError(new Error('rejected'))
+      callbacks.onSettled()
+    })
+    expect(screen.getByRole('textbox', { name: '学习材料重点' })).toHaveValue('比较检索方案')
+    await user.click(screen.getByRole('button', { name: /^我的笔记/ }))
+    await user.click(screen.getByRole('button', { name: '返回 Studio' }))
+    expect(screen.getByRole('textbox', { name: '学习材料重点' })).toHaveValue('比较检索方案')
+    expect(screen.getByRole('combobox', { name: '组织方式' })).toHaveValue('experiment')
+    await user.click(screen.getByRole('button', { name: '生成' }))
+    expect(startMutate.mock.calls.map(([payload]) => payload)).toEqual(Array(2).fill({
+      notebookId: 'nb', kind: 'study_guide', focus: '比较检索方案', intent: 'experiment',
+    }))
+  })
+
+  it('keeps an edit made after custom generation was submitted', async () => {
+    const user = userEvent.setup()
+    startMutate.mockClear()
+    renderPanel(null)
+    await user.click(screen.getByRole('button', { name: '定制学习指南' }))
+    const field = screen.getByRole('textbox', { name: '学习材料重点' })
+    await user.type(field, '初稿')
+    await user.click(screen.getByRole('button', { name: '生成' }))
+    await user.type(field, '与新条件')
+    act(() => startMutate.mock.calls[0][1].onSuccess(note()))
+    expect(screen.getByRole('textbox', { name: '学习材料重点' })).toHaveValue('初稿与新条件')
+  })
+
+  it('requires inspection after a lost conversion response, including after reopening', async () => {
+    const user = userEvent.setup()
+    toSourceMutate.mockClear()
+    renderPanel('n1')
+    await user.click(screen.getByRole('button', { name: '转为来源' }))
+    act(() => toSourceMutate.mock.calls[0][1]?.onError(new TypeError('connection reset')))
+    expect(screen.getByText('结果待核对')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '返回 Studio' }))
+    await user.click(screen.getByRole('button', { name: /^我的笔记/ }))
+    expect(await screen.findByRole('button', { name: '转为来源' })).toBeDisabled()
+    expect(screen.getByText('结果待核对')).toBeInTheDocument()
+    expect(toSourceMutate).toHaveBeenCalledTimes(1)
+  })
   it('restores unsaved content after returning from Studio', async () => {
     const user = userEvent.setup()
     function Workspace() {
       const [id, setId] = useState<string | null>('n1')
       const notes = [note({ content: '' })]
-      const generation = useStudioGeneration('nb', notes, 1, false)
+      const generation = useStudioGeneration('nb', notes, 1, false, true)
       return <StudioPanel notebookId="nb" notes={notes} generation={generation} enabledSources={1} chunks={chunks}
         onAsk={vi.fn()} onOpenRef={vi.fn()} onEvidence={vi.fn()} onResearch={vi.fn()} onOpenSettings={vi.fn()}
         openNoteId={id} setOpenNoteId={setId} />
@@ -110,7 +163,7 @@ describe('studio note content editing', () => {
     startMutate.mockClear()
     function Workspace() {
       const [expanded, setExpanded] = useState(false)
-      const generation = useStudioGeneration('nb', [], 1, false)
+      const generation = useStudioGeneration('nb', [], 1, false, true)
       return expanded
         ? <StudioPanel notebookId="nb" notes={[]} generation={generation} enabledSources={1} chunks={chunks} openNoteId={null}
             onAsk={vi.fn()} onOpenRef={vi.fn()} onEvidence={vi.fn()} onResearch={vi.fn()} onOpenSettings={vi.fn()} setOpenNoteId={vi.fn()} />
@@ -121,6 +174,27 @@ describe('studio note content editing', () => {
     await user.click(screen.getByRole('button', { name: '展开 Studio' }))
     await user.click(screen.getByRole('button', { name: '生成学习指南' }))
     expect(startMutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('blocks all generation entry points until notes can be verified', async () => {
+    const user = userEvent.setup()
+    startMutate.mockClear()
+    function Workspace({ notesVerified }: { notesVerified: boolean }) {
+      const generation = useStudioGeneration('nb', [], 1, false, notesVerified)
+      return <>
+        <button type="button" onClick={() => generation.run('quiz')}>引导生成自测</button>
+        <StudioRail notebookId="nb" notes={[]} generation={generation} enabledSources={1} onExpand={vi.fn()} onOpenNote={vi.fn()} />
+        <StudioPanel notebookId="nb" notes={[]} generation={generation} enabledSources={1} chunks={chunks} openNoteId={null}
+          onAsk={vi.fn()} onOpenRef={vi.fn()} onEvidence={vi.fn()} onResearch={vi.fn()} onOpenSettings={vi.fn()} setOpenNoteId={vi.fn()} />
+      </>
+    }
+    const view = render(<Workspace notesVerified={false} />)
+    await user.click(screen.getByRole('button', { name: '引导生成自测' }))
+    expect(startMutate).not.toHaveBeenCalled()
+    expect(screen.getAllByRole('button', { name: '生成学习指南' })[0]).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getAllByRole('button', { name: '生成学习指南' })[1]).toBeDisabled()
+    view.rerender(<Workspace notesVerified />)
+    expect(screen.getAllByRole('button', { name: '生成学习指南' })[1]).toBeEnabled()
   })
 
   it('keeps the note draft when cancelling and returning to editing', async () => {

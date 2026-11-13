@@ -45,6 +45,7 @@ import { CallPathView } from './callpath/CallPathView'
 import { GlossaryView } from './GlossaryView'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { NotebookTitleEditor } from './NotebookTitleEditor'
+import { notebookWriteUnconfirmed } from './notebookWrites'
 import { relativeTime } from './notebookText'
 import { QuizView } from './QuizView'
 import { STAGE_LABEL, STAGE_ORDER, STUDIO_BY_KIND, STUDIO_KINDS, STUDIO_LABEL } from './studioKinds'
@@ -63,6 +64,7 @@ export interface StudioPanelProps {
   notesFailed?: boolean
   notesLoaded?: boolean
   onRetryNotes?: () => void
+  onInspectSources?: () => void
   enabledSources: number
   chunks: ChunkIndex
   busy?: boolean
@@ -78,6 +80,10 @@ export interface StudioPanelProps {
 }
 
 type ContentDraft = { text: string; baseline: string; status: 'editing' | 'saving' | 'failed' }
+type CustomDraft = { focus: string; intent: StudioIntent | '' }
+type Customization = { active: StudioKind | null; drafts: Partial<Record<StudioKind, CustomDraft>> }
+type ConversionStatus = 'pending' | 'done' | 'failed' | 'unknown'
+const EMPTY_CUSTOM_DRAFT: CustomDraft = { focus: '', intent: '' }
 
 const FRESH_MS = 12_000
 /** A note that finished in the last few seconds gets the M8 entrance (height + tone glow). */
@@ -94,6 +100,10 @@ function stageText(note: NotebookNote): string {
 export function StudioPanel(props: StudioPanelProps) {
   const { notebookId, notes, openNoteId, setOpenNoteId, generation } = props
   const [drafts, setDrafts] = useState<Record<string, ContentDraft>>({})
+  const [customization, setCustomization] = useState<Customization>({ active: null, drafts: {} })
+  const [conversions, setConversions] = useState<Record<string, ConversionStatus>>({})
+  const convert = useNoteToSource()
+  const converting = useRef(false)
   const save = useUpdateNote()
   const saving = useRef(false)
   const setDraft = (id: string, next: ContentDraft | undefined) => {
@@ -144,11 +154,24 @@ export function StudioPanel(props: StudioPanelProps) {
       }}
       onBack={() => setOpenNoteId(null)}
       onRemoved={() => { setDraft(open.id, undefined); setOpenNoteId(null) }}
+      conversion={conversions[open.id]}
+      conversionBusy={Object.values(conversions).includes('pending')}
+      onConvert={() => {
+        const status = conversions[open.id]
+        if (converting.current || status === 'done' || status === 'unknown') return
+        converting.current = true
+        const record = (next: ConversionStatus) => setConversions((previous) => ({ ...previous, [open.id]: next }))
+        record('pending')
+        convert.mutate({ notebookId, noteId: open.id }, {
+          onSuccess: () => { converting.current = false; record('done') },
+          onError: (error) => { converting.current = false; record(notebookWriteUnconfirmed(error) ? 'unknown' : 'failed') },
+        })
+      }}
       onRegenerate={openKind && generation.canRun(openKind)
         ? () => generation.run(openKind, { focus: open.meta?.focus, intent: open.meta?.intent ?? undefined }) : undefined}
     />
   }
-  return <StudioHome {...props} drafts={drafts} />
+  return <StudioHome {...props} drafts={drafts} customization={customization} setCustomization={setCustomization} />
 }
 
 function GenerationFeedback({ generation, onRetry }: { generation: StudioGeneration; onRetry?: () => void }) {
@@ -161,21 +184,35 @@ function GenerationFeedback({ generation, onRetry }: { generation: StudioGenerat
 
 function StudioHome({
   notebookId, notes, notesLoading, notesFailed, notesLoaded, onRetryNotes, enabledSources, onResearch, onOpenSettings, onCollapse, setOpenNoteId, busy, drafts,
-  generation,
-}: StudioPanelProps & { drafts: Record<string, ContentDraft> }) {
+  generation, customization, setCustomization,
+}: StudioPanelProps & {
+  drafts: Record<string, ContentDraft>
+  customization: Customization
+  setCustomization: React.Dispatch<React.SetStateAction<Customization>>
+}) {
   const createNote = useCreateNote()
   const remove = useDeleteNote()
   const update = useUpdateNote()
-  const [customizing, setCustomizing] = useState<StudioKind | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const openTimer = useRef<number | null>(null)
   useEffect(() => () => {
     if (openTimer.current !== null) window.clearTimeout(openTimer.current)
   }, [])
-  const [focus, setFocus] = useState('')
-  const [intent, setIntent] = useState<StudioIntent | ''>('')
-  const generate = (kind: StudioKind, extra?: string, selectedIntent?: StudioIntent) => {
-    if (generation.run(kind, { focus: extra, intent: selectedIntent })) setCustomizing(null)
+  const customizing = customization.active
+  const customDraft = customizing ? customization.drafts[customizing] ?? EMPTY_CUSTOM_DRAFT : EMPTY_CUSTOM_DRAFT
+  const updateCustomization = (kind: StudioKind, patch: Partial<CustomDraft>) => {
+    setCustomization((previous) => ({
+      ...previous,
+      drafts: { ...previous.drafts, [kind]: { ...(previous.drafts[kind] ?? EMPTY_CUSTOM_DRAFT), ...patch } },
+    }))
+  }
+  const clearCustomization = (kind: StudioKind, submitted?: CustomDraft) => {
+    setCustomization((previous) => {
+      if (submitted && submitted !== (previous.drafts[kind] ?? EMPTY_CUSTOM_DRAFT)) return previous
+      const drafts = { ...previous.drafts }
+      delete drafts[kind]
+      return { active: previous.active === kind ? null : previous.active, drafts }
+    })
   }
   const noSources = enabledSources === 0
   return (
@@ -206,7 +243,7 @@ function StudioHome({
                     type="button"
                     className="mo-studio-tile-main"
                     disabled={!generation.canRun(item.kind)}
-                    onClick={() => generate(item.kind)}
+                    onClick={() => generation.run(item.kind)}
                     aria-label={`生成${item.label}`}
                   >
                     {active ? <BrandLoader size={20} label="正在生成" className="mo-studio-tile-icon is-loader" /> : <item.Icon className="mo-studio-tile-icon" aria-hidden="true" />}
@@ -219,11 +256,9 @@ function StudioHome({
                     className="mo-studio-tile-more"
                     aria-label={`定制${item.label}`}
                     aria-expanded={customizing === item.kind}
-                    disabled={!generation.canRun(item.kind)}
+                    disabled={noSources}
                     onClick={() => {
-                      setCustomizing(customizing === item.kind ? null : item.kind)
-                      setFocus('')
-                      setIntent('')
+                      setCustomization((previous) => ({ ...previous, active: previous.active === item.kind ? null : item.kind }))
                     }}
                   >
                     <Pencil aria-hidden="true" />
@@ -242,7 +277,11 @@ function StudioHome({
               className="mo-studio-custom"
               onSubmit={(event) => {
                 event.preventDefault()
-                generate(customizing, focus, intent || undefined)
+                generation.run(customizing, {
+                  focus: customDraft.focus,
+                  intent: customDraft.intent || undefined,
+                  onStarted: () => clearCustomization(customizing, customDraft),
+                })
               }}
             >
               <p className="mo-studio-custom-title">
@@ -252,17 +291,17 @@ function StudioHome({
                 rows={2}
                 autoFocus
                 aria-label="学习材料重点"
-                value={focus}
+                value={customDraft.focus}
                 placeholder="这一份重点讲什么？例如：只讲训练时的标签分配；面向完全不懂检测的同学"
-                onChange={(event) => setFocus(event.target.value)}
+                onChange={(event) => updateCustomization(customizing, { focus: event.target.value })}
               />
               {customizing === 'study_guide' || customizing === 'principles' ? (
                 <label className="flex items-center gap-2">
                   组织方式
                   <select
                     className="mo-quiz-input min-w-0"
-                    value={intent}
-                    onChange={(event) => setIntent(event.target.value as StudioIntent | '')}
+                    value={customDraft.intent}
+                    onChange={(event) => updateCustomization(customizing, { intent: event.target.value as StudioIntent | '' })}
                   >
                     <option value="">按来源和方案选择</option>
                     <option value="experiment">解释实验</option>
@@ -273,7 +312,7 @@ function StudioHome({
               <div className="mo-studio-custom-foot">
                 <button type="button" className="ui-btn ui-btn--link" onClick={onOpenSettings}>修改学习目标</button>
                 <span className="flex-1" />
-                <Button type="button" size="sm" variant="ghost" onClick={() => setCustomizing(null)}>取消</Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => clearCustomization(customizing)}>取消</Button>
                 <Button type="submit" size="sm" disabled={!generation.canRun(customizing)}><Sparkles aria-hidden="true" />生成</Button>
               </div>
             </form>
@@ -486,8 +525,13 @@ function NoteViewer({
   onBack,
   onRemoved,
   onRegenerate,
+  conversion,
+  conversionBusy,
+  onConvert,
+  onInspectSources,
   generation,
   onRetryNotes,
+  notesFailed,
   draft,
   setDraft,
   saveContent,
@@ -497,6 +541,9 @@ function NoteViewer({
   onBack: () => void
   onRemoved: () => void
   onRegenerate?: () => void
+  conversion?: ConversionStatus
+  conversionBusy: boolean
+  onConvert: () => void
   draft?: ContentDraft
   setDraft: (draft: ContentDraft | undefined) => void
   saveContent: (draft: ContentDraft) => void
@@ -516,7 +563,6 @@ function NoteViewer({
   const saving = currentDraft.status === 'saving'
   const rename = useUpdateNote()
   const remove = useDeleteNote()
-  const toSource = useNoteToSource()
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportState, setExportState] = useState<'idle' | 'busy' | 'done'>('idle')
   const kindInfo = note.origin === 'studio' && note.kind ? STUDIO_BY_KIND[note.kind] : undefined
@@ -600,8 +646,9 @@ function NoteViewer({
       </header>
       {note.status === 'ready' ? (
         <div className="mo-note-toolbar">
-          <Button type="button" size="sm" variant="outline" disabled={dirty || saving || toSource.isPending || toSource.isSuccess} onClick={() => toSource.mutate({ notebookId, noteId: note.id })}>
-            {toSource.isSuccess ? <Check aria-hidden="true" /> : <Repeat2 aria-hidden="true" />}{toSource.isSuccess ? '已转为来源' : '转为来源'}
+          <Button type="button" size="sm" variant="outline" disabled={dirty || saving || conversionBusy || conversion === 'done' || conversion === 'unknown'} onClick={onConvert}>
+            {conversion === 'done' ? <Check aria-hidden="true" /> : <Repeat2 aria-hidden="true" />}
+            {conversion === 'done' ? '已转为来源' : conversion === 'pending' ? '正在转为来源…' : '转为来源'}
           </Button>
           <Menu
             label="导出格式"
@@ -631,9 +678,13 @@ function NoteViewer({
         </div>
       ) : null}
       <div className="mo-nb-col-body mo-print-target">
+        {note.status === 'failed' && note.kind && notesFailed ? <ActionFeedback state="stale" description="核对已有产出后才能重新生成。"
+          action={onRetryNotes ? <Button type="button" variant="outline" size="sm" onClick={onRetryNotes}>重试读取</Button> : undefined} /> : null}
         {exportError ? <ActionFeedback state="submit-error" title={exportError} /> : null}
         {remove.isError ? <ActionFeedback state="submit-error" title="未能移除笔记" description="请重试。" /> : null}
-        {toSource.isError ? <ActionFeedback state="submit-error" title="未能转为来源" description="请重试。" /> : null}
+        {conversion === 'failed' ? <ActionFeedback state="submit-error" title="未能转为来源" description="请重试。" /> : null}
+        {conversion === 'unknown' ? <ActionFeedback state="unknown" description="暂时无法确认这条笔记是否已转为来源。请在来源列表查看。"
+          action={onInspectSources ? <Button type="button" size="sm" variant="outline" onClick={onInspectSources}>核对来源</Button> : undefined} /> : null}
         {note.status === 'generating' ? <StageStepper note={note} /> : null}
         {note.status === 'failed' ? (
           <ActionFeedback state="submit-error" title="生成失败"

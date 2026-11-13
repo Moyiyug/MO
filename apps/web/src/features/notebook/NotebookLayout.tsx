@@ -299,7 +299,10 @@ export function NotebookLayout({
   )
   const sourceList = useMemo(() => sources.data ?? [], [sources.data])
   const enabled = sourceList.filter((source) => source.enabled)
-  const generation = useStudioGeneration(conversationId, notes.data ?? [], enabled.length, archived || runBlocked)
+  const generation = useStudioGeneration(
+    conversationId, notes.data ?? [], enabled.length, archived || runBlocked,
+    notes.isSuccess && !notes.isFetching && !notes.isPlaceholderData,
+  )
   const savedMessageIds = useMemo(
     () => new Set((notes.data ?? []).flatMap((note) => (note.source_message_id ? [note.source_message_id] : []))),
     [notes.data],
@@ -641,6 +644,11 @@ export function NotebookLayout({
               notesFailed={notes.isError}
               notesLoaded={notes.data !== undefined}
               onRetryNotes={() => void notes.refetch()}
+              onInspectSources={() => {
+                closeSourcePreview()
+                showPanel('left')
+                void sources.refetch()
+              }}
               enabledSources={enabled.length}
               chunks={chunks}
               busy={activeTurn || archived}

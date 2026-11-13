@@ -54,6 +54,7 @@ function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?
   const data = run.data
   const running = data?.status === 'running' || start.isPending
   const busy = running || batch.isPending
+  const verified = run.isSuccess && !run.isFetching && data?.status === 'done'
   const startUnknown = Boolean(unconfirmedRun && (unconfirmedRun.previousId === data?.id || !data))
   const goal = draft ?? prefill ?? data?.goal ?? ''
   const items = [...(data?.papers ?? []), ...(data?.repos ?? [])]
@@ -90,7 +91,7 @@ function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?
   }
 
   function addPicked() {
-    if (busy || startUnknown || submitting.current || !data || pickedList.length === 0 || pickedList.length > MAX_BATCH) return
+    if (!verified || busy || startUnknown || submitting.current || !data || pickedList.length === 0 || pickedList.length > MAX_BATCH) return
     submitting.current = true
     batch.mutate(
       { notebookId, items: pickedList.map((item) => ({ kind: item.kind, ref: item.add_ref })) },
@@ -165,6 +166,7 @@ function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?
             : start.isError && !notebookWriteUnconfirmed(start.error) ? <ActionFeedback state="submit-error" title="发现请求失败" description="学习目标已保留，可以重试。" /> : null}
           {run.isError ? <ActionFeedback state={data ? 'stale' : 'read-error'} description="暂时无法读取发现结果。"
             action={<Button type="button" size="sm" variant="outline" onClick={() => void run.refetch()}>重试读取</Button>} /> : null}
+          {data?.status === 'done' && run.isFetching ? <ActionFeedback state="loading" title="正在核对候选来源" /> : null}
           {running || run.isLoading ? <ActionFeedback state="loading" title={running ? '正在查找论文和代码仓库' : '正在读取发现结果'} /> : null}
           {!running && data?.status === 'failed' ? <ActionFeedback state="read-error" title="发现来源失败" description="可以按当前目标重新发现。" /> : null}
           {!running && !run.isError && !startUnknown && data?.status === 'done' && items.length === 0
@@ -201,7 +203,7 @@ function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?
             description={networkFailed ? <Link className="underline" to={routePaths.settingsSection('network')}>去网络设置检测</Link> : undefined} /> : null}
           <div className="m3-discover-actions">
             <span className="m3-control-text text-m3-on-surface-variant">已选 {pickedList.length} 个</span>
-            <Button type="button" disabled={busy || startUnknown || pickedList.length === 0} onClick={addPicked}>
+            <Button type="button" disabled={!verified || busy || startUnknown || pickedList.length === 0} onClick={addPicked}>
               {batch.isPending ? '正在加入…' : pickedList.length ? `加入 ${pickedList.length} 个来源` : '加入来源'}
             </Button>
           </div>

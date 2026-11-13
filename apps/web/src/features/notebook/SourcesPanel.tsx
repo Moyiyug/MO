@@ -1,5 +1,5 @@
 import { Check as CheckIcon, ChevronDown, ChevronRight, Compass, FileCode2, MoreHorizontal, PanelLeftClose, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { useDeleteSource, useRepoTree, useUpdateSource } from '@/api/notebooks'
 import { ActionFeedback } from '@/components/common/ActionFeedback'
@@ -66,6 +66,39 @@ export function SourcesPanel({ notebookId, sources, loading, failed, hasData, on
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
   const openDiscover = useAgentUiStore((state) => state.openDiscover)
   const updateSource = useUpdateSource()
+  const deleteSource = useDeleteSource()
+  const sourceWriteLock = useRef(false)
+  const [sourceWritePending, setSourceWritePending] = useState(false)
+  const [failedChoices, setFailedChoices] = useState<string[]>([])
+  const [failedDelete, setFailedDelete] = useState<string | null>(null)
+  async function updateChoices(items: NotebookSource[], enabled: boolean) {
+    if (sourceWriteLock.current || items.length === 0) return
+    sourceWriteLock.current = true
+    setSourceWritePending(true)
+    setFailedChoices([])
+    try {
+      const results = await Promise.allSettled(items.map((source) => updateSource.mutateAsync({ notebookId, sourceId: source.id, enabled })))
+      setFailedChoices(items.filter((_, index) => results[index].status === 'rejected').map((item) => item.title))
+      onRetry?.()
+    } finally {
+      sourceWriteLock.current = false
+      setSourceWritePending(false)
+    }
+  }
+  async function removeSource(source: NotebookSource) {
+    if (sourceWriteLock.current) return
+    sourceWriteLock.current = true
+    setSourceWritePending(true)
+    setFailedDelete(null)
+    try {
+      await deleteSource.mutateAsync({ notebookId, sourceId: source.id })
+    } catch {
+      setFailedDelete(source.title)
+    } finally {
+      sourceWriteLock.current = false
+      setSourceWritePending(false)
+    }
+  }
   const enabledCount = sources.filter((source) => source.enabled).length
   const allOn = sources.length > 0 && enabledCount === sources.length
   const [filter, setFilter] = useState<SourceFilter>('all')
@@ -125,23 +158,26 @@ export function SourcesPanel({ notebookId, sources, loading, failed, hasData, on
           <Check
             checked={allOn}
             aria-label="全选来源"
-            disabled={updateSource.isPending}
-            onChange={() => {
-              for (const source of sources) {
-                if (source.enabled === allOn) updateSource.mutate({ notebookId, sourceId: source.id, enabled: !allOn })
-              }
-            }}
+            disabled={sourceWritePending}
+            onChange={() => void updateChoices(sources.filter((source) => source.enabled === allOn), !allOn)}
           />
         </label>
       ) : null}
       <div className="mo-nb-col-body">
-        {updateSource.isError ? <ActionFeedback state="submit-error" title="部分选择未能保存" description="请检查勾选状态后重试。" /> : null}
+        {sourceWritePending ? <ActionFeedback state="pending" title="正在更新来源" /> : null}
+        {failedChoices.length > 0 ? <ActionFeedback state="submit-error" title="选择未能保存"
+          description={<span className="[overflow-wrap:anywhere]">请检查勾选状态后重试（{failedChoices.join('、')}）。</span>} /> : null}
+        {failedDelete ? <ActionFeedback state="submit-error" title="未能删除来源"
+          description={<span className="[overflow-wrap:anywhere]">请重试移除「{failedDelete}」。</span>} /> : null}
         <QueryState isLoading={loading} isError={failed} hasData={hasData} onRetry={onRetry}
           isEmpty={!failed && sources.length === 0} emptyTitle="还没有来源"
           emptyDescription="添加已有材料，或按学习目标发现论文和代码仓库。"
           loadingSkeleton={<Skeleton shape="rows" className="px-1 py-2" />}>
           <ul className="mo-nb-source-list" aria-label="来源列表">
-            {shown.map((source) => <SourceRow key={source.id} notebookId={notebookId} source={source} />)}
+            {shown.map((source) => <SourceRow key={source.id} notebookId={notebookId} source={source}
+              writePending={sourceWritePending}
+              onChange={(enabled) => void updateChoices([source], enabled)}
+              onRemove={() => void removeSource(source)} />)}
           </ul>
         </QueryState>
       </div>
@@ -149,10 +185,14 @@ export function SourcesPanel({ notebookId, sources, loading, failed, hasData, on
   )
 }
 
-function SourceRow({ notebookId, source }: { notebookId: string; source: NotebookSource }) {
+function SourceRow({ notebookId, source, writePending, onChange, onRemove }: {
+  notebookId: string
+  source: NotebookSource
+  writePending: boolean
+  onChange: (enabled: boolean) => void
+  onRemove: () => void
+}) {
   const [expanded, setExpanded] = useState(false)
-  const updateSource = useUpdateSource()
-  const deleteSource = useDeleteSource()
   const openSourcePreview = useAgentUiStore((state) => state.openSourcePreview)
   const isRepo = source.kind === 'repo'
   const failed = source.status === 'failed'
@@ -180,8 +220,9 @@ function SourceRow({ notebookId, source }: { notebookId: string; source: Noteboo
               label: '删除来源',
               icon: <Trash2 aria-hidden="true" />,
               danger: true,
+              disabled: writePending,
               confirm: { text: `从笔记本移除「${shortTitle(source)}」？`, confirmLabel: '删除' },
-              onSelect: () => deleteSource.mutate({ notebookId, sourceId: source.id }),
+              onSelect: onRemove,
             },
           ]}
           trigger={(props) => (
@@ -192,12 +233,11 @@ function SourceRow({ notebookId, source }: { notebookId: string; source: Noteboo
         />
         <Check
           checked={source.enabled}
-          disabled={updateSource.isPending}
+          disabled={writePending}
           aria-label={`在对话中使用 ${source.title}`}
-          onChange={(event) => updateSource.mutate({ notebookId, sourceId: source.id, enabled: event.target.checked })}
+          onChange={(event) => onChange(event.target.checked)}
         />
       </div>
-      {deleteSource.isError || updateSource.isError ? <ActionFeedback state="submit-error" title={deleteSource.isError ? '未能删除来源' : '选择未能保存'} description="请重试。" /> : null}
       {isRepo && !failed ? <RepoSummary notebookId={notebookId} source={source} expanded={expanded} onToggle={() => setExpanded((value) => !value)} /> : null}
       {isRepo && expanded ? <RepoFiles notebookId={notebookId} source={source} /> : null}
     </li>

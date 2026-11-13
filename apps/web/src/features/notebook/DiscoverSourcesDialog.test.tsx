@@ -28,6 +28,35 @@ afterEach(() => {
 })
 
 describe('DiscoverSourcesDialog', () => {
+  it('keeps picks during a failed refresh and excludes candidates found in the notebook when reads recover', async () => {
+    const add = vi.fn()
+    let status: 'fresh' | 'failed' | 'existing' = 'fresh'
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/sources/batch')) {
+        add(init?.body)
+        return Response.json({ added: 0, results: [] })
+      }
+      if (status === 'failed') return Response.json({}, { status: 503 })
+      return Response.json(status === 'existing' ? {
+        ...RUN, papers: [{ ...RUN.papers[0], in_notebook: true }],
+      } : RUN)
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    useAgentUiStore.getState().openDiscover('nb-1')
+    render(<QueryClientProvider client={client}><DiscoverSourcesDialog notebookId="nb-1" /></QueryClientProvider>)
+    await userEvent.click(await screen.findByLabelText(/选择 Efficient/))
+    status = 'failed'
+    await act(() => client.invalidateQueries({ queryKey: notebookKeys.discover('nb-1') }))
+    await screen.findByText('状态暂未同步')
+    const addButton = screen.getByRole('button', { name: '加入 1 个来源' })
+    expect(addButton).toBeDisabled()
+    expect(screen.getByLabelText(/选择 Efficient/)).toBeChecked()
+    await userEvent.click(addButton)
+    status = 'existing'
+    await userEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    expect(await screen.findByRole('button', { name: '加入来源' })).toBeDisabled()
+    expect(add).not.toHaveBeenCalled()
+  })
   it('shows per-item outcomes and retries only the still eligible failed candidates', async () => {
     const calls: string[][] = []
     const other = { ...RUN.repos[0], key: 'other', add_ref: 'https://github.com/example/project', title: '另一个仓库', in_notebook: false }
