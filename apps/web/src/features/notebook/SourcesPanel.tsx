@@ -2,6 +2,8 @@ import { Check as CheckIcon, ChevronDown, ChevronRight, Compass, FileCode2, More
 import { useState } from 'react'
 
 import { useDeleteSource, useRepoTree, useUpdateSource } from '@/api/notebooks'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { QueryState } from '@/components/common/QueryState'
 import { Check } from '@/components/ui/check'
 import { Skeleton } from '@/components/ui/loading'
 import { Menu } from '@/components/ui/menu'
@@ -18,6 +20,9 @@ export interface SourcesPanelProps {
   notebookId: string
   sources: NotebookSource[]
   loading?: boolean
+  failed?: boolean
+  hasData?: boolean
+  onRetry?: () => void
   chunks: ChunkIndex
   onAsk: (question: string) => void
   onCollapse?: () => void
@@ -27,18 +32,15 @@ export interface SourcesPanelProps {
 function originLabel(source: NotebookSource): string {
   if (source.kind === 'repo') return source.origin === 'github' ? 'GitHub 仓库' : '代码仓库 · 复用 MO 分析'
   if (source.kind === 'task') return `研究任务 · ${taskStatusLabel(source.task_status)}`
-  if (source.kind === 'paper') return paperLine(source)
+  if (source.kind === 'paper') {
+    const details = paperLine(source)
+    return details === '论文' ? details : `论文 · ${details}`
+  }
   return SOURCE_KIND_LABEL[source.kind] ?? '来源'
 }
 
-/** Notes become sources with long first-sentence titles; keep the list scannable (AUDIT B2). */
 function shortTitle(source: NotebookSource): string {
-  const title = source.title.replace(/\s+/g, ' ').trim()
-  if (source.kind === 'note') {
-    const body = title.replace(/^笔记[:：]\s*/, '')
-    return `笔记：${Array.from(body).slice(0, 12).join('')}${Array.from(body).length > 12 ? '…' : ''}`
-  }
-  return title
+  return source.title.replace(/\s+/g, ' ').trim()
 }
 
 type SourceFilter = 'all' | 'code' | 'paper' | 'task' | 'web' | 'doc'
@@ -59,7 +61,7 @@ function sourceFilterOf(source: NotebookSource): Exclude<SourceFilter, 'all'> {
   return 'doc'
 }
 
-export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCollapse, returnToOrigin }: SourcesPanelProps) {
+export function SourcesPanel({ notebookId, sources, loading, failed, hasData, onRetry, chunks, onAsk, onCollapse, returnToOrigin }: SourcesPanelProps) {
   const preview = useAgentUiStore((state) => state.sourcePreview)
   const openAddSource = useAgentUiStore((state) => state.openAddSource)
   const openDiscover = useAgentUiStore((state) => state.openDiscover)
@@ -91,13 +93,13 @@ export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCo
         ) : null}
       </header>
       <div className="mo-nb-sources-top m3-src-actions">
-        <button type="button" className="m3-btn m3-btn--outlined" onClick={() => openAddSource(notebookId, 'menu')}>
+        <button type="button" className="m3-btn m3-btn--filled" onClick={() => openAddSource(notebookId, 'menu')}>
           <Plus aria-hidden="true" />
           添加来源
         </button>
         <button
           type="button"
-          className="m3-btn m3-btn--filled"
+          className="m3-btn m3-btn--outlined"
           title="按学习目标推荐论文和代码仓库，勾选后批量加入"
           onClick={() => openDiscover(notebookId)}
         >
@@ -123,6 +125,7 @@ export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCo
           <Check
             checked={allOn}
             aria-label="全选来源"
+            disabled={updateSource.isPending}
             onChange={() => {
               for (const source of sources) {
                 if (source.enabled === allOn) updateSource.mutate({ notebookId, sourceId: source.id, enabled: !allOn })
@@ -132,18 +135,15 @@ export function SourcesPanel({ notebookId, sources, loading, chunks, onAsk, onCo
         </label>
       ) : null}
       <div className="mo-nb-col-body">
-        {loading ? <Skeleton shape="rows" className="px-1 py-2" /> : null}
-        {!loading && sources.length === 0 ? (
-          <div className="mo-nb-empty-sources">
-            <p className="font-medium text-[var(--ui-ink)]">还没有来源</p>
-            <p>添加一个 GitHub 仓库或 arXiv 论文；也可以用「发现来源」按目标推荐，或加研究任务、网页、文本、文件。</p>
-          </div>
-        ) : null}
-        <ul className="mo-nb-source-list">
-          {shown.map((source) => (
-            <SourceRow key={source.id} notebookId={notebookId} source={source} />
-          ))}
-        </ul>
+        {updateSource.isError ? <ActionFeedback state="submit-error" title="部分选择未能保存" description="请检查勾选状态后重试。" /> : null}
+        <QueryState isLoading={loading} isError={failed} hasData={hasData} onRetry={onRetry}
+          isEmpty={!failed && sources.length === 0} emptyTitle="还没有来源"
+          emptyDescription="添加已有材料，或按学习目标发现论文和代码仓库。"
+          loadingSkeleton={<Skeleton shape="rows" className="px-1 py-2" />}>
+          <ul className="mo-nb-source-list" aria-label="来源列表">
+            {shown.map((source) => <SourceRow key={source.id} notebookId={notebookId} source={source} />)}
+          </ul>
+        </QueryState>
       </div>
     </section>
   )
@@ -167,11 +167,9 @@ function SourceRow({ notebookId, source }: { notebookId: string; source: Noteboo
           title={source.title}
         >
           <span className="mo-nb-source-title">{shortTitle(source)}</span>
-          {!isRepo || failed ? (
-            <span className="mo-nb-source-sub">
-              {failed ? <em><i className="ui-dot" />导入失败</em> : originLabel(source)}
-            </span>
-          ) : null}
+          <span className="mo-nb-source-sub">
+            {originLabel(source)}{failed ? ' · 导入失败' : ''}
+          </span>
         </button>
         <Menu
           label={`来源 ${source.title} 的操作`}
@@ -187,17 +185,19 @@ function SourceRow({ notebookId, source }: { notebookId: string; source: Noteboo
             },
           ]}
           trigger={(props) => (
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon mo-hover-reveal" aria-label={`更多操作 ${source.title}`} {...props}>
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon" aria-label={`更多操作 ${source.title}`} {...props}>
               <MoreHorizontal aria-hidden="true" />
             </button>
           )}
         />
         <Check
           checked={source.enabled}
+          disabled={updateSource.isPending}
           aria-label={`在对话中使用 ${source.title}`}
           onChange={(event) => updateSource.mutate({ notebookId, sourceId: source.id, enabled: event.target.checked })}
         />
       </div>
+      {deleteSource.isError || updateSource.isError ? <ActionFeedback state="submit-error" title={deleteSource.isError ? '未能删除来源' : '选择未能保存'} description="请重试。" /> : null}
       {isRepo && !failed ? <RepoSummary notebookId={notebookId} source={source} expanded={expanded} onToggle={() => setExpanded((value) => !value)} /> : null}
       {isRepo && expanded ? <RepoFiles notebookId={notebookId} source={source} /> : null}
     </li>

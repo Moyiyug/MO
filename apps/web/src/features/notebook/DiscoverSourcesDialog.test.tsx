@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { useAgentUiStore } from '@/stores/agentUiStore'
+import { notebookKeys } from '@/api/notebooks'
 
 import { DiscoverSourcesDialog } from './DiscoverSourcesDialog'
 import { paperLine } from './notebookText'
@@ -27,6 +28,49 @@ afterEach(() => {
 })
 
 describe('DiscoverSourcesDialog', () => {
+  it('shows per-item outcomes and retries only the still eligible failed candidates', async () => {
+    const calls: string[][] = []
+    const other = { ...RUN.repos[0], key: 'other', add_ref: 'https://github.com/example/project', title: '另一个仓库', in_notebook: false }
+    const results = { ...RUN, repos: [...RUN.repos, other] }
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/sources/batch')) {
+        const refs = (JSON.parse(String(init?.body)).items as { ref: string }[]).map(({ ref }) => ref)
+        calls.push(refs)
+        return Response.json({ added: 1, results: refs.map((ref) => ({
+          ref,
+          ok: ref !== other.add_ref || calls.length > 1,
+          detail: 'private error detail',
+        })) })
+      }
+      return Response.json(results)
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    useAgentUiStore.getState().openDiscover('nb-1', '预填目标')
+    render(<QueryClientProvider client={client}><DiscoverSourcesDialog notebookId="nb-1" /></QueryClientProvider>)
+    await userEvent.click(await screen.findByLabelText(/选择 Efficient/))
+    await userEvent.click(screen.getByLabelText('选择 另一个仓库'))
+    await userEvent.click(screen.getByRole('button', { name: '加入 2 个来源' }))
+    expect(await screen.findByText('已加入')).toBeInTheDocument()
+    expect(screen.getByText('加入失败')).toBeInTheDocument()
+    expect(screen.queryByText('private error detail')).toBeNull()
+    expect(screen.getByLabelText('学习目标')).toHaveValue('预填目标')
+    expect(screen.getByLabelText('选择 另一个仓库')).toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: '加入 1 个来源' }))
+    expect(calls).toEqual([[RUN.papers[0].add_ref, other.add_ref], [other.add_ref]])
+  })
+
+  it('reconciles a selected candidate that is added elsewhere', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(RUN)))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    useAgentUiStore.getState().openDiscover('nb-1')
+    render(<QueryClientProvider client={client}><DiscoverSourcesDialog notebookId="nb-1" /></QueryClientProvider>)
+    await userEvent.click(await screen.findByLabelText(/选择 Efficient/))
+    act(() => client.setQueryData(notebookKeys.discover('nb-1'), {
+      ...RUN,
+      papers: [{ ...RUN.papers[0], in_notebook: true }],
+    }))
+    expect(await screen.findByRole('button', { name: '加入来源' })).toBeDisabled()
+  })
   it('shows papers and repos, marks existing ones, and batch-adds the picked items', async () => {
     const calls: { url: string; body?: string }[] = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -42,7 +86,8 @@ describe('DiscoverSourcesDialog', () => {
         <DiscoverSourcesDialog notebookId="nb-1" />
       </QueryClientProvider>,
     )
-    expect(await screen.findByText('提出了 HNSW')).toBeInTheDocument()
+    await userEvent.click(await screen.findByText('推荐理由'))
+    expect(screen.getByText('提出了 HNSW')).toBeVisible()
     expect(screen.getByText('原始论文')).toBeInTheDocument()
     expect(screen.getByLabelText('已在笔记本中')).toBeInTheDocument()
     await userEvent.click(screen.getByLabelText(/选择 Efficient/))

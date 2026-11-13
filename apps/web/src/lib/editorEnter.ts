@@ -1,10 +1,12 @@
 import type { KeyboardEvent } from 'react'
 
-export function shouldSubmitOnEnter(event: KeyboardEvent<HTMLTextAreaElement>, composing: boolean) {
+export function isCompositionKey(event: KeyboardEvent, composing: boolean) {
+  return composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
+}
+
+export function shouldSubmitOnEnter(event: KeyboardEvent, composing: boolean) {
   return event.key === 'Enter' &&
     !event.shiftKey &&
-    !composing &&
-    !event.nativeEvent.isComposing &&
-    event.nativeEvent.keyCode !== 229 &&
+    !isCompositionKey(event, composing) &&
     !window.matchMedia?.('(pointer: coarse)').matches
 }

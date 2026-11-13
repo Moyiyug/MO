@@ -2,13 +2,14 @@ import { NotebookPen, PanelLeftOpen, PanelRightOpen, Plus, StickyNote } from 'lu
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
-import { useCreateNote, useNotebookRunBlocked, useStartStudio } from '@/api/notebooks'
+import { useCreateNote } from '@/api/notebooks'
 import { BrandLoader } from '@/components/ui/loading'
 import { cn } from '@/lib/utils'
-import type { NotebookNote, NotebookSource, StudioKind } from '@/types/notebook'
+import type { NotebookNote, NotebookSource } from '@/types/notebook'
 
 import { SourceKindIcon } from './sourceIcons'
 import { STUDIO_BY_KIND, STUDIO_KINDS, STUDIO_LABEL } from './studioKinds'
+import type { StudioGeneration } from './useStudioGeneration'
 
 type TipSide = 'right' | 'left'
 
@@ -126,41 +127,36 @@ export function StudioRail({
   notebookId,
   notes,
   enabledSources,
+  generation,
   onExpand,
   onOpenNote,
 }: {
   notebookId: string
   notes: NotebookNote[]
   enabledSources: number
+  generation: StudioGeneration
   onExpand: () => void
   onOpenNote: (noteId: string) => void
 }) {
-  const start = useStartStudio()
-  const runBlocked = useNotebookRunBlocked(notebookId)
   const createNote = useCreateNote()
-  const generating = new Set(notes.filter((note) => note.status === 'generating' && note.kind).map((note) => note.kind as string))
   const noSources = enabledSources === 0
-  const run = (kind: StudioKind) => {
-    if (runBlocked) return
-    start.mutate({ notebookId, kind })
-  }
   return (
     <nav className="mo-nb-rail" aria-label="Studio（已收起）" data-side="right">
-      <RailButton label="展开 Studio" side="left" onClick={onExpand}>
+      <RailButton label="展开 Studio" tip={generation.failed || generation.unconfirmedKinds.length ? '展开 Studio 查看生成状态' : undefined} side="left" onClick={onExpand}>
         <PanelRightOpen aria-hidden="true" />
       </RailButton>
       <div className="mo-rail-scroll">
         {STUDIO_KINDS.map((item) => {
-          const active = generating.has(item.kind) || (start.isPending && start.variables?.kind === item.kind)
+          const active = generation.generating.has(item.kind) || generation.pendingKind === item.kind
           return (
             <RailButton
               key={item.kind}
               label={`生成${item.label}`}
               tip={noSources ? `${item.label} · 先添加来源` : active ? `正在生成${item.label}…` : `${item.label} · ${item.hint}`}
               side="left"
-              disabled={noSources || active || runBlocked}
+              disabled={!generation.canRun(item.kind)}
               className={cn('mo-rail-tool', `tone-${item.tone}`, active && 'is-generating')}
-              onClick={() => run(item.kind)}
+              onClick={() => generation.run(item.kind)}
             >
               {active ? <BrandLoader size={18} label="正在生成" /> : <item.Icon aria-hidden="true" />}
             </RailButton>

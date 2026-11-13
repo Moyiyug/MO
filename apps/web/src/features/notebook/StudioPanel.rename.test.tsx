@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +6,7 @@ import type { NotebookNote } from '@/types/notebook'
 
 import { StudioPanel } from './StudioPanel'
 import type { ChunkIndex } from './useChunkIndex'
+import { useStudioGeneration } from './useStudioGeneration'
 
 const { updateMutate } = vi.hoisted(() => ({ updateMutate: vi.fn() }))
 
@@ -32,10 +33,13 @@ function note(extra: Partial<NotebookNote> = {}): NotebookNote {
 }
 
 function renderPanel(openNoteId: string | null, setOpenNoteId = vi.fn(), notes = [note()]) {
-  return render(
+  function Workspace() {
+    const generation = useStudioGeneration('nb', notes, 1, false)
+    return (
     <StudioPanel
       notebookId="nb"
       notes={notes}
+      generation={generation}
       enabledSources={1}
       chunks={chunks}
       onAsk={vi.fn()}
@@ -45,11 +49,32 @@ function renderPanel(openNoteId: string | null, setOpenNoteId = vi.fn(), notes =
       onOpenSettings={vi.fn()}
       openNoteId={openNoteId}
       setOpenNoteId={setOpenNoteId}
-    />,
-  )
+    />)
+  }
+  return render(<Workspace />)
 }
 
 describe('studio note titles', () => {
+  it('exposes a rename action and retains the title draft on blur and failed save', async () => {
+    const user = userEvent.setup()
+    updateMutate.mockClear()
+    renderPanel('n1')
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
+    await user.click(screen.getByRole('menuitem', { name: '重命名' }))
+    const input = screen.getByRole('textbox', { name: '笔记标题' })
+    await user.clear(input)
+    await user.type(input, '重命名草稿')
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    fireEvent.blur(input)
+    expect(updateMutate).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '保存标题' }))
+    expect(updateMutate).toHaveBeenCalledTimes(1)
+    act(() => updateMutate.mock.calls[0][1].onError(new Error('private detail')))
+    expect(screen.getByRole('alert')).toHaveTextContent('标题没有保存')
+    expect(input).toHaveValue('重命名草稿')
+    await user.click(screen.getByRole('button', { name: '保存标题' }))
+    expect(updateMutate).toHaveBeenCalledTimes(2)
+  })
   it('renames a note card on double-click and does not open it', async () => {
     const user = userEvent.setup()
     const setOpenNoteId = vi.fn()

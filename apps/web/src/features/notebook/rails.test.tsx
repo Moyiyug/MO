@@ -9,10 +9,15 @@ const createMutate = vi.fn()
 vi.mock('@/api/notebooks', () => ({
   useStartStudio: () => ({ mutate: startMutate, isPending: false, variables: undefined }),
   useCreateNote: () => ({ mutate: createMutate, isPending: false }),
-  useNotebookRunBlocked: () => false,
 }))
 
 const { SourcesRail, StudioRail } = await import('./NotebookRails')
+const { useStudioGeneration } = await import('./useStudioGeneration')
+
+function RailWorkspace({ notes, enabledSources, onOpenNote }: { notes: NotebookNote[]; enabledSources: number; onOpenNote: (id: string) => void }) {
+  const generation = useStudioGeneration('nb', notes, enabledSources, false)
+  return <StudioRail notebookId="nb" notes={notes} enabledSources={enabledSources} generation={generation} onExpand={vi.fn()} onOpenNote={onOpenNote} />
+}
 
 function source(id: string, title: string, enabled: boolean, kind: NotebookSource['kind'] = 'repo'): NotebookSource {
   return {
@@ -69,13 +74,13 @@ describe('collapsed Studio rail', () => {
   it('stacks the Studio tools, outputs and 添加笔记 as icons', async () => {
     const onOpenNote = vi.fn()
     const notes = [note('n1', '学习指南：yolov5', { kind: 'study_guide', origin: 'studio' }), note('n2', '新笔记')]
-    render(<StudioRail notebookId="nb" notes={notes} enabledSources={1} onExpand={vi.fn()} onOpenNote={onOpenNote} />)
+    render(<RailWorkspace notes={notes} enabledSources={1} onOpenNote={onOpenNote} />)
     expect(screen.getByRole('navigation', { name: 'Studio（已收起）' })).not.toHaveTextContent('Studio')
     for (const label of ['学习指南', '核心原理', '调用路径', '术语卡片', '常见问题', '代码自测']) {
       expect(screen.getByRole('button', { name: `生成${label}` })).toBeInTheDocument()
     }
     await userEvent.click(screen.getByRole('button', { name: '生成调用路径' }))
-    expect(startMutate).toHaveBeenCalledWith({ notebookId: 'nb', kind: 'call_paths' })
+    expect(startMutate).toHaveBeenCalledWith({ notebookId: 'nb', kind: 'call_paths' }, expect.any(Object))
 
     await userEvent.click(screen.getByRole('button', { name: '打开 新笔记' }))
     expect(onOpenNote).toHaveBeenCalledWith('n2')
@@ -88,7 +93,7 @@ describe('collapsed Studio rail', () => {
   })
 
   it('keeps tools inert without sources and explains why', async () => {
-    render(<StudioRail notebookId="nb" notes={[]} enabledSources={0} onExpand={vi.fn()} onOpenNote={vi.fn()} />)
+    render(<RailWorkspace notes={[]} enabledSources={0} onOpenNote={vi.fn()} />)
     const tool = screen.getByRole('button', { name: '生成学习指南' })
     expect(tool).toHaveAttribute('aria-disabled', 'true')
     await userEvent.click(tool)

@@ -1,18 +1,20 @@
 import { BookOpenText, Check as CheckIcon, FolderGit2, LoaderCircle, Sparkles } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { toast } from 'sonner'
 
-import { notebookErrorText, useBatchAddSources, useDiscoverRun, useStartDiscover } from '@/api/notebooks'
+import { useBatchAddSources, useDiscoverRun, useStartDiscover } from '@/api/notebooks'
+import { routePaths } from '@/app/routePaths'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { Button } from '@/components/ui/button'
 import { Check } from '@/components/ui/check'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { routePaths } from '@/app/routePaths'
+import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 import type { DiscoverItem } from '@/types/notebook'
 
-import { summarizeFailures } from './discoverFailures'
+import { isSourceNetworkFailure, sourceImportError } from './sourceImportError'
+import { notebookWriteUnconfirmed } from './notebookWrites'
 
 const ROLE_LABEL: Record<string, string> = {
   original: '原始论文',
@@ -22,125 +24,166 @@ const ROLE_LABEL: Record<string, string> = {
   related: '相关',
 }
 
+const MAX_BATCH = 10
+
+type ItemOutcome = { state: 'added' | 'failed' | 'unknown'; error?: string }
+
 function authorLine(item: DiscoverItem): string {
   const first = item.authors?.[0]?.split(/\s+/).slice(-1)[0]
   const who = first ? `${first}${(item.authors?.length ?? 0) > 1 ? ' 等' : ''}` : ''
   return [who, item.year ? String(item.year) : '', item.venue ?? ''].filter(Boolean).join(' · ')
 }
 
-/**
- * Discover sources (PLAN §4): goal -> candidate repos and papers. Results stay in this dialog
- * (never in the chat prefix); the user ticks several and adds them in one batch.
- */
 export function DiscoverSourcesDialog({ notebookId }: { notebookId: string }) {
   const state = useAgentUiStore((store) => store.discover)
-  const close = useAgentUiStore((store) => store.closeDiscover)
-  const open = Boolean(state && state.notebookId === notebookId)
-  const run = useDiscoverRun(notebookId, open)
+  if (state?.notebookId !== notebookId) return null
+  return <DiscoverSession key={notebookId} notebookId={notebookId} prefill={state.goal} />
+}
+
+function DiscoverSession({ notebookId, prefill }: { notebookId: string; prefill?: string }) {
+  const run = useDiscoverRun(notebookId)
   const start = useStartDiscover()
   const batch = useBatchAddSources()
+  const submitting = useRef(false)
+  const composing = useRef(false)
+  const trigger = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const [draft, setGoal] = useState<string | null>(null)
-  const [picked, setPicked] = useState<Record<string, DiscoverItem>>({})
-  const data = run.data ?? null
+  const [selection, setSelection] = useState<{ runId: string; keys: string[] } | null>(null)
+  const [outcomes, setOutcomes] = useState<Record<string, ItemOutcome>>({})
+  const [unconfirmedRun, setUnconfirmedRun] = useState<{ previousId?: string } | null>(null)
+  const data = run.data
   const running = data?.status === 'running' || start.isPending
-  const goal = draft ?? state?.goal ?? data?.goal ?? ''
+  const busy = running || batch.isPending
+  const startUnknown = Boolean(unconfirmedRun && (unconfirmedRun.previousId === data?.id || !data))
+  const goal = draft ?? prefill ?? data?.goal ?? ''
+  const items = [...(data?.papers ?? []), ...(data?.repos ?? [])]
+  const picked = selection?.runId === data?.id ? selection?.keys ?? [] : []
+  const eligible = (item: DiscoverItem) => !item.in_notebook && (!outcomes[item.add_ref] || outcomes[item.add_ref].state === 'failed')
+  const pickedList = items.filter((item) => picked.includes(item.key) && eligible(item))
+  const networkFailed = items.some((item) => eligible(item) && isSourceNetworkFailure(outcomes[item.add_ref]?.error))
+  const knownOutcomes = items.flatMap((item) => {
+    const outcome = outcomes[item.add_ref]
+    return outcome && (!item.in_notebook || outcome.state === 'added') ? [outcome] : []
+  })
+  const added = knownOutcomes.filter((outcome) => outcome.state === 'added').length
+  const failed = knownOutcomes.filter((outcome) => outcome.state === 'failed').length
+  const unresolved = items.some((item) => !item.in_notebook && outcomes[item.add_ref]?.state === 'unknown')
   const dismiss = () => {
-    setPicked({})
-    setGoal(null)
-    close()
+    if (!batch.isPending && !submitting.current) useAgentUiStore.getState().closeDiscover()
   }
 
-  const items = useMemo(() => [...(data?.papers ?? []), ...(data?.repos ?? [])], [data])
-  const pickedList = Object.values(picked)
-
-  const submit = (event?: React.FormEvent) => {
-    event?.preventDefault()
+  function submit(event: React.FormEvent) {
+    event.preventDefault()
     const text = goal.trim()
-    if (text.length < 2) return
-    setPicked({})
-    start.mutate({ notebookId, goal: text, kinds: ['paper', 'repo'] })
+    if (text.length < 2 || busy || startUnknown || submitting.current || composing.current) return
+    setGoal(text)
+    submitting.current = true
+    start.mutate({ notebookId, goal: text, kinds: ['paper', 'repo'] }, {
+      onError: (error) => {
+        if (notebookWriteUnconfirmed(error)) {
+          setUnconfirmedRun({ previousId: data?.id })
+          void run.refetch()
+        }
+      },
+      onSettled: () => { submitting.current = false },
+    })
   }
 
-  const [netFail, setNetFail] = useState(false)
-  const addPicked = () => {
-    setNetFail(false)
+  function addPicked() {
+    if (busy || startUnknown || submitting.current || !data || pickedList.length === 0 || pickedList.length > MAX_BATCH) return
+    submitting.current = true
     batch.mutate(
       { notebookId, items: pickedList.map((item) => ({ kind: item.kind, ref: item.add_ref })) },
       {
-        onSuccess: (res) => {
-          const failed = res.results.filter((r) => !r.ok)
-          if (failed.length === 0) {
-            toast.success(`已加入 ${res.added} 个来源`)
-            dismiss()
-          } else {
-            toast.error(summarizeFailures(res.added, failed, pickedList))
-            setNetFail(failed.some((f) => isNetworkFailure(f.error)))
-            setPicked((prev) => Object.fromEntries(Object.entries(prev).filter(([, it]) => failed.some((f) => f.ref === it.add_ref))))
-          }
-          void run.refetch()
+        onSuccess: (result) => {
+          const results = new Map(result.results.map((item) => [item.ref, item]))
+          setOutcomes((previous) => {
+            const next = { ...previous }
+            for (const item of pickedList) {
+              const entry = results.get(item.add_ref)
+              next[item.add_ref] = entry ? { state: entry.ok ? 'added' : 'failed', error: entry.error } : { state: 'unknown' }
+            }
+            return next
+          })
+          setSelection({
+            runId: data.id,
+            keys: pickedList.filter((item) => results.get(item.add_ref)?.ok === false).map((item) => item.key),
+          })
+          if (pickedList.some((item) => !results.has(item.add_ref))) void run.refetch()
         },
+        onError: (error) => {
+          if (notebookWriteUnconfirmed(error)) {
+            setOutcomes((previous) => ({
+              ...previous,
+              ...Object.fromEntries(pickedList.map((item) => [item.add_ref, { state: 'unknown' as const }])),
+            }))
+            void run.refetch()
+          }
+        },
+        onSettled: () => { submitting.current = false },
       },
     )
   }
 
-  const toggle = (item: DiscoverItem) =>
-    setPicked((prev) => {
-      const next = { ...prev }
-      if (next[item.key]) delete next[item.key]
-      else next[item.key] = item
-      return next
-    })
+  function toggle(item: DiscoverItem) {
+    if (busy || startUnknown || !eligible(item) || !data) return
+    const keys = pickedList.map((choice) => choice.key)
+    if (!keys.includes(item.key) && keys.length >= MAX_BATCH) return
+    setSelection({ runId: data.id, keys: keys.includes(item.key) ? keys.filter((key) => key !== item.key) : [...keys, item.key] })
+  }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (!next ? dismiss() : undefined)}>
-      <DialogContent className="mo-nb-dialog mo-discover max-w-2xl">
+    <Dialog open onOpenChange={(next) => { if (!next) dismiss() }}>
+      <DialogContent className="m3-discover max-w-2xl" returnFocusRef={trigger}>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="size-4 text-[var(--mo-cobalt)]" aria-hidden="true" />
-            发现来源
-          </DialogTitle>
-          <DialogDescription>说出你想学什么，MO 会推荐相关论文和代码仓库。勾选后一次加入，不会写进对话。</DialogDescription>
+          <DialogTitle>发现来源</DialogTitle>
+          <DialogDescription>按学习目标查找论文和代码仓库，最多一次加入 {MAX_BATCH} 个来源。</DialogDescription>
         </DialogHeader>
-        <form className="flex gap-2" onSubmit={submit}>
+        <form className="m3-source-field-actions" onSubmit={submit}>
           <Input
             autoFocus
             aria-label="学习目标"
-            placeholder="例如：搞懂 HNSW 向量检索的原理和工程实现"
+            placeholder="例如：理解 HNSW 的检索原理"
             value={goal}
             maxLength={300}
-            onChange={(e) => setGoal(e.target.value)}
-            disabled={running}
+            onChange={(event) => setGoal(event.target.value)}
+            onCompositionStart={() => { composing.current = true }}
+            onCompositionEnd={() => { composing.current = false }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !shouldSubmitOnEnter(event, composing.current)) event.preventDefault()
+            }}
+            disabled={busy}
           />
-          <Button type="submit" disabled={goal.trim().length < 2 || running}>
+          <Button type="submit" variant="outline" disabled={goal.trim().length < 2 || busy || startUnknown}>
             {running ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
             {running ? '正在发现…' : data ? '重新发现' : '发现'}
           </Button>
         </form>
-        {start.error ? <p role="alert" className="text-sm text-[var(--mo-danger)]">{notebookErrorText(start.error, '发现失败，请稍后重试。')}</p> : null}
-        <div className="mo-discover-body" aria-live="polite" aria-busy={running}>
-          {running ? (
-            <ul className="mo-discover-list" aria-label="正在发现">
-              {[0, 1, 2, 3].map((i) => (
-                <li key={i} className="mo-discover-skeleton" style={{ animationDelay: `${i * 60}ms` }} />
-              ))}
-              <li className="mo-nb-muted text-xs">正在检索论文库（arXiv / OpenAlex / Semantic Scholar / Crossref）和 GitHub，通常 10–30 秒。</li>
-            </ul>
-          ) : null}
-          {!running && data && data.status !== 'running' ? (
+        <div className="m3-discover-results" aria-busy={running}>
+          {startUnknown ? <ActionFeedback state="unknown" description="暂时无法确认是否已开始发现。"
+            action={<Button type="button" size="sm" variant="outline" onClick={() => void run.refetch()}>核对最新结果</Button>} />
+            : start.isError && !notebookWriteUnconfirmed(start.error) ? <ActionFeedback state="submit-error" title="发现请求失败" description="学习目标已保留，可以重试。" /> : null}
+          {run.isError ? <ActionFeedback state={data ? 'stale' : 'read-error'} description="暂时无法读取发现结果。"
+            action={<Button type="button" size="sm" variant="outline" onClick={() => void run.refetch()}>重试读取</Button>} /> : null}
+          {running || run.isLoading ? <ActionFeedback state="loading" title={running ? '正在查找论文和代码仓库' : '正在读取发现结果'} /> : null}
+          {!running && data?.status === 'failed' ? <ActionFeedback state="read-error" title="发现来源失败" description="可以按当前目标重新发现。" /> : null}
+          {!running && !run.isError && !startUnknown && data?.status === 'done' && items.length === 0
+            ? <ActionFeedback state="no-match" description="试试更具体的学习目标。" /> : null}
+          {!running && data?.status === 'done' ? (
             <>
-              {(data.notes ?? []).map((note) => (
-                <p key={note} className="mo-discover-note">{note}</p>
-              ))}
-              {items.length === 0 ? <p className="mo-nb-muted px-1 py-6 text-center text-sm">没有找到合适的来源，换个说法再试试。</p> : null}
+              {(data.notes ?? []).length > 0 ? <p className="m3-control-text text-m3-on-surface-variant">部分检索渠道暂时不可用。</p> : null}
               {(['paper', 'repo'] as const).map((kind) => {
-                const list = kind === 'paper' ? data.papers ?? [] : data.repos ?? []
+                const list = items.filter((item) => item.kind === kind)
                 if (list.length === 0) return null
+                const Icon = kind === 'paper' ? BookOpenText : FolderGit2
                 return (
-                  <section key={kind} className="mo-discover-group">
-                    <h3>{kind === 'paper' ? <BookOpenText aria-hidden="true" /> : <FolderGit2 aria-hidden="true" />}{kind === 'paper' ? '论文' : '代码仓库'}<span>{list.length}</span></h3>
-                    <ul className="mo-discover-list">
-                      {list.map((item, i) => (
-                        <DiscoverRow key={item.key} item={item} index={i} checked={Boolean(picked[item.key])} onToggle={() => toggle(item)} />
+                  <section key={kind} className="grid gap-2">
+                    <h3 className="m3-control-text flex items-center gap-2 font-medium"><Icon className="size-4" aria-hidden="true" />{kind === 'paper' ? '论文' : '代码仓库'} · {list.length}</h3>
+                    <ul className="grid gap-2">
+                      {list.map((item) => (
+                        <DiscoverRow key={item.key} item={item} outcome={outcomes[item.add_ref]}
+                          disabled={busy || startUnknown || (!picked.includes(item.key) && pickedList.length === MAX_BATCH)}
+                          checked={picked.includes(item.key) && eligible(item)} onToggle={() => toggle(item)} />
                       ))}
                     </ul>
                   </section>
@@ -148,59 +191,60 @@ export function DiscoverSourcesDialog({ notebookId }: { notebookId: string }) {
               })}
             </>
           ) : null}
-          {!running && !data ? <p className="mo-nb-muted px-1 py-6 text-center text-sm">输入目标后点「发现」。</p> : null}
         </div>
-        <footer className="mo-discover-foot">
-          <span className="mo-nb-muted text-xs">{pickedList.length ? `已选 ${pickedList.length} 个` : '勾选要加入的来源'}</span>
-          {netFail ? (
-            <span role="alert" className="text-xs text-[var(--mo-danger)]">
-              网络问题导致加入失败。<Link to={routePaths.settingsSection('network')} className="underline">去「设置 → 网络」检测</Link>
-            </span>
-          ) : null}
-          {batch.error ? <span role="alert" className="text-xs text-[var(--mo-danger)]">{notebookErrorText(batch.error, '加入失败')}</span> : null}
-          <Button type="button" variant="ghost" onClick={dismiss}>关闭</Button>
-          <Button type="button" disabled={pickedList.length === 0 || batch.isPending || pickedList.length > 10} onClick={addPicked}>
-            {batch.isPending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
-            {batch.isPending ? '正在加入…' : pickedList.length ? `加入 ${pickedList.length} 个来源` : '加入来源'}
-          </Button>
+        <footer className="m3-discover-footer">
+          {unresolved ? <ActionFeedback state="unknown" description="部分来源是否加入暂时无法确认。请刷新结果或回到来源列表核对。"
+            action={<Button type="button" variant="outline" size="sm" onClick={() => void run.refetch()}>刷新结果</Button>} /> : null}
+          {batch.isError && !notebookWriteUnconfirmed(batch.error) ? <ActionFeedback state="submit-error" title="加入来源失败" description="已保留选择，请重试。" /> : null}
+          {added || failed ? <ActionFeedback state={failed ? 'submit-error' : 'success'}
+            title={failed ? `已加入 ${added} 个来源，${failed} 个失败` : `已加入 ${added} 个来源`}
+            description={networkFailed ? <Link className="underline" to={routePaths.settingsSection('network')}>去网络设置检测</Link> : undefined} /> : null}
+          <div className="m3-discover-actions">
+            <span className="m3-control-text text-m3-on-surface-variant">已选 {pickedList.length} 个</span>
+            <Button type="button" disabled={busy || startUnknown || pickedList.length === 0} onClick={addPicked}>
+              {batch.isPending ? '正在加入…' : pickedList.length ? `加入 ${pickedList.length} 个来源` : '加入来源'}
+            </Button>
+          </div>
         </footer>
       </DialogContent>
     </Dialog>
   )
 }
 
-function DiscoverRow({ item, index, checked, onToggle }: { item: DiscoverItem; index: number; checked: boolean; onToggle: () => void }) {
+function DiscoverRow({ item, checked, disabled, outcome, onToggle }: {
+  item: DiscoverItem
+  checked: boolean
+  disabled: boolean
+  outcome?: ItemOutcome
+  onToggle: () => void
+}) {
   const meta = item.kind === 'paper' ? authorLine(item) : [item.language, item.stars ? `★ ${item.stars.toLocaleString()}` : ''].filter(Boolean).join(' · ')
+  const added = outcome?.state === 'added'
+  const existing = added || item.in_notebook
+  const reason = item.reason || item.description
   return (
-    <li className={`mo-discover-item ${checked ? 'is-picked' : ''} ${item.in_notebook ? 'is-in' : ''}`} style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}>
-      <label>
-        {item.in_notebook ? (
-          <span className="mo-discover-in" aria-label="已在笔记本中"><CheckIcon aria-hidden="true" /></span>
-        ) : (
-          <Check checked={checked} onChange={onToggle} aria-label={`选择 ${item.title}`} />
-        )}
-        <span className="min-w-0">
-          <b className="line-clamp-2">{item.title}</b>
-          <small>
-            {meta}
-            {item.kind === 'paper' && item.role && ROLE_LABEL[item.role] ? <span className="ui-tag">{ROLE_LABEL[item.role]}</span> : null}
-            {item.kind === 'paper' && item.fulltext === false ? <span className="ui-tag">可能仅摘要</span> : null}
-            {item.in_notebook ? <span className="ui-tag">已在笔记本</span> : null}
-          </small>
-          {item.reason ? <em>{item.reason}</em> : item.description ? <em>{item.description}</em> : null}
-        </span>
-        {item.url ? (
-          <a href={item.url} target="_blank" rel="noreferrer noopener" className="mo-discover-link" onClick={(e) => e.stopPropagation()} aria-label={`打开 ${item.title}`}>
+    <li className="m3-discover-candidate" data-picked={checked || undefined}>
+      <div className="m3-discover-candidate-main">
+        {existing ? <span aria-label={added ? '已加入' : '已在笔记本中'}><CheckIcon className="size-4" aria-hidden="true" /></span>
+          : <Check checked={checked} disabled={disabled || outcome?.state === 'unknown'} onChange={onToggle} aria-label={`选择 ${item.title}`} />}
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <p className="m3-control-text font-medium">{item.title}</p>
+          <div className="m3-discover-meta">
+            {meta ? <span>{meta}</span> : null}
+            {item.kind === 'paper' && item.role && ROLE_LABEL[item.role] ? <span>{ROLE_LABEL[item.role]}</span> : null}
+            {item.kind === 'paper' && item.fulltext === false ? <span>可能仅摘要</span> : null}
+            {existing ? <b>{added ? '已加入' : '已在笔记本'}</b> : null}
+          </div>
+          {!existing && outcome?.state === 'failed' ? <p className="m3-control-text text-m3-error"><b>加入失败</b> · {sourceImportError(outcome.error)}</p> : null}
+          {!existing && outcome?.state === 'unknown' ? <p className="m3-control-text">结果待核对</p> : null}
+          {reason ? <details className="m3-control-text"><summary>推荐理由</summary><p>{reason}</p></details> : null}
+        </div>
+        {item.url && /^https?:\/\//i.test(item.url) ? (
+          <a href={item.url} target="_blank" rel="noreferrer noopener" className="m3-discover-link" aria-label={`打开 ${item.title}`}>
             {item.kind === 'repo' ? 'GitHub' : '原文'}
           </a>
         ) : null}
-      </label>
+      </div>
     </li>
   )
-}
-
-const NETWORK_CODES = /^(REPO|URL)_(FAKE_IP_BLOCKED|PROXY_UNREACHABLE|TIMEOUT|UNREACHABLE|BLOCKED|URL_BLOCKED)$/
-
-function isNetworkFailure(code: string | undefined): boolean {
-  return Boolean(code && NETWORK_CODES.test(code))
 }

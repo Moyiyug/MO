@@ -221,10 +221,15 @@ export function useNoteCallGraph(notebookId: string | undefined, note: NotebookN
 
 export function useStartStudio() {
   const invalidate = useInvalidateNotebook()
+  const client = useQueryClient()
   return useMutation({
     mutationFn: ({ notebookId, kind, focus, intent }: { notebookId: string; kind: StudioKind; focus?: string; intent?: StudioIntent | null }) =>
       api<NotebookNote>(`${nb(notebookId)}/studio`, { method: 'POST', body: JSON.stringify({ kind, focus: focus || null, intent }) }, 202),
-    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+    onSuccess: (note, { notebookId }) => {
+      client.setQueryData<NotebookNote[]>(notebookKeys.notes(notebookId), (items) => [note, ...(items ?? []).filter((item) => item.id !== note.id)])
+      invalidate(notebookId)
+    },
+    onError: (_error, { notebookId }) => { void client.invalidateQueries({ queryKey: notebookKeys.notes(notebookId) }) },
   })
 }
 
@@ -465,13 +470,17 @@ export function useCreateNote() {
 
 export function useUpdateNote() {
   const invalidate = useInvalidateNotebook()
+  const client = useQueryClient()
   return useMutation({
     mutationFn: ({ notebookId, noteId, title, content }: { notebookId: string; noteId: string; title?: string; content?: string }) =>
       api<NotebookNote>(`${nb(notebookId)}/notes/${encodeURIComponent(noteId)}`, {
         method: 'PATCH',
         body: JSON.stringify({ title, content }),
       }),
-    onSuccess: (_d, { notebookId }) => invalidate(notebookId),
+    onSuccess: (note, { notebookId }) => {
+      client.setQueryData<NotebookNote[]>(notebookKeys.notes(notebookId), (items) => items?.map((item) => item.id === note.id ? note : item))
+      invalidate(notebookId)
+    },
   })
 }
 

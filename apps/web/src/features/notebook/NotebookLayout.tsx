@@ -13,7 +13,6 @@ import {
   useNotebookSources,
   usePatchNotebookSettings,
   useRenameNotebook,
-  useStartStudio,
   useTaskOptions,
 } from '@/api/notebooks'
 import { HeaderPortal } from '@/app/layouts/headerSlot'
@@ -43,12 +42,14 @@ import { RUN_BLOCKED_TEXT } from './settingsWrite'
 import { CreateTaskDialog, ExportDialog } from './ResearchDialogs'
 import { NotebookMarkdown } from './NotebookMarkdown'
 import { NotebookSettingsDialog } from './NotebookSettingsDialog'
+import { NotebookTitleEditor } from './NotebookTitleEditor'
 import { SourcesRail, StudioRail } from './NotebookRails'
 import { maskTaskIds, notebookTitle } from './notebookText'
 import { SourcesPanel } from './SourcesPanel'
 import { StudioPanel, type ResearchAction } from './StudioPanel'
 import { useChunkIndex } from './useChunkIndex'
 import { useChatFollow } from './useChatFollow'
+import { useStudioGeneration } from './useStudioGeneration'
 import { activateWorkspacePanel, closeWorkspacePanel, initialWorkspaceSelection, resolveWorkspaceLayout, WORKSPACE_GAP, WORKSPACE_RAIL_WIDTH, type WorkspaceSelection } from './workspaceLayout'
 import { useProposal } from '@/api/proposals'
 import { ProposalPanel } from '@/features/proposal/ProposalPanel'
@@ -127,7 +128,6 @@ export function NotebookLayout({
   const settings = useNotebookSettings(conversationId)
   const patchSettings = usePatchNotebookSettings(conversationId)
   const runBlocked = useNotebookRunBlocked(conversationId)
-  const startStudio = useStartStudio()
   const guidedOn = Boolean(settings.data?.guided)
   const setGuided = (on: boolean) => {
     if (!settings.data || on === guidedOn || runBlocked) return
@@ -299,6 +299,7 @@ export function NotebookLayout({
   )
   const sourceList = useMemo(() => sources.data ?? [], [sources.data])
   const enabled = sourceList.filter((source) => source.enabled)
+  const generation = useStudioGeneration(conversationId, notes.data ?? [], enabled.length, archived || runBlocked)
   const savedMessageIds = useMemo(
     () => new Set((notes.data ?? []).flatMap((note) => (note.source_message_id ? [note.source_message_id] : []))),
     [notes.data],
@@ -460,6 +461,7 @@ export function NotebookLayout({
               notebookId={conversationId}
               notes={notes.data ?? []}
               enabledSources={enabled.length}
+              generation={generation}
               onExpand={() => showPanel('right')}
               onOpenNote={(noteId) => {
                 setOpenNoteId(noteId)
@@ -485,6 +487,9 @@ export function NotebookLayout({
               notebookId={conversationId}
               sources={sourceList}
               loading={sources.isLoading}
+              failed={sources.isError}
+              hasData={sources.data !== undefined}
+              onRetry={() => void sources.refetch()}
               chunks={chunks}
               onAsk={(question) => void send(question)}
               onCollapse={() => closePanel('left')}
@@ -517,15 +522,15 @@ export function NotebookLayout({
                   glossaryReviewRequest.noteId = glossary.id
                   setOpenNoteId(glossary.id)
                 }
-                else startStudio.mutate({ notebookId: conversationId, kind: 'glossary' }, { onSuccess: (note) => setOpenNoteId(note.id) })
+                else generation.run('glossary', { onStarted: (note) => setOpenNoteId(note.id) })
               }}
               onWeakQuiz={() => {
                 if (runBlocked) return
                 showSideFromMain('right')
-                startStudio.mutate(
-                  { notebookId: conversationId, kind: 'quiz', focus: '重点考我在引导学习里答错或跳过的概念' },
-                  { onSuccess: (note) => setOpenNoteId(note.id) },
-                )
+                generation.run('quiz', {
+                  focus: '重点考我在引导学习里答错或跳过的概念',
+                  onStarted: (note) => setOpenNoteId(note.id),
+                })
               }}
             />
           ) : (
@@ -631,6 +636,11 @@ export function NotebookLayout({
             <StudioPanel
               notebookId={conversationId}
               notes={notes.data ?? []}
+              generation={generation}
+              notesLoading={notes.isLoading}
+              notesFailed={notes.isError}
+              notesLoaded={notes.data !== undefined}
+              onRetryNotes={() => void notes.refetch()}
               enabledSources={enabled.length}
               chunks={chunks}
               busy={activeTurn || archived}
@@ -690,7 +700,7 @@ function NotebookHeader({
 }) {
   const rename = useRenameNotebook()
   const [editing, setEditing] = useState(false)
-  const [value, setValue] = useState(rawTitle)
+  const editTrigger = useRef<HTMLButtonElement>(null)
   const navigate = useNavigate()
   const { state } = useLocation()
   const backTo = isProposal ? routePaths.proposals() : routePaths.agent.list()
@@ -716,30 +726,20 @@ function NotebookHeader({
         <ArrowLeft aria-hidden="true" />
       </Link>}
       title={editing ? title : (
-        <button type="button" disabled={archived} onClick={() => { setValue(rawTitle || title); setEditing(true) }}>{title}</button>
+        <button ref={editTrigger} type="button" disabled={archived} onClick={() => setEditing(true)}>{title}</button>
       )}
       titleEditor={editing ? (
-        <form
-          className="min-w-0 flex-1"
-          onSubmit={(event) => {
-            event.preventDefault()
-            const next = value.trim()
-            if (next) rename.mutate({ notebookId, title: next }, { onSuccess: () => setEditing(false) })
+        <NotebookTitleEditor
+          key={notebookId}
+          title={rawTitle || title}
+          label="笔记本名称"
+          failure="笔记本名称没有保存"
+          onSave={(next, callbacks) => rename.mutate({ notebookId, title: next }, callbacks)}
+          onClose={() => {
+            setEditing(false)
+            requestAnimationFrame(() => editTrigger.current?.focus({ preventScroll: true }))
           }}
-        >
-          <input
-            autoFocus
-            className="mo-nb-title-input"
-            aria-label="笔记本名称"
-            value={value}
-            maxLength={200}
-            onChange={(event) => setValue(event.target.value)}
-            onBlur={() => setEditing(false)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') setEditing(false)
-            }}
-          />
-        </form>
+        />
       ) : null}
       actions={(
         <>

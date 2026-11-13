@@ -2,7 +2,11 @@ import { ArrowLeft, Code2, MessageSquareText } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { useNotebookSource, useRepoTree, useSourceFile } from '@/api/notebooks'
+import { ActionFeedback } from '@/components/common/ActionFeedback'
+import { QueryState } from '@/components/common/QueryState'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/loading'
+import { Segmented } from '@/components/ui/segmented'
 import { useAgentUiStore, type SourcePreviewTarget } from '@/stores/agentUiStore'
 import type { NotebookSourceChunk } from '@/types/notebook'
 
@@ -56,63 +60,59 @@ export function SourceReader({ notebookId, target, onAsk, returnToOrigin }: Sour
           <ArrowLeft aria-hidden="true" />
           {returnToOrigin?.label}
         </button>
-        <h2 className="truncate" title={detail.data?.title}>{detail.data?.title ?? '来源'}</h2>
+        <h2 className="[overflow-wrap:anywhere]" title={detail.data?.title}>{detail.data?.title ?? '来源'}</h2>
       </header>
-      {detail.isLoading ? <div className="p-4" role="status" aria-label="正在打开来源"><Skeleton shape="doc" /></div> : null}
-      {detail.isError ? <p className="px-4 py-6 text-sm text-[var(--mo-danger)]" role="alert">来源暂时无法打开。</p> : null}
-      {detail.data ? (
-        <div className="mo-nb-col-body" tabIndex={0}>
-          {target.highlightRef && !highlighted ? <p className="m3-source-citation-unavailable" role="status">暂时无法定位引用 {target.highlightRef}。</p> : null}
-          <div className="mo-nb-guide-card">
-            <p className="mo-nb-guide-kicker">
-              <SourceKindIcon kind={detail.data.kind} className="size-3.5" />
-              {detail.data.ref} · {SOURCE_KIND_LABEL[detail.data.kind]}
-              {isRepo ? (detail.data.origin === 'github' ? ' · GitHub 读取' : ' · 复用 MO 分析') : ''}
-            </p>
-            {node && node.kind === 'file' ? (
-              <dl className="mo-nb-file-guide">
-                <div><dt>文件</dt><dd><code>{node.path}</code>{node.is_entry ? <span className="mo-nb-tag">入口</span> : null}</dd></div>
-                {node.role ? <div><dt>职责</dt><dd>{node.role}</dd></div> : null}
-                {node.symbols.length ? <div><dt>关键函数</dt><dd>{node.symbols.map((s) => <code key={s}>{s}</code>)}</dd></div> : null}
-                {node.callers.length ? <div><dt>被谁调用</dt><dd>{node.callers.map((s) => <code key={s}>{s}</code>)}</dd></div> : null}
-                {node.callees.length ? <div><dt>接着调用</dt><dd>{node.callees.map((s) => <code key={s}>{s}</code>)}</dd></div> : null}
-              </dl>
-            ) : detail.data.summary ? (
-              <p className="mo-nb-guide-summary">{detail.data.summary}</p>
-            ) : null}
-            {node?.symbols.length ? (
-              <div className="mo-nb-topics" aria-label="关键函数">
-                {node.symbols.slice(0, 6).map((symbol) => (
-                  <button key={symbol} type="button" onClick={() => onAsk(`讲讲 \`${symbol}\`（${node.path}）做了什么、为什么这样写？`)}>
-                    <MessageSquareText className="size-3" aria-hidden="true" />
-                    {symbol.split('.').pop()}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          {isRepo && !target.highlightRef ? (
-            <details className="mo-nb-reader-select">
-              <summary>选择对话使用的文件</summary>
-              <RepoTreeView notebookId={notebookId} source={detail.data} />
-            </details>
-          ) : null}
-          {codePath ? (
-            <div className="ui-seg ui-seg--sm mo-nb-reader-tabs" role="tablist" style={{ '--seg-n': 2, '--seg-i': mode === 'file' ? 0 : 1 } as React.CSSProperties}>
-              <span className="ui-seg-thumb" aria-hidden="true" />
-              <button type="button" role="tab" aria-selected={mode === 'file'} onClick={() => setMode('file')}>
-                <Code2 aria-hidden="true" />源文件
-              </button>
-              <button type="button" role="tab" aria-selected={mode === 'excerpts'} onClick={() => setMode('excerpts')}>片段</button>
+      <div className="mo-nb-col-body m3-source-reader" tabIndex={0}>
+        <QueryState isLoading={detail.isLoading} isError={detail.isError} hasData={Boolean(detail.data)} error={detail.error}
+          onRetry={() => void detail.refetch()} loadingTitle="正在打开来源" loadingSkeleton={<Skeleton shape="doc" />}>
+          {detail.data ? (<>
+            {target.highlightRef && !highlighted ? <p className="m3-source-citation-unavailable" role="status">暂时无法定位引用 {target.highlightRef}。</p> : null}
+            <div className="mo-nb-guide-card">
+              <p className="mo-nb-guide-kicker">
+                <SourceKindIcon kind={detail.data.kind} className="size-3.5" />
+                {detail.data.ref} · {SOURCE_KIND_LABEL[detail.data.kind]}
+                {isRepo ? (detail.data.origin === 'github' ? ' · GitHub 读取' : ' · 复用 MO 分析') : ''}
+              </p>
+              {node && node.kind === 'file' ? (
+                <dl className="mo-nb-file-guide">
+                  <div><dt>文件</dt><dd><code>{node.path}</code>{node.is_entry ? <span className="mo-nb-tag">入口</span> : null}</dd></div>
+                  {node.role ? <div><dt>职责</dt><dd>{node.role}</dd></div> : null}
+                  {node.symbols.length ? <div><dt>关键函数</dt><dd>{node.symbols.map((s) => <code key={s}>{s}</code>)}</dd></div> : null}
+                  {node.callers.length ? <div><dt>被谁调用</dt><dd>{node.callers.map((s) => <code key={s}>{s}</code>)}</dd></div> : null}
+                  {node.callees.length ? <div><dt>接着调用</dt><dd>{node.callees.map((s) => <code key={s}>{s}</code>)}</dd></div> : null}
+                </dl>
+              ) : detail.data.summary ? (
+                <p className="mo-nb-guide-summary">{detail.data.summary}</p>
+              ) : null}
+              {node?.symbols.length ? (
+                <div className="mo-nb-topics" aria-label="关键函数">
+                  {node.symbols.slice(0, 6).map((symbol) => (
+                    <button key={symbol} type="button" onClick={() => onAsk(`讲讲 \`${symbol}\`（${node.path}）做了什么、为什么这样写？`)}>
+                      <MessageSquareText className="size-3" aria-hidden="true" />
+                      {symbol.split('.').pop()}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
-          ) : null}
-          {mode === 'file' && codePath && highlighted ? (
-            <FileView notebookId={notebookId} sourceId={target.sourceId} path={codePath} chunk={highlighted} />
-          ) : (
-            <ExcerptList chunks={detail.data.chunks} highlightRef={target.highlightRef ?? null} code={isRepo} />
-          )}
-        </div>
-      ) : null}
+            {isRepo && !target.highlightRef ? (
+              <details className="mo-nb-reader-select">
+                <summary>选择对话使用的文件</summary>
+                <RepoTreeView notebookId={notebookId} source={detail.data} />
+              </details>
+            ) : null}
+            {codePath ? (
+              <Segmented ariaLabel="来源内容" size="sm" value={mode} onChange={setMode}
+                options={[{ value: 'file', label: <><Code2 aria-hidden="true" />源文件</> }, { value: 'excerpts', label: '片段' }]} />
+            ) : null}
+            {mode === 'file' && codePath && highlighted ? (
+              <FileView key={modeKey} notebookId={notebookId} sourceId={target.sourceId} path={codePath} chunk={highlighted} />
+            ) : (
+              <ExcerptList chunks={detail.data.chunks} highlightRef={target.highlightRef ?? null} code={isRepo} />
+            )}
+          </>) : null}
+        </QueryState>
+      </div>
     </section>
   )
 }
@@ -152,6 +152,7 @@ function ExcerptList({ chunks, highlightRef, code = false }: { chunks: NotebookS
 function FileView({ notebookId, sourceId, path, chunk }: { notebookId: string; sourceId: string; path: string; chunk: NotebookSourceChunk }) {
   const file = useSourceFile(notebookId, sourceId, path)
   const [full, setFull] = useState(false)
+  const [wrap, setWrap] = useState(false)
   const first = useRef<HTMLDivElement>(null)
   const start = Number(chunk.meta?.start_line ?? 0)
   const end = Number(chunk.meta?.end_line ?? start)
@@ -160,7 +161,11 @@ function FileView({ notebookId, sourceId, path, chunk }: { notebookId: string; s
   }, [file.data, start])
   if (file.isLoading) return <p className="mo-nb-muted px-4 py-4" role="status">正在读取 {path}…</p>
   if (!file.data) {
-    return <ExcerptList chunks={[chunk]} highlightRef={chunk.ref} code />
+    return <>
+      <ActionFeedback state="read-error" title="无法打开源文件" description="仍可阅读引用片段。"
+        action={<Button type="button" variant="outline" size="sm" onClick={() => void file.refetch()}>重试</Button>} />
+      <ExcerptList chunks={[chunk]} highlightRef={chunk.ref} code />
+    </>
   }
   const rows = file.data.text.split('\n')
   const base = file.data.start_line
@@ -172,9 +177,10 @@ function FileView({ notebookId, sourceId, path, chunk }: { notebookId: string; s
         <code>{path}</code>
         <span>高亮第 {start}{end !== start ? `-${end}` : ''} 行</span>
         {!file.data.complete ? <em>仅包含已读取的部分</em> : null}
+        <Button type="button" size="sm" variant="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>自动换行</Button>
       </p>
       {lo > 0 ? <button type="button" className="mo-nb-file-more" onClick={() => setFull(true)}>显示前面 {lo} 行</button> : null}
-      <div className="mo-nb-file-code" role="region" aria-label="代码" tabIndex={0}>
+      <div className="mo-nb-file-code" data-wrap={wrap || undefined} role="region" aria-label="代码" tabIndex={0}>
         {rows.slice(lo, hi).map((line, offset) => {
           const number = base + lo + offset
           const on = number >= start && number <= end
