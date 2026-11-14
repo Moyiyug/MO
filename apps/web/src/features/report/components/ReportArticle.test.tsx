@@ -5,10 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { hnswLikeFigure } from '@/test/fixtures/mechanismFigure'
 import { CANONICAL_REPORT_SECTION_KEYS, type MechanismExplainer, type ReportConclusionStatus, type ReportSnapshot } from '@/types'
-import styles from '@/index.css?raw'
 
 import { ReportArticle } from './ReportArticle'
 import { ReportArticleHeader } from './ReportArticleHeader'
+import { ReportSectionNav } from './ReportSectionNav'
 
 function mechanismWithStep(): MechanismExplainer {
   return {
@@ -74,6 +74,11 @@ function report(status: ReportConclusionStatus): ReportSnapshot {
 }
 
 describe('ReportArticle', () => {
+  it('links supplemental chapters from a section reader to the exact report version', () => {
+    render(<MemoryRouter><ReportSectionNav taskId="task-1" sections={report('supported').sections} version={7} selectedKey="conclusion" hasPapers hasMechanism /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: '专题论文怎么说' })).toHaveAttribute('href', '/tasks/task-1/report?version=7#report-section-papers')
+    expect(screen.getByRole('link', { name: '专题它内部怎么运作' })).toHaveAttribute('href', '/tasks/task-1/report?version=7#report-section-mechanism')
+  })
   it('hides support tokens on a v2 snapshot and keeps claim labels', () => {
     const snapshot = report('conditional')
     snapshot.reader_contract_version = 'reader-support-v2'
@@ -111,7 +116,7 @@ describe('ReportArticle', () => {
     expect(screen.getByText('这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。')).toBeInTheDocument()
   })
 
-  it('lists ledger gaps by section and links to the existing section review', () => {
+  it('keeps every ledger gap reachable in one summary with exact versioned section links', async () => {
     const snapshot = report('conditional')
     snapshot.publication_level = 'reader_ready_with_gaps'
     snapshot.gap_summary = {
@@ -130,8 +135,11 @@ describe('ReportArticle', () => {
     }
     render(<MemoryRouter><ReportArticle taskId="task-1" snapshot={snapshot} /></MemoryRouter>)
 
-    expect(screen.getByText('章节 2：相互冲突 1，证据不足 1')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '补研究' })).toHaveAttribute('href', '/tasks/task-1/report/problem_framing')
+    await userEvent.click(screen.getByText('缺口与限制'))
+    expect(screen.getAllByRole('link', { name: '章节 2' })).toHaveLength(2)
+    for (const link of screen.getAllByRole('link', { name: '章节 2' })) expect(link).toHaveAttribute('href', '/tasks/task-1/report/problem_framing?version=7')
+    expect(screen.getByText(/论断 problem_framing:1/)).toBeVisible()
+    expect(screen.getByText(/论断 problem_framing:2/)).toBeVisible()
   })
 
   it('renders canonical narrative safely and uses reader-friendly exact evidence links', () => {
@@ -149,11 +157,8 @@ describe('ReportArticle', () => {
     expect(screen.queryByRole('link', { name: /查看本节证据/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '证据 E01 · 原始实验论文' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '本节 1 条依据 ›' })).toBeInTheDocument()
-    expect(screen.getByText('为什么目前不能下最终结论')).toBeInTheDocument()
+    expect(screen.getByText('缺口与限制')).toBeInTheDocument()
     expect(screen.getByText('缺少直接实验。')).toBeInTheDocument()
-    expect(styles).toContain('.mo-report-article {')
-    expect(styles).toContain('max-width: 46rem;')
-    expect(styles).toContain('overflow-wrap: anywhere;')
   })
 
   it('opens cited evidence from the marker and keeps a single section row', async () => {
@@ -226,7 +231,7 @@ describe('ReportArticle', () => {
   })
 
   it('export button is not rendered by ReportArticleHeader', () => {
-    render(<ReportArticleHeader snapshot={report('supported')} sectionCount={8} highlights={['一']} />)
+    render(<ReportArticleHeader snapshot={report('supported')} sectionCount={8} />)
     expect(screen.queryByRole('button', { name: /导出/ })).not.toBeInTheDocument()
   })
 

@@ -41,11 +41,11 @@ export function WelcomeView({ Scene }: WelcomeViewProps) {
           aria-labelledby="welcome-title"
         >
           <p className="mo-welcome-coordinate">
-            可审计的科研工作流
+            你的研究，从这里开始
           </p>
           <h1 id="welcome-title"><MoLockup className="mo-welcome-lockup" title="MO" /></h1>
           <p className="mo-welcome-lead">
-            从问题边界到版本化结论，把研究过程变成可规划、可追溯、可恢复的工作路径。
+            读懂代码，整理来源，把一个问题推进成有依据的研究结果。
           </p>
           <div className="mo-welcome-actions">
             <Link

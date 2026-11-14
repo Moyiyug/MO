@@ -31,17 +31,17 @@ export function ReportSectionNav({ taskId, sections, version, selectedKey, artic
     key: 'papers',
     title: '论文怎么说',
     number: '专题',
-    href: '#report-section-papers',
+    href: article ? '#report-section-papers' : `${routePaths.tasks.section(taskId, 'report')}?version=${version}#report-section-papers`,
     current: article ? 'papers' === activeKey : false,
-    hash: true,
+    hash: Boolean(article),
   })
   if (hasMechanism) items.splice(Math.min(insertAt + (hasPapers ? 1 : 0), items.length), 0, {
     key: 'mechanism',
     title: '它内部怎么运作',
     number: '专题',
-    href: '#report-section-mechanism',
+    href: article ? '#report-section-mechanism' : `${routePaths.tasks.section(taskId, 'report')}?version=${version}#report-section-mechanism`,
     current: article ? 'mechanism' === activeKey : false,
-    hash: true,
+    hash: Boolean(article),
   })
   const anchorLink = (item: { hash: boolean }) => Boolean(article) || item.hash
   const label = (item: { number: string; title: string }) => (

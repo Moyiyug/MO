@@ -50,7 +50,7 @@ function TimelineRow({
         onOpenDetail(item.nodeId)
       }}
     >
-      <span className="m3-tl-dot" data-status={item.status}>{statusIcon(item.status)}</span>
+      <span className="m3-tl-dot" data-status={item.status} aria-hidden="true">{statusIcon(item.status)}</span>
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-2">
           <span className="m3-tl-title">第 {item.index} 步 · {item.title}</span>

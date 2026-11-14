@@ -364,16 +364,24 @@ async def test_service_keeps_reuse_bytes_and_rechecks_comparison_consumers(engin
             builder_registry=builder,
             reader_pipeline_factory=_RewritingPipeline,
         )
-        await service.regenerate_section(
-            task_id,
-            "conclusion",
-            RegenerateSectionRequest(
-                base_version=1,
-                feedback="Remove the repeated wording.",
-                feedback_category="repetition",
-                idempotency_key="style-bytes-0001",
-            ),
+        from mo_api.models.report_regeneration import RegenerationPlanCreate, RegenerationPlanApprove
+        from mo_api.services.report_regeneration_plan import ReportRegenerationPlanService
+        plan_service = ReportRegenerationPlanService(session)
+        preview = plan_service.create(task_id, RegenerationPlanCreate(
+            base_version=1, target_kind="section", target_key="conclusion",
+            feedback="Remove the repeated wording.", feedback_category="repetition",
+            idempotency_key="style-preview-0001",
+        ))
+        approved = plan_service.approve(task_id, preview.id, RegenerationPlanApprove(
+            expected_fingerprint=preview.fingerprint, approved_budget=preview.proposed_budget,
+            idempotency_key="style-approve-0001",
+        ))
+        original_request = RegenerateSectionRequest(
+            base_version=1, feedback="Remove the repeated wording.", feedback_category="repetition",
+            idempotency_key="style-bytes-0001", approved_regeneration_plan_id=approved.id,
+            expected_plan_fingerprint=approved.fingerprint,
         )
+        first = await service.regenerate_section(task_id, "conclusion", original_request)
         styled = _section_markdown(session, task_id)
         assert styled["conclusion"] == "rewritten:conclusion"
         assert styled["method_comparison"] == "bytes:method_comparison"
@@ -402,6 +410,13 @@ async def test_service_keeps_reuse_bytes_and_rechecks_comparison_consumers(engin
         assert compared["decision_path"] == "rewritten:decision_path"
         assert compared["problem_framing"] == "bytes:problem_framing"
         assert compared["experiment_plan"] == "bytes:experiment_plan"
+        assert comparison_builder.built == [ArtifactType.METHOD_ASSESSMENT]
+        # Returning to the accepted old request after a newer report is read-only.
+        replay = await service.regenerate_section(task_id, "conclusion", original_request)
+        assert replay == first
+        assert replay.snapshot.version == 2
+        assert ReportSnapshotRepository(session).get_latest(task_id).version == 3
+        assert builder.built == []
         assert comparison_builder.built == [ArtifactType.METHOD_ASSESSMENT]
 
 
@@ -532,19 +547,18 @@ async def test_three_entries_do_not_send_an_empty_production_packet(engine, monk
             )
         )
         session.commit()
-        section_plan = _approved_plan(
-            session,
-            plan_id="plan-section-empty",
-            task_id=case.task_id,
-            target_kind="section",
-            target_key="method_comparison",
-            feedback_category="structure",
-            rewrite_sections=("method_comparison",),
-            owner=ArtifactType.METHOD_ASSESSMENT,
-        )
         from mo_api.models.report_regeneration import RegenerationPlanCreate, RegenerationPlanApprove
         from mo_api.services.report_regeneration_plan import ReportRegenerationPlanService
         plan_service = ReportRegenerationPlanService(session)
+        section_preview = plan_service.create(case.task_id, RegenerationPlanCreate(
+            base_version=1, target_kind="section", target_key="method_comparison",
+            feedback="Tighten the local wording of this section.", feedback_category="structure",
+            idempotency_key="plan-section-empty",
+        ))
+        section_plan = plan_service.approve(case.task_id, section_preview.id, RegenerationPlanApprove(
+            expected_fingerprint=section_preview.fingerprint, approved_budget=section_preview.proposed_budget,
+            idempotency_key="approve-section-empty",
+        ))
         artifact_preview = plan_service.create(case.task_id, RegenerationPlanCreate(
             base_version=1, artifact_base_version=1, target_kind="artifact", target_key=ArtifactType.METHOD_ASSESSMENT.value,
             feedback="Correct one local assessment sentence.", feedback_category="accuracy",

@@ -39,6 +39,18 @@ REGEN_MAX_TRANSPORT_ATTEMPTS = 96
 REGEN_MAX_WALL_SECONDS = 1800
 
 
+def preview_payload_matches(payload_hash: str, request: RegenerationPlanCreate) -> bool:
+    payload = request.model_dump(mode="json")
+    if payload_hash == source_fingerprint(payload):
+        return True
+    # Before separate artifact-version binding, section/report previews lacked this
+    # optional field. Only accept that exact older payload, never unbound artifacts.
+    if request.target_kind != "artifact" and request.artifact_base_version is None:
+        payload.pop("artifact_base_version")
+        return payload_hash == source_fingerprint(payload)
+    return False
+
+
 def regeneration_budget(rewrite_sections: int, *, full: bool) -> ApprovedBudget:
     """Proposed budget from the number of chapters to rewrite, with a hard cap."""
     sections = max(1, int(rewrite_sections))
@@ -73,7 +85,7 @@ class ReportRegenerationPlanService:
             )
         ).first()
         if existing is not None:
-            if existing.payload_hash != payload_hash:
+            if not preview_payload_matches(existing.payload_hash, request):
                 raise ReportV3Error(
                     "IDEMPOTENCY_CONFLICT",
                     "idempotency key was used for another regeneration plan",

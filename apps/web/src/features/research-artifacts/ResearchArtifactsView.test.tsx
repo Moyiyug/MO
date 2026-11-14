@@ -233,8 +233,10 @@ describe('ResearchArtifactsView', () => {
     await userEvent.click(screen.getByRole('button', { name: '核对本次执行结果' }))
     await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(4))
     expect(regenerate.mock.calls[3][0]).toEqual(original)
-    expect(screen.getByTestId('location')).toHaveTextContent('version=2')
-    expect(useRegenerationUiStore.getState().drafts).toEqual({})
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('version=2')
+      expect(useRegenerationUiStore.getState().drafts).toEqual({})
+    })
   })
 
   it('allows rebase after an initial definitive version conflict without starting another execution', async () => {

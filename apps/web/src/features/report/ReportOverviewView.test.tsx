@@ -258,18 +258,32 @@ describe('ReportOverviewView', () => {
     expect(screen.getByText('报告尚未生成')).toBeInTheDocument()
   })
 
-  it('shows three highlights taken from the conclusion list', () => {
+  it('links to the exact conclusion without synthesizing or truncating highlights', () => {
     const reader = snapshot(2)
     reader.sections[0] = { ...reader.sections[0], markdown: '- 要点一\n- 要点二\n- 要点三' }
     vi.mocked(useReportVersion).mockReturnValue({ data: reader, isLoading: false, isError: false, error: null, refetch: vi.fn() } as never)
 
     render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
 
-    const highlights = screen.getByRole('region', { name: '三条要点' })
-    expect(within(highlights).getByText('先看三条')).toBeInTheDocument()
-    expect(within(highlights).getByText('要点一')).toBeInTheDocument()
-    expect(within(highlights).getByText('要点二')).toBeInTheDocument()
-    expect(within(highlights).getByText('要点三')).toBeInTheDocument()
+    expect(screen.queryByText('先看三条')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '阅读结论原文' })).toHaveAttribute('href', '#report-section-conclusion')
+    expect(screen.getAllByText('要点一')).toHaveLength(1)
+  })
+
+  it('permits an honestly bounded insufficient report when its actual matching gate passes', async () => {
+    vi.mocked(useReportVersion).mockReturnValue({ data: { ...completeReaderSnapshot(2), status: 'draft', conclusion_status: 'insufficient' }, isLoading: false, isError: false } as never)
+    vi.mocked(useReportQuality).mockReturnValue({ data: { ...evaluation, deterministic_gate_passed: true, blocking_issues: [] }, isLoading: false, isError: false } as never)
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    expect(screen.queryByText(/后再确认/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '确认报告版本 2' }))
+    expect(confirm).toHaveBeenCalledWith({ taskId: 'task-1', snapshotVersion: 2 })
+  })
+
+  it('rejects an evaluation for the same snapshot when its saved evaluation identity differs', () => {
+    vi.mocked(useReportVersion).mockReturnValue({ data: { ...completeReaderSnapshot(2), status: 'draft', quality_evaluation_id: 'replaced-quality' }, isLoading: false, isError: false } as never)
+    vi.mocked(useReportQuality).mockReturnValue({ data: { ...evaluation, deterministic_gate_passed: true, blocking_issues: [] }, isLoading: false, isError: false } as never)
+    render(<MemoryRouter><ReportOverviewView taskId="task-1" /></MemoryRouter>)
+    expect(screen.getByRole('button', { name: '确认报告版本 2' })).toBeDisabled()
   })
 
   it('renders the evidence rail only on wide screens (no duplicate aside with the drawer)', () => {

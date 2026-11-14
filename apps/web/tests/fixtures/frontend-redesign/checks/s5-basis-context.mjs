@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict'
+import { installTaskFlows } from '../taskFlows.mjs'
+import { installResearchFlows } from '../researchFlows.mjs'
+import { settleReadingSurface } from '../touchGeometry.mjs'
+
+export default async function basisContext(page, { output }) {
+  const state = page.__frontendAcceptance
+  await installTaskFlows(page)
+  await installResearchFlows(page)
+  const context = { artifact: 'research_brief', version: '1', reportVersion: '1', section: 'conclusion', evidence: 's5-evidence-old' }
+  const assertContext = () => {
+    const url = new URL(page.url())
+    for (const [key, value] of Object.entries(context)) assert.equal(url.searchParams.get(key), value, `Navigation retains ${key}`)
+  }
+  await page.goto(`${state.baseURL}/tasks/s5-report/artifacts?${new URLSearchParams(context)}`)
+  const picker = page.getByRole('combobox', { name: '选择产物版本', exact: true })
+  await picker.waitFor()
+  assert.equal(await picker.inputValue(), '1')
+  let navigation = page.getByRole('navigation', { name: '依据分类', exact: true })
+  await navigation.getByRole('link', { name: /证据/ }).click()
+  await page.waitForURL('**/tasks/s5-report/evidence?*')
+  await page.getByRole('button', { name: '查看证据 E01：第 1 版固定证据', exact: true }).waitFor()
+  assertContext()
+  assert.doesNotMatch(await page.locator('body').innerText(), /最新集合专属文字/)
+  await navigation.getByRole('link', { name: /对比/ }).click()
+  await page.waitForURL('**/tasks/s5-report/comparison?*')
+  await page.getByRole('heading', { name: '场景与取舍', exact: true }).waitFor()
+  assertContext()
+  await page.getByText(/当前任务.*对比|对比.*当前任务|当前.*对比资料/).first().waitFor()
+  await navigation.getByRole('link', { name: /产物/ }).click()
+  await picker.waitFor()
+  assertContext()
+  assert.equal(await picker.inputValue(), '1')
+
+  await page.goto(`${state.baseURL}/tasks/s5-report/basis?${new URLSearchParams({ ...context, tab: 'artifacts' })}`)
+  await picker.waitFor()
+  navigation = page.getByRole('navigation', { name: '依据分类', exact: true })
+  await navigation.getByRole('link', { name: /证据/ }).click()
+  await page.waitForFunction(() => new URL(location.href).searchParams.get('tab') === 'evidence')
+  assert.equal(new URL(page.url()).pathname, '/tasks/s5-report/basis')
+  assertContext()
+  const search = page.getByRole('searchbox', { name: '搜索证据', exact: true })
+  await search.fill('不会匹配任何普通记录')
+  await page.getByText('链接目标不符合当前筛选，已单独保留便于定位。', { exact: true }).waitFor()
+  await navigation.getByRole('link', { name: /对比/ }).click()
+  await page.locator('summary').filter({ hasText: /^权重编辑$/ }).click()
+  const weight = page.getByRole('spinbutton', { name: '权重 reproducibility', exact: true })
+  await weight.fill('0.35')
+  await navigation.getByRole('link', { name: /证据/ }).click()
+  assert.equal(await search.inputValue(), '不会匹配任何普通记录', 'Aggregate tabs retain the evidence filter draft')
+  await navigation.getByRole('link', { name: /对比/ }).click()
+  assert.equal(await weight.inputValue(), '0.35', 'Aggregate tabs retain the unsubmitted weight draft')
+  await navigation.getByRole('link', { name: /产物/ }).click()
+  await page.waitForFunction(() => new URL(location.href).searchParams.get('tab') === 'artifacts')
+  assert.equal(await picker.inputValue(), '1')
+  assertContext()
+  await settleReadingSurface(page)
+  const motion = await page.locator('.m3-basis-indicator').evaluate(element => ({ duration: getComputedStyle(element).transitionDuration, transform: getComputedStyle(element).transform }))
+  assert.notEqual(motion.duration, '0s', 'Normal preference retains the short navigation indicator transition')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await navigation.getByRole('link', { name: /对比/ }).click()
+  await settleReadingSurface(page)
+  assert.equal(await weight.inputValue(), '0.35', 'Reduced motion keeps the same retained interactive state')
+  const reducedMotion = await page.locator('.m3-basis-indicator').evaluate(element => ({ duration: getComputedStyle(element).transitionDuration, transform: getComputedStyle(element).transform }))
+  const reducedDurationMs = Math.max(...reducedMotion.duration.split(',').map(value => parseFloat(value) * (value.trim().endsWith('ms') ? 1 : 1000)))
+  assert.ok(reducedDurationMs <= 0.011, 'Reduced motion removes perceptible sliding transitions, allowing the shared 0.01ms event-preserving rule')
+  assert.notEqual(reducedMotion.transform, motion.transform, 'The indicator still shows the actual selected category')
+  await navigation.getByRole('link', { name: /产物/ }).click()
+  await page.screenshot({ path: `${output}/s5-basis-context-1440.png`, scale: 'css', animations: 'disabled' })
+  assert.equal(state.writes.length, 0)
+  return { legacyAndAggregateRoutes: true, independentArtifactAndReportContext: true, roundTripSelectionPreserved: true, aggregateDraftsPreserved: true, comparisonCurrentScopeExplicit: true, motion, reducedMotion, writes: 0 }
+}

@@ -1,12 +1,12 @@
 import { BookOpen } from 'lucide-react'
-import { NavLink } from 'react-router-dom'
+import { NavLink, useNavigate } from 'react-router-dom'
 
 import { useModelCapabilities } from '@/api/models'
 import { routePaths } from '@/app/routePaths'
 import { QueryState } from '@/components/common/QueryState'
 import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
 
-import { isSettingsSection, SETTINGS_SECTIONS } from './settingsSections'
+import { isSettingsSection, SETTINGS_GROUPS, SETTINGS_SECTIONS } from './settingsSections'
 import { ApiKeySettings } from './components/ApiKeySettings'
 import { LearningPreferences } from './components/LearningPreferences'
 import { MemorySettings } from './components/MemorySettings'
@@ -16,6 +16,7 @@ import { PermissionDefaults } from './components/PermissionDefaults'
 import { SandboxStatus } from './components/SandboxStatus'
 
 export function SettingsView({ section }: { section: string }) {
+  const navigate = useNavigate()
   const active = isSettingsSection(section) ? section : 'learning'
   const needsModels = active === 'models' || active === 'routes'
   const capabilitiesQuery = useModelCapabilities({ enabled: needsModels })
@@ -24,8 +25,14 @@ export function SettingsView({ section }: { section: string }) {
     <div className="mo-settings-page m3-settings min-w-0">
       <nav className="m3-settings-nav" aria-label="设置分区">
         <WorkspaceHeader title="设置" titleClassName="m3-settings-title" />
-        <ul>
-          {SETTINGS_SECTIONS.map((item) => {
+        <label className="m3-settings-mobile-picker">设置分区
+          <select value={active} onChange={(event) => navigate(routePaths.settingsSection(event.target.value))}>
+            {SETTINGS_GROUPS.map((group) => <optgroup key={group.label} label={group.label}>{SETTINGS_SECTIONS.filter((item) => group.sections.includes(item.slug)).map((item) => <option key={item.slug} value={item.slug}>{item.label}</option>)}</optgroup>)}
+          </select>
+        </label>
+        <div className="m3-settings-groups">{SETTINGS_GROUPS.map((group) => <div className="m3-settings-group" key={group.label}>
+          <p className="m3-settings-group-label">{group.label}</p><ul>
+          {SETTINGS_SECTIONS.filter((item) => group.sections.includes(item.slug)).map((item) => {
             const Icon = item.icon
             return (
               <li key={item.slug}>
@@ -36,7 +43,7 @@ export function SettingsView({ section }: { section: string }) {
               </li>
             )
           })}
-        </ul>
+        </ul></div>)}</div>
       </nav>
 
       <div className="m3-settings-body">
@@ -76,7 +83,7 @@ function AboutSettings() {
           <span className="m3-settings-row-icon" aria-hidden><BookOpen /></span>
           <div className="min-w-0 flex-1">
             <p className="m3-settings-row-title">MO 研究助手</p>
-            <p className="m3-settings-row-sub">笔记本学习、研究任务与报告。界面采用 Material 3 风格。</p>
+            <p className="m3-settings-row-sub">把来源、对话和研究成果放在同一个工作空间。</p>
           </div>
         </div>
       </div>

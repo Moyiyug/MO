@@ -35,7 +35,7 @@ function setup() {
     if (method === 'PUT') {
       const body = JSON.parse(String(init?.body))
       if (body.mode === 'custom' && !body.proxy_url.includes('://') && !/:\d+$/.test(body.proxy_url)) return json({ detail: '代理地址需要包含主机和端口' }, 422)
-      current = { ...current, ...body, effective_proxy: body.mode === 'custom' ? body.proxy_url : null } as Record<string, unknown>
+      current = { ...current, ...body, effective_proxy: body.mode === 'custom' ? body.proxy_url : null, effective_trust_fake_ip: body.trust_fake_ip ?? current.effective_trust_fake_ip } as Record<string, unknown>
       return json(current)
     }
     return json(current)
@@ -57,11 +57,13 @@ describe('NetworkSettings', () => {
     expect(screen.getByText(/7897（混合端口/)).toBeInTheDocument()
   })
 
-  it('applies the recommendation in one click', async () => {
+  it('applies only the recommendation shown after detection', async () => {
     const calls = setup()
-    fireEvent.click(await screen.findByRole('button', { name: /一键应用推荐配置/ }))
-    expect(await screen.findByText(/已应用推荐配置/)).toBeInTheDocument()
-    expect(calls.some((c) => c.url.endsWith('/apply-recommended') && c.method === 'POST')).toBe(true)
+    fireEvent.click(await screen.findByRole('button', { name: '检测网络' }))
+    fireEvent.click(await screen.findByRole('button', { name: '应用本次建议' }))
+    expect(await screen.findByText(/已应用本次建议/)).toBeInTheDocument()
+    expect(calls.some((c) => c.url.endsWith('/apply-recommended'))).toBe(false)
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')?.body ?? '{}')).toMatchObject({ mode: 'auto', trust_fake_ip: true, fake_ip_ranges: settings.fake_ip_ranges })
     await waitFor(() => expect(screen.getByRole('switch', { name: '信任 fake-ip' })).toHaveAttribute('aria-checked', 'true'))
   })
 

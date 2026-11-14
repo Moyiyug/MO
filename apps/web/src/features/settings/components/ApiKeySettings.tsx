@@ -101,6 +101,8 @@ function ApiKeyRow({ row }: { row: ApiKeyStatus }) {
         </span>
       </div>
 
+      <details className="m3-settings-disclosure m3-key-manage" open={!row.configured || undefined}>
+        <summary>{row.configured ? '管理密钥' : '配置密钥'}</summary>
       <form className="m3-key-form" onSubmit={onSave}>
         <div className="m3-field m3-key-field">
           <label htmlFor={inputId}>{row.configured ? '替换为新的 API Key' : 'API Key'}</label>
@@ -148,6 +150,7 @@ function ApiKeyRow({ row }: { row: ApiKeyStatus }) {
           </a>
         </div>
       </form>
+      </details>
       {notice && (
         <p className={`m3-key-result m3-key-result--${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
           {notice.tone === 'ok' ? <CheckCircle2 aria-hidden /> : <XCircle aria-hidden />}
@@ -165,13 +168,7 @@ export function ApiKeySettings() {
     <section id="settings-keys" className="m3-settings-section" aria-labelledby="settings-keys-title">
       <h2 id="settings-keys-title" className="m3-settings-h2">API 密钥</h2>
       <p className="m3-settings-lead">填写模型和搜索服务的 Key。保存后立即生效，不用重启。</p>
-      <div className="m3-notice m3-notice--info m3-settings-notice" role="note">
-        <ShieldCheck aria-hidden />
-        <div>
-          <p className="m3-settings-row-title">Key 只保存在这台电脑上</p>
-          <small>Key 加密保存在 MO 服务端的本地运行目录里，页面上只显示末 4 位。设置页保存的 Key 优先于 .env；清除后会恢复使用 .env 里的值。</small>
-        </div>
-      </div>
+      <details className="m3-settings-disclosure m3-settings-help"><summary><ShieldCheck aria-hidden />密钥如何保存</summary><p>密钥加密保存在 MO 服务端，页面只显示末 4 位。此处保存的值优先于服务端环境配置；清除后会恢复环境配置。</p></details>
       <QueryState
         isLoading={query.isLoading}
         isError={query.isError}

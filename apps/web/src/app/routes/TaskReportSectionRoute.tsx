@@ -10,5 +10,5 @@ function isSectionKey(value: string | undefined): value is CanonicalReportSectio
 export function TaskReportSectionRoute() {
   const { taskId, sectionKey } = useParams<{ taskId: string; sectionKey: string }>()
   if (!taskId || !isSectionKey(sectionKey)) throw new Response('Report section not found', { status: 404 })
-  return <ReportSectionReviewView taskId={taskId} sectionKey={sectionKey} />
+  return <ReportSectionReviewView key={`${taskId}:${sectionKey}`} taskId={taskId} sectionKey={sectionKey} />
 }

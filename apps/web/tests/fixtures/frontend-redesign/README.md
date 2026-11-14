@@ -1,6 +1,6 @@
 # 前端改造离线验收样本
 
-本目录是合成数据，不含真实用户内容、密钥或运行证据。用于 2026-11-13 的 S0/S1 回归及后续 S2/S3 验收。测试覆盖范围以对应验收记录为准，不能据此推断 S4–S6 已完成。
+本目录是合成数据，不含真实用户内容、密钥或运行证据。用于前端分阶段改造的离线验收。测试覆盖范围以各阶段验收记录为准，样本存在不代表该阶段已经通过，也不能代替 S6 的真实用户研究。
 
 - `scenarios.mjs`：普通/开题/归档会话、长回答、来源与长笔记、20 步复现、受阻计划、缺证历史、60 条历史、报告草稿、网络设置和错误样本。
 - `installOffline.mjs`：现有 Playwright Page 的回调。可传 `{ baseURL }` 指定回环地址前端，默认 5174；兼容原 5174/5175。8000 端口的后端请求全部由样本处理。未配置读取返回 404，写入默认 503，外部资源请求拒绝，不回退真实后端。
@@ -11,6 +11,11 @@
 - `notebookFlows.mjs`：创建失败/成功、重命名失败、导入部分失败、笔记延迟保存的合成响应。
 - `learningFlows.mjs`：长题干、长术语、调用路径、引导学习、设置冲突与记忆确认失败。
 - `proposalFlows.mjs`：五阶段、待确认实验条件、契约保存和派生任务响应；仅在当前自动化 Page 内改变样本。
+- `reproFlows.mjs`：复现状态、来源预览、60 条分页历史、设计修订、请求回执和完整日志；请求幂等的真实持久化保证另由后端集成测试验证。
+- `reproRecords.mjs`：重复命令的不同指标、无指标的失败输出、日志缺失/校验失败、允许/拒绝与无返回的授权历史，以及局部目标通过、整体受阻和历史证据失效。数值、日志和报告均为合成内容。
+- `taskFlows.mjs`：长目标、澄清、候选、独立批准/执行、重复和乱序工作流事件。
+- `researchFlows.mjs`：产物与报告版本、历史和当前证据差异、对比及四种报告质量状态。
+- `settingsFlows.mjs`：十个设置分区的只读和可编辑数据、假密钥、网络检测、记忆及偏好版本冲突。
 - `checks/`、`runChecks.mjs`：可选浏览器检查，不新增依赖。复用机器已经安装的 Playwright 包和 Chromium；命令不会安装或下载。
 
 ## S2/S3 浏览器复跑
@@ -20,6 +25,8 @@
 ```powershell
 node apps/web/tests/fixtures/frontend-redesign/runChecks.mjs --playwright-package '<已有 Playwright 的 package.json 绝对路径>' --browser-executable '<已有 Chromium 可执行文件绝对路径>' --base-url http://127.0.0.1:5176 --case reading-gallery
 ```
+
+S4/S5 场景使用同一执行器，并传 `--output-dir output/playwright/frontend-s4-s5`，避免覆盖上一阶段记录。`--source-revision <受测提交>` 将版本写入结果；源码或样本未提交时应在验收报告中明确说明。各阶段实际执行的 case 和结果以对应报告为准。
 
 `--case` 可选：`foundation-check`、`shared-states`、`shared-surfaces`、`shared-targets`、`stale-repro`、`reading-gallery`、`reading-touch`、`citation-return`、`citation-resize`、`stream-reading`、`stream-reopen`、`layout-matrix`。`shared-targets` 和 `reading-touch` 加 `--touch`；它是浏览器触控仿真，不能代替真机。
 
@@ -63,4 +70,4 @@ node apps/web/tests/fixtures/frontend-redesign/runChecks.mjs --playwright-packag
 
 SSE 样本发送一次后结束，页面会按原策略重连；总连接构造数增加不等于重复订阅。应检查同时存活数量与离开清理。模拟失败也会出现预期的浏览器网络错误。
 
-这套拦截只作用于当前自动化 Page；直接在手机/另一个浏览器打开相同网址不会自动得到离线保护。真机须另有已接管请求的测试站点或隔离测试后端。原生输入与真机步骤见 [S0/S1人工复测清单](../../../../../docs/testing/2026-11-13-frontend-s0-s1-manual.md) 和 [S2/S3人工复测清单](../../../../../docs/testing/2026-11-13-frontend-s2-s3-manual.md)。
+这套拦截只作用于当前自动化 Page；直接在手机/另一个浏览器打开相同网址不会自动得到离线保护。真机须另有已接管请求的测试站点或隔离测试后端。原生输入与真机步骤见 [S0/S1人工复测清单](../../../../../docs/testing/2026-11-13-frontend-s0-s1-manual.md)、[S2/S3人工复测清单](../../../../../docs/testing/2026-11-13-frontend-s2-s3-manual.md) 和 [S4/S5人工复测清单](../../../../../docs/testing/2026-11-13-frontend-s4-s5-manual.md)。

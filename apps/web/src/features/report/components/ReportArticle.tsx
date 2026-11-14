@@ -10,42 +10,6 @@ import { papersFromSnapshot } from '../papers/paperLabels'
 import { citationTitles, markdownWithCitations, sectionCitations } from './reportCitations'
 import type { PanelEvidenceRow, PanelSelection } from './ReportEvidencePanel'
 
-const GAP_VERDICT_LABELS: Record<string, string> = {
-  contradicted: '相互冲突',
-  insufficient: '证据不足',
-}
-
-function gapGroups(snapshot: ReportSnapshot) {
-  const titles = new Map(snapshot.sections.map((section) => [section.key, section.title]))
-  const groups = new Map<string, { contradicted: number; insufficient: number }>()
-  for (const gap of snapshot.gap_summary?.gaps ?? []) {
-    const current = groups.get(gap.section_key) ?? { contradicted: 0, insufficient: 0 }
-    if (gap.verdict === 'contradicted') current.contradicted += 1
-    else current.insufficient += 1
-    groups.set(gap.section_key, current)
-  }
-  return [...groups.entries()].map(([sectionKey, counts]) => ({
-    sectionKey,
-    title: titles.get(sectionKey as ReportSectionV3['key']) ?? sectionKey,
-    ...counts,
-  }))
-}
-
-/** 内部生成诊断（模型增强失败、截断等）不面向读者；只保留一条温和说明。 */
-const INTERNAL_WARNING = /模型增强失败|generation failed|model response|sanitized|truncated|fallback|template/i
-
-function readerWarnings(warnings: string[]): string[] {
-  return warnings.filter((warning) => !INTERNAL_WARNING.test(warning))
-}
-
-/** 槽位流程实际用了多少标准句（provenance.slot_trace）；研究阶段的内部警告与报告正文无关。 */
-function templateShare(snapshot: ReportSnapshot): number | null {
-  const trace = snapshot.provenance?.slot_trace
-  const llm = trace?.llm_sentences ?? 0
-  const template = trace?.template_sentences ?? 0
-  return llm + template > 0 ? Math.round((template / (llm + template)) * 100) : null
-}
-
 /** 没有行内引用时，只列本章论断自己用到的依据；数量等同全库（>20）时不当作“本节依据”。 */
 const SECTION_FALLBACK_MAX = 20
 function fallbackEvidenceIds(section: ReportSectionV3): string[] {
@@ -80,38 +44,23 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [], onOpenEvid
 }) {
   const papers = papersFromSnapshot(snapshot)
   const sections = canonicalSections(snapshot.sections)
-  const reasons = [...snapshot.pending_warnings, ...snapshot.dependency_warnings]
-  const insufficient = snapshot.conclusion_status === 'insufficient'
+  const reasons = [...new Set([...snapshot.pending_warnings, ...snapshot.dependency_warnings])]
+  const gaps = snapshot.gap_summary?.gaps ?? []
+  const warnings = snapshot.sections.filter((section) => section.warnings.length > 0)
+  const hasRestrictions = snapshot.reader_ready !== true || reasons.length > 0 || warnings.length > 0 || gaps.length > 0 || Boolean(snapshot.gap_summary?.insufficient || snapshot.gap_summary?.contradicted || snapshot.gap_summary?.unverified_links)
   const evidenceById = new Map(evidenceIndex.map((item) => [item.evidence_id, item]))
 
   return <article className="mo-report-article" aria-label="研究报告正文">
-    {snapshot.publication_level === 'reader_ready_with_gaps' && <section className="mo-report-gaps" role="status">
-      <p className="mo-report-gaps-title">可阅读 · 有待补的证据缺口</p>
-      <ul>
-        <li>相互冲突的论断：{snapshot.gap_summary?.contradicted ?? 0}</li>
-        <li>证据不足的论断：{snapshot.gap_summary?.insufficient ?? 0}</li>
-      </ul>
-      {gapGroups(snapshot).map((group) => <p key={group.sectionKey}>
-        {group.title}：{[
-          group.contradicted > 0 ? `${GAP_VERDICT_LABELS.contradicted} ${group.contradicted}` : '',
-          group.insufficient > 0 ? `${GAP_VERDICT_LABELS.insufficient} ${group.insufficient}` : '',
-        ].filter(Boolean).join('，')}
-        {' '}
-        <Link to={routePaths.tasks.reportSection(taskId, group.sectionKey)}>补研究</Link>
-      </p>)}
-    </section>}
-    {(templateShare(snapshot) ?? 0) >= 15 && <p className="mo-report-section-note">ⓘ 约 {templateShare(snapshot)}% 的句子采用程序生成的标准表述（如清单、局限说明）：内容与证据逐字核对过，读起来可能略生硬。</p>}
-    {snapshot.reader_ready !== true && <section className="mo-report-compatibility" role="status">
-      这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。
-    </section>}
-    {snapshot.reader_ready !== true && <section className="mo-report-incomplete" role="status">
-      该报告叙事不完整，不能作为最终确认版本。
-    </section>}
-    {insufficient && <section className="mo-report-insufficient" aria-label="证据不足说明">
-      <h2>为什么目前不能下最终结论</h2>
-      <p>当前结论缺少足以支撑最终判断的证据。请优先补充直接实验、权威原始来源，或处理相互冲突的材料。</p>
-      {reasons.length > 0 && <ul>{reasons.map((reason, reasonIndex) => <li key={`${reasonIndex}-${reason}`}>{reason}</li>)}</ul>}
-    </section>}
+    {hasRestrictions && <details className="m3-report-restrictions" aria-label="缺口与限制">
+      <summary>缺口与限制 <span>{snapshot.reader_ready !== true ? '兼容草稿 · 不可确认' : '阅读前请核对适用边界'}</span></summary>
+      <div className="m3-report-restrictions-body">
+        {snapshot.gap_summary && <div className="mo-report-gaps"><p>相互冲突的论断：{snapshot.gap_summary.contradicted}</p><p>证据不足的论断：{snapshot.gap_summary.insufficient}</p><p>未核实的引用：{snapshot.gap_summary.unverified_links}</p></div>}
+        {snapshot.reader_ready !== true && <><p className="mo-report-compatibility">这是旧版报告快照，仍可阅读，但尚未经过读者版叙事校验。</p><p className="mo-report-incomplete">该报告叙事不完整，不能作为最终确认版本。</p></>}
+        {reasons.length > 0 && <ul>{reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
+        {warnings.map((section) => <div key={section.key}><Link to={`${routePaths.tasks.reportSection(taskId, section.key)}?version=${snapshot.version}`}>{section.title} · 查看章节限制</Link><ul>{section.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>)}
+        {gaps.length > 0 && <ul>{gaps.map((gap, index) => <li key={index}><Link to={`${routePaths.tasks.reportSection(taskId, gap.section_key)}?version=${snapshot.version}`}>{snapshot.sections.find((section) => section.key === gap.section_key)?.title ?? gap.section_key}</Link>：{gap.verdict === 'contradicted' ? '相互冲突' : '证据不足'} · 论断 {gap.claim_key}{gap.sentence_id ? ` · 语句 ${gap.sentence_id}` : ''}</li>)}</ul>}
+      </div>
+    </details>}
     {sections.map((section, index) => {
       const evidenceClaimIds = new Map<string, string>()
       section.claims.forEach((claim) => claim.evidence_ids.forEach((evidenceId) => evidenceClaimIds.set(evidenceId, claim.id)))
@@ -132,7 +81,7 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [], onOpenEvid
       const showMechanism = index === 2 && (snapshot.mechanism?.repos.length ?? 0) > 0
       return [<section key={section.key} id={`report-section-${section.key}`} className="mo-report-article-section">
         <p className="mo-report-chapter-number">第 {String(index + 1).padStart(2, '0')} 章</p>
-        <h2>{section.title}</h2>
+        <div className="m3-report-chapter-heading"><h2>{section.title}</h2><Link to={`${routePaths.tasks.reportSection(taskId, section.key)}?version=${snapshot.version}`}>单独阅读与改写</Link></div>
         {snapshot.reader_contract_version === 'reader-support-v2' && section.claims.length === 0 && (
           <p>来源、计划与缺口</p>
         )}
@@ -150,7 +99,6 @@ export function ReportArticle({ taskId, snapshot, evidenceIndex = [], onOpenEvid
             activeAnchor: href.slice(1),
           })}
         />
-        {readerWarnings(section.warnings).length > 0 && <aside className="mo-report-section-note mo-report-section-note--list"><ul>{readerWarnings(section.warnings).map((warning, warningIndex) => <li key={`${warningIndex}-${warning}`}>{warning}</li>)}</ul></aside>}
         {panelRows.length > 0 && <p className="mo-report-evidence-row"><button type="button" onClick={() => onOpenEvidence?.({ sectionKey: section.key, sectionTitle: section.title, rows: panelRows })}>本节 {panelRows.length} 条依据 ›</button></p>}
       </section>,
       index === 2 ? <PaperChapter key="papers" papers={papers} /> : null,

@@ -46,7 +46,8 @@ export function ReportEvidencePanel({ taskId, reportVersion, selection, onClose 
   }
 
   return (
-    <div>
+    <div className="m3-report-evidence-panel">
+      <p className="mb-2 text-sm text-m3-on-surface-variant">报告版本 {reportVersion} · 本版依据</p>
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">{selection.sectionTitle} · {selection.rows.length} 条依据</h2>
         <button type="button" aria-label="关闭依据面板" onClick={onClose}>

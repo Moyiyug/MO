@@ -1,21 +1,25 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  createRegenerationPlan, approveRegenerationPlan,
   useReportEvidenceIndex,
   useRegenerateReportSection,
   useReportVersion,
   useReportVersions,
 } from '@/api/reportV3'
+import { useRegenerationUiStore } from '@/stores/regenerationUiStore'
+import { MOError } from '@/api/client'
 import { createIdempotencyKey } from '@/lib/idempotencyKey'
 import type { ReportSnapshot } from '@/types'
 import { TaskReportSectionRoute } from '@/app/routes/TaskReportSectionRoute'
 
 vi.mock('@/api/reportV3', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/reportV3')>()
-  return { ...actual, useRegenerateReportSection: vi.fn(), useReportEvidenceIndex: vi.fn(), useReportVersion: vi.fn(), useReportVersions: vi.fn() }
+  return { ...actual, createRegenerationPlan: vi.fn(), approveRegenerationPlan: vi.fn(), useRegenerateReportSection: vi.fn(), useReportEvidenceIndex: vi.fn(), useReportVersion: vi.fn(), useReportVersions: vi.fn() }
 })
 vi.mock('@/lib/idempotencyKey', () => ({ createIdempotencyKey: vi.fn(() => 'section:gaps:uuid-1') }))
 
@@ -32,6 +36,7 @@ function snapshot(version: number): ReportSnapshot {
   }
 }
 
+const plan = { id: 'plan-1', task_id: 'task-1', base_snapshot_version: 2, target_kind: 'section', target_key: 'gaps_and_contradictions', fingerprint: 'fingerprint-1', status: 'proposed', rewrite_sections: ['gaps_and_contradictions'], revalidate_sections: [], reuse_sections: ['conclusion'], artifact_types_to_rebuild: ['evidence_map'], proposed_budget: { max_logical_calls: 16, max_transport_attempts: 32, max_wall_seconds: 360 } }
 const regenerate = vi.fn()
 
 function LocationProbe() {
@@ -41,16 +46,19 @@ function LocationProbe() {
 
 function renderRoute(version = 2) {
   return render(
-    <MemoryRouter initialEntries={[`/tasks/task-1/report/gaps_and_contradictions?version=${version}`]}>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><MemoryRouter initialEntries={[`/tasks/task-1/report/gaps_and_contradictions?version=${version}`]}>
       <Routes>
         <Route path="/tasks/:taskId/report/:sectionKey" element={<><TaskReportSectionRoute /><LocationProbe /></>} />
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter></QueryClientProvider>,
   )
 }
 
 describe('ReportSectionReviewView', () => {
   beforeEach(() => {
+    useRegenerationUiStore.setState({ drafts: {} })
+    vi.mocked(createRegenerationPlan).mockReset().mockResolvedValue(plan as never)
+    vi.mocked(approveRegenerationPlan).mockReset().mockResolvedValue({ ...plan, status: 'approved' } as never)
     regenerate.mockReset()
     vi.mocked(createIdempotencyKey).mockClear()
     vi.mocked(useReportVersions).mockReturnValue({ data: [
@@ -105,15 +113,120 @@ describe('ReportSectionReviewView', () => {
     await userEvent.click(screen.getByRole('button', { name: '定向再生成本节' }))
     const dialog = screen.getByRole('dialog', { name: '定向再生成缺口与矛盾' })
     expect(within(dialog).getByText(/创建新报告版本/)).toBeInTheDocument()
-    await userEvent.click(within(dialog).getByRole('button', { name: '准确性' }))
-    await userEvent.type(within(dialog).getByRole('textbox', { name: '本节反馈' }), '补充矛盾来源与处理建议。')
-    await userEvent.click(within(dialog).getByRole('button', { name: '创建新版本' }))
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: '修改重点' }), 'accuracy')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: '再生成反馈' }), '补充矛盾来源与处理建议。')
+    await userEvent.click(within(dialog).getByRole('button', { name: '预览再生成计划' }))
+    await waitFor(() => expect(createRegenerationPlan).toHaveBeenCalledWith('task-1', { base_version: 2, target_kind: 'section', target_key: 'gaps_and_contradictions', feedback: '补充矛盾来源与处理建议。', feedback_category: 'accuracy', idempotency_key: 'section:gaps:uuid-1:preview' }))
+    expect(regenerate).not.toHaveBeenCalled()
+    await userEvent.click(await within(dialog).findByRole('button', { name: '批准再生成计划' }))
+    expect(regenerate).not.toHaveBeenCalled()
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '执行再生成' })).toBeEnabled())
+    await userEvent.click(within(dialog).getByRole('button', { name: '执行再生成' }))
 
     await waitFor(() => expect(regenerate).toHaveBeenCalledWith({
       taskId: 'task-1', sectionKey: 'gaps_and_contradictions',
-      payload: { base_version: 2, feedback: '补充矛盾来源与处理建议。', feedback_category: 'accuracy', idempotency_key: 'section:gaps:uuid-1' },
+      payload: { base_version: 2, feedback: '补充矛盾来源与处理建议。', feedback_category: 'accuracy', idempotency_key: 'section:gaps:uuid-1', approved_regeneration_plan_id: 'plan-1', expected_plan_fingerprint: 'fingerprint-1' },
     }))
     expect(createIdempotencyKey).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/tasks/task-1/report/gaps_and_contradictions?version=3'))
   })
+
+  it('retains unknown section identity across unmount and resumes on its historical base', async () => {
+    useRegenerationUiStore.setState({ drafts: {} })
+    vi.mocked(createRegenerationPlan).mockResolvedValue(plan as never)
+    vi.mocked(approveRegenerationPlan).mockResolvedValue({ ...plan, status: 'approved' } as never)
+    let reject!: (error: Error) => void
+    regenerate.mockReset().mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const view = () => <QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/tasks/task-1/report/gaps_and_contradictions?version=2']}><Routes><Route path="/tasks/:taskId/report/:sectionKey" element={<><TaskReportSectionRoute /><LocationProbe /></>} /></Routes></MemoryRouter></QueryClientProvider>
+    const first = render(view())
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成本节' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Keep the evidence limits.')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '执行再生成' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('button', { name: '执行再生成' }))
+    const original = regenerate.mock.calls[0][0]
+    await userEvent.click(screen.getByRole('button', { name: '关闭并保留反馈' }))
+    first.unmount()
+    await act(async () => reject(new MOError(0, 'NETWORK_ERROR', 'lost')))
+    vi.mocked(useReportVersions).mockReturnValue({ data: [{ version: 3 }, { version: 2 }], isLoading: false, isError: false } as never)
+    regenerate.mockResolvedValue({ artifact: { version: 3 }, snapshot: { version: 3 } })
+    render(view())
+    await userEvent.click(screen.getByRole('button', { name: '继续本次再生成' }))
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Keep the evidence limits.')
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: '核对本次执行结果' }))
+    await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(2))
+    expect(regenerate.mock.calls[1][0]).toEqual(original)
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('?version=3'))
+  })
+
+
+  it('rebases a definitive conflict with both report counters and keeps feedback for explicit fresh approval', async () => {
+    regenerate.mockRejectedValueOnce(new MOError(409, 'VERSION_CONFLICT', 'Changed'))
+    vi.mocked(useReportVersions).mockReturnValue({ data: [{ version: 2 }, { version: 1 }], isLoading: false, isError: false, refetch: async () => ({ data: [{ version: 3 }, { version: 2 }], isError: false }) } as never)
+    renderRoute()
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成本节' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Keep qualification.')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '执行再生成' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('button', { name: '执行再生成' }))
+    await userEvent.click(await screen.findByRole('button', { name: '核对最新版本并保留反馈' }))
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Keep qualification.')
+    expect(regenerate).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await waitFor(() => expect(createRegenerationPlan).toHaveBeenLastCalledWith('task-1', expect.objectContaining({ base_version: 3, target_kind: 'section', target_key: 'gaps_and_contradictions', feedback: 'Keep qualification.' })))
+    expect(useRegenerationUiStore.getState().drafts['task-1:section:gaps_and_contradictions'].baseVersion).toBe(3)
+    expect(regenerate).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not navigate or clear another section draft when a prior section completes after route departure', async () => {
+    let resolve!: (value: unknown) => void
+    regenerate.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
+    const router = createMemoryRouter([{ path: '/tasks/:taskId/report/:sectionKey', element: <><TaskReportSectionRoute /><LocationProbe /></> }, { path: '/basis', element: <p>Basis page</p> }], { initialEntries: ['/tasks/task-1/report/gaps_and_contradictions?version=2'] })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成本节' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'First section input')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '执行再生成' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('button', { name: '执行再生成' }))
+    await userEvent.click(screen.getByRole('button', { name: '关闭并保留反馈' }))
+    await act(async () => { await router.navigate('/basis'); await router.navigate('/tasks/task-1/report/conclusion?version=2') })
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成本节' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Second section input')
+    await act(async () => resolve({ artifact: { version: 3 }, snapshot: { version: 3 } }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/report/conclusion?version=2')
+    expect(screen.getByRole('textbox', { name: '再生成反馈' })).toHaveValue('Second section input')
+    expect(useRegenerationUiStore.getState().drafts['task-1:section:gaps_and_contradictions'].resultKey).toBeTruthy()
+    expect(useRegenerationUiStore.getState().drafts['task-1:section:conclusion'].feedback).toBe('Second section input')
+  })
+  it('does not navigate away from another page when a read-latest request completes late', async () => {
+    let resolve!: (value: unknown) => void
+    const latest = new Promise((done) => { resolve = done })
+    vi.mocked(useReportVersions).mockReturnValue({ data: [{ version: 2 }, { version: 1 }], isLoading: false, isError: false, refetch: () => latest } as never)
+    regenerate.mockRejectedValueOnce(new MOError(409, 'VERSION_CONFLICT', 'Changed'))
+    const router = createMemoryRouter([{ path: '/tasks/:taskId/report/:sectionKey', element: <><TaskReportSectionRoute /><LocationProbe /></> }, { path: '/basis', element: <><p>Basis page</p><LocationProbe /></> }], { initialEntries: ['/tasks/task-1/report/gaps_and_contradictions?version=2'] })
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>)
+    await userEvent.click(screen.getByRole('button', { name: '定向再生成本节' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '再生成反馈' }), 'Keep boundaries')
+    await userEvent.click(screen.getByRole('button', { name: '预览再生成计划' }))
+    await userEvent.click(await screen.findByRole('button', { name: '批准再生成计划' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '执行再生成' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('button', { name: '执行再生成' }))
+    await userEvent.click(await screen.findByRole('button', { name: '核对最新版本并保留反馈' }))
+    await userEvent.click(screen.getByRole('button', { name: '关闭并保留反馈' }))
+    await act(async () => { await router.navigate('/basis') })
+    await act(async () => resolve({ data: [{ version: 3 }], isError: false }))
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/basis$/)
+    expect(screen.getByText('Basis page')).toBeInTheDocument()
+    const draft = useRegenerationUiStore.getState().drafts['task-1:section:gaps_and_contradictions']
+    expect(draft.feedback).toBe('Keep boundaries')
+    expect(draft.baseVersion).toBe(3)
+    expect(draft.reportVersion).toBe(3)
+  })
+
 })

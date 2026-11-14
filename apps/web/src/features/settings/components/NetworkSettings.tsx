@@ -3,7 +3,6 @@ import { AlertTriangle, CheckCircle2, Globe, Loader2, Radar, ShieldCheck, Sparkl
 
 import { MOError } from '@/api/client'
 import {
-  useApplyRecommended,
   useDetectNetwork,
   useNetworkSettings,
   useSaveNetworkSettings,
@@ -83,7 +82,6 @@ export function NetworkSettings() {
   const query = useNetworkSettings()
   const save = useSaveNetworkSettings()
   const detect = useDetectNetwork()
-  const apply = useApplyRecommended()
   const proxyId = useId()
   const rangesId = useId()
   const [draftRanges, setRanges] = useState<string | null>(null)
@@ -96,11 +94,14 @@ export function NetworkSettings() {
   const proxy = draftProxy ?? server?.proxy_url ?? ''
   const ranges = draftRanges ?? server?.fake_ip_ranges ?? ''
 
-  const busy = save.isPending || detect.isPending || apply.isPending
+  const busy = save.isPending || detect.isPending
   const persist = (next: NetworkSettingsInput, okText: string) => {
     setNotice(null)
     save.mutate(next, {
-      onSuccess: () => setNotice({ tone: 'ok', text: okText }),
+      onSuccess: () => {
+        setNotice({ tone: 'ok', text: okText })
+        if (next.fake_ip_ranges !== undefined) setRanges((draft) => draft === next.fake_ip_ranges ? null : draft)
+      },
       onError: (e) => setNotice({ tone: 'error', text: detailOf(e, '保存失败，请稍后重试。') }),
     })
   }
@@ -113,9 +114,10 @@ export function NetworkSettings() {
     detect.mutate(undefined, { onSuccess: setReport, onError: () => setNotice({ tone: 'error', text: '检测没有完成，请确认 MO 服务在运行后重试。' }) })
   }
   const onApply = () => {
+    if (!report || !server) return
     setNotice(null)
-    apply.mutate(undefined, {
-      onSuccess: (data) => { setMode(null); setProxy(null); setReport(data.report); setNotice({ tone: 'ok', text: `已应用推荐配置：${data.recommendation.reason}` }) },
+    save.mutate({ mode: report.recommendation.mode, proxy_url: report.recommendation.proxy_url, trust_fake_ip: report.recommendation.trust_fake_ip, fake_ip_ranges: server.fake_ip_ranges }, {
+      onSuccess: () => { setMode(null); setProxy(null); setNotice({ tone: 'ok', text: '已应用本次建议，自定义网段保持不变。' }) },
       onError: (e) => setNotice({ tone: 'error', text: detailOf(e, '应用失败，请稍后重试。') }),
     })
   }
@@ -124,14 +126,11 @@ export function NetworkSettings() {
   return (
     <section id="settings-network" className="m3-settings-section" aria-labelledby="settings-network-title">
       <h2 id="settings-network-title" className="m3-settings-h2">网络</h2>
-      <p className="m3-settings-lead">MO 访问 GitHub、论文服务和网页时怎么走网络。保存后立即生效，不用重启；这里的设置优先于 .env。</p>
+      <p className="m3-settings-lead">检查服务连接，按需要调整代理。检测本身不会更改设置。</p>
+      {server && <div className="m3-card m3-settings-connection"><span className="m3-lead m3-hue-blue" aria-hidden><Globe /></span><div><p className="m3-settings-row-sub">当前连接方式</p><p className="m3-settings-row-title">{MODES.find((item) => item.value === server.mode)?.label}</p><p className="m3-settings-row-sub">{server.effective_proxy ?? '直连'} · 修改后立即生效</p></div></div>}
 
       <div className="m3-net-actions">
-        <button type="button" className="m3-btn m3-btn--filled" onClick={onApply} disabled={busy}>
-          {apply.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
-          {apply.isPending ? '正在检测并应用…' : '一键应用推荐配置'}
-        </button>
-        <button type="button" className="m3-btn m3-btn--outlined" onClick={onDetect} disabled={busy}>
+        <button type="button" className="m3-btn m3-btn--filled" onClick={onDetect} disabled={busy}>
           {detect.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Radar aria-hidden />}
           {detect.isPending ? '正在检测…' : '检测网络'}
         </button>
@@ -143,8 +142,9 @@ export function NetworkSettings() {
         </p>
       )}
       {report ? <Report report={report} /> : null}
+      {report ? <button type="button" className="m3-btn m3-btn--tonal" onClick={onApply} disabled={busy || !server}><Sparkles aria-hidden />应用本次建议</button> : null}
 
-      <h3 className="m3-settings-h3">连接方式</h3>
+      <details className="m3-settings-disclosure m3-settings-advanced"><summary>高级连接设置<span>代理、信任范围与自定义网段</span></summary>
       <QueryState isLoading={query.isLoading} isError={query.isError} error={query.error} onRetry={() => void query.refetch()} isEmpty={!server} emptyTitle="暂时读不到网络设置" emptyDescription="请确认 MO 服务在运行。">
         <div className="m3-card m3-settings-card">
           <div className="m3-settings-row m3-settings-row--top m3-settings-row--stack">
@@ -204,7 +204,6 @@ export function NetworkSettings() {
               e.preventDefault()
               if (!server) return
               persist({ mode: server.mode, proxy_url: server.proxy_url, trust_fake_ip: server.trust_fake_ip, fake_ip_ranges: ranges }, '已保存自定义 fake-ip 网段，立即生效。')
-              setRanges(null)
             }}
           >
             <div className="m3-field m3-key-field">
@@ -218,13 +217,12 @@ export function NetworkSettings() {
           </form>
         </div>
       </QueryState>
-      <div className="m3-notice m3-notice--info m3-settings-notice" role="note">
-        <Globe aria-hidden />
+      </details>
+      <details className="m3-settings-disclosure m3-settings-help"><summary>配合 Clash 使用</summary>
         <div>
-          <p className="m3-settings-row-title">配合 Clash 使用</p>
           <small>TUN 模式：选「自动」并保持 fake-ip 放行即可。全局 / 规则模式（不开 TUN）：选「自定义代理」，填 Clash 的混合端口（Clash Verge 默认 7897，Clash for Windows 默认 7890）。DeepSeek 和通义等国内服务始终直连。</small>
         </div>
-      </div>
+      </details>
     </section>
   )
 }

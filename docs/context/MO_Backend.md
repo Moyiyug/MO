@@ -8,6 +8,12 @@
 
 2026-11-11 复现实验补充：当前 `/repro` API 与固定任务 `/api/tasks` 分开。来源快照、版本审批、显式执行、日志读取、环境计划修订、历史和资料包的契约集中在 [MO_Repro](MO_Repro.md)。新增迁移为 `0020_repro_checkpoints`，不在 `db.py` 追加 ALTER。该局部校准不代表旧章节全部重新验收。
 
+2026-11-13 S4 接口补充：新增 `0021_repro_requests`，设计修订和带请求 ID 的续接保存持久接受回执；同 ID 同输入重放，同 ID 不同输入409。历史支持全范围查询与稳定游标分页。详情返回类型化允许动作和缺失输入，执行入口仍独立核验。具体请求、响应及兼容边界见 [MO_Repro](MO_Repro.md)。验证使用临时数据库与离线样本，不代表真实模型或大规模性能验收。
+
+2026-11-13 S5 步骤审批补充：`0022_step_approval_scope` 在 `pending_interrupts` 增加可空的不可变审批对象 JSON。GET 只校验并投影已保存对象，不为历史记录补造授权。任务详情的 `blocking` 返回 `interrupt_id`、`approval_scope` 或 `approval_unavailable_reason`；范围含动作、完整仓库/命令或限定额度、后果和指纹。批准必须带同一 `interrupt_id` 与 `approval_fingerprint`，缺失或过期返回409；拒绝兼容旧请求，显式传入旧中断 ID 时同样拒绝。对象需要脱敏、缺失或不可完整展示时不允许批准，不能把修改后的命令当作原批准对象。当前阶段验证进度见 [S4/S5记录](../testing/2026-11-13-frontend-s4-s5.md)。
+
+2026-11-13 S5 计划批准补充：`ApprovePlanRequest.expected_plan_id` 为可选非空字符串，新前端必传当前审阅计划 ID。服务检查该 ID，并在写入批准结果时通过单条条件更新同时核对最新计划 ID 与任务 `WAITING_USER_APPROVAL` 状态；批准计划、任务 `PLAN_APPROVED` 和重规划恢复边界在同一业务事务提交，冲突返回409且不执行。计划图离开 approval gate 与业务库不是跨库事务：冲突时旧 gate 可能已离开，但业务计划不获批准。旧请求省略或传 null 仍保留未绑定语义；该 ID 也不是同 ID 内容或所有任务输入的指纹，不能外推为完整内容版本协议。
+
 后端改动前，智能体 MUST 回答：
 
 ```text
@@ -133,13 +139,13 @@ apps/api/mo_api/
 | GET | `/tasks/{task_id}/plan-generation` | 计划生成状态 `ready \| running \| failed \| idle`，附 origin、开始/结束时间、耗时、错误 |
 | POST | `/tasks/{task_id}/plan-generation` | 幂等：PLANNING/REPLANNING 且无计划、无运行时在后台启动一次；不重新生成已有计划 |
 | POST | `/tasks/{task_id}/clarifications` | 提交澄清答案 |
-| POST | `/tasks/{task_id}/approve-plan` | 批准计划 |
+| POST | `/tasks/{task_id}/approve-plan` | 批准计划；新前端传 expected_plan_id，写入时原子核对最新 ID 与待审批状态，冲突409；不开始执行 |
 | POST | `/tasks/{task_id}/replan` | 触发 ReplanMode |
 | GET | `/tasks/{task_id}/repo-candidates` | 查看候选仓库 |
 | POST | `/tasks/{task_id}/repo-candidates` | 选择候选并写回 `task.repo_urls` |
 | GET | `/tasks/{task_id}/events?since=N` | SSE 节点事件。任务存在性检查使用 function scope，开流前释放数据库连接；连接池耗尽时返回 503 `event_service_busy`，不把内部超时原文返回给浏览器 |
 | POST | `/tasks/{task_id}/execute` | 执行前置检查并启动 ExecuteMode |
-| POST | `/tasks/{task_id}/steps/{step_id}/approve` | 审批执行中断点 |
+| POST | `/tasks/{task_id}/steps/{step_id}/approve` | 审批执行中断点；批准绑定 interrupt_id 与 approval_fingerprint，旧无对象记录只能拒绝或重新规划 |
 | GET | `/tasks/{task_id}/repos` | RepoCard 列表 |
 | GET | `/tasks/{task_id}/evidence` | EvidenceItem 列表 |
 | GET | `/tasks/{task_id}/comparison` | 对比矩阵 |
@@ -161,7 +167,7 @@ apps/api/mo_api/
 | POST | `/tasks/{task_id}/report/sections/{section_key}/regenerate` | 按 section owner 定向再生成；返回新 artifact、snapshot/quality summary 与 feedback ID |
 | POST | `/tasks/{task_id}/report/recovery` | 提交报告恢复决定（approve_retry / choose_bounded_report / request_replan / reject），不启动执行 |
 | POST | `/tasks/{task_id}/report/regeneration-plans` | 按反馈生成重生成计划（章节范围 + 提议预算，见 §6.3 末） |
-| POST | `/tasks/{task_id}/report/regeneration-plans/{plan_id}/approve` | 批准重生成计划并执行 |
+| POST | `/tasks/{task_id}/report/regeneration-plans/{plan_id}/approve` | 批准再生成计划与额度，不执行；后续显式再生成请求绑定计划 ID 和指纹 |
 | POST | `/tasks/{task_id}/report/recheck-quality` | 重新评估质量 |
 | POST | `/tasks/{task_id}/decisions` | 提交用户决定（`decision_service`）；`start_execution` 为真且需要显式执行时，同一请求内带幂等键启动执行 |
 | POST | `/tasks/{task_id}/confirm-report` | 确认报告并推进状态 |
@@ -339,7 +345,8 @@ repo_ingest -> code_understanding -> paper_research -> reproducibility_analysis 
 ### 6.1 M13 durable workflow 当前实现（已完成）
 
 - `execution_leases` 是运行归属真相源；获取/续租使用 SQLite 原子 CAS，只允许当前 owner 或已过期 lease 成功。启动 reconciliation 不抢未过期 owner，而是在 expiry 后延迟重试；heartbeat 丢失会取消旧 runner。
-- `pending_interrupts` 持久化 `reason`, `required_action`, `risk`, `task_id`, `node`, `kind`, `status`, `idempotency_key`, `created_at`, `resolved_at`；状态为 `requested -> waiting_user -> resume_pending -> resolved`。步骤 approve/reject 用 `WHERE status=waiting_user` 条件更新选出唯一赢家，reject 与 task `FAILED` 同事务提交。
+- `pending_interrupts` 持久化 `reason`, `required_action`, `risk`, `task_id`, `node`, `kind`, `status`, `idempotency_key`, `created_at`, `resolved_at` 和可空的 `approval_scope`。对象在等待状态发布前与中断一起保存；状态为 `requested -> waiting_user -> resume_pending -> resolved`。步骤 approve/reject 用 `WHERE status=waiting_user` 条件更新选出唯一赢家，拒绝、后继重规划边界与 task `FAILED` 同事务提交。执行恢复前再核对实际对象，变化时停止并要求重新规划，不执行未审阅的新对象。
+- 旧聊天工具 `execution_manage.resolve_step_approval` 的参数不包含可审阅的完整对象与指纹，因此批准返回 `STEP_APPROVAL_SCOPE_REQUIRED`，引导用户到工作流审阅；不自动替用户填入最新授权身份。拒绝仍兼容。新计划批准之后仍须单独执行，新高风险对象另行审批。
 - 进程内 `_running` / `_pending_interrupt` 仅保留为本地缓存；审批、恢复和重启判断不得依赖它们。
 - 执行中 replan 在当前节点完成后 cooperative pause，写入 durable `replan_gate` interrupt，再进入 `REPLANNING -> WAITING_USER_APPROVAL`；批准新计划显式经过 `PLAN_APPROVED` 后恢复 `EXECUTING`，从 checkpoint 继续且不重跑已完成节点。
 - startup reconciliation 会修复 `REQUESTED` interrupt/缺失 waiting event，以及 replan approval 多次持久化之间留下的 `WAITING_USER_APPROVAL`/`PLAN_APPROVED + RESUME_PENDING` 中间态。
@@ -425,6 +432,12 @@ ReportV3CompatibilityMapper
 - confirm 会按指定 snapshot 重载其精确 artifact 引用并重新运行 deterministic gate。未知 `reader_contract_version`、legacy fallback 和 blocked snapshot 不可确认。没有冻结摘录的历史证据进入 `unresolved_references`，不回填当前正文。
 - generation error summary 在持久化前脱敏并限制为 1000 字符，避免错误处理本身破坏 `needs_review` durable 状态。
 - M16 已接入 ResearchArtifacts、版本/质量/定向再生成 UI；继续复用既有 API，不创建第二套前端状态。
+
+#### S5 T14 产物再生成计划的独立版本绑定
+
+- 前端产物入口依次调用创建计划、批准计划、产物再生成；预览与批准均不执行模型。计划创建的 `base_version` 是报告快照版本，产物目标另传 `artifact_base_version`，响应保留 `base_snapshot_version` 与 `base_artifact_version`。执行请求的 `base_version` 仍是产物版本，两者不能因数字恰好相同而混用。
+- 产物计划记录明确的 owner 与重建产物，并按实际全报告渲染范围列出八个改写章节及服务端预算。执行核对目标、两个基础版本、反馈与分类、计划指纹、owner 和影响范围。带入缺少产物版本绑定的旧产物计划会被拒绝，需重新预览和批准；其余目标类型保持原有可选字段兼容。
+- 成功的幂等重放先复用原结果，再考虑最新版本与新领取；因此响应丢失后，用户使用原 key 和原正文核对不会因版本已推进而创建另一版。批准请求重放不能把已领取或完成计划重置为 approved。原有额度、未知费用确认和历史不可变规则继续有效。T15章节入口同样先复用成功回执，再检查最新版本；首次执行核对章节、反馈/分类、基础版本与批准计划的完整范围。V2完成回执仍核对原基础快照和原批准身份，缺失或更换身份会被拒绝；只读重放不领取新额度、不调用生成器。旧非产物计划仅兼容新增可选artifact_base_version字段缺省时的原始payload hash，不放宽其他字段绑定。
 
 ### 6.4 读者报告工作流与精确证据索引
 

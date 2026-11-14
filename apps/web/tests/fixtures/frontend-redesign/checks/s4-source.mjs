@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import { installReproFlows } from '../reproFlows.mjs'
+
+export default async function source(page, { output }) {
+  const state = page.__frontendAcceptance
+  const fixture = await installReproFlows(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${state.baseURL}/repro`)
+  const sourceField = page.getByRole('textbox', { name: '仓库地址', exact: true })
+  await sourceField.waitFor()
+  await sourceField.fill('https://github.com/fixture/source-a')
+  assert.equal(state.writes.length, 0)
+  await page.getByRole('button', { name: '预览来源', exact: true }).click()
+  const confirm = page.getByRole('button', { name: '确认此来源', exact: true })
+  await confirm.waitFor()
+  await confirm.click()
+  await page.getByRole('button', { name: '返回确认文件', exact: true }).click()
+  await page.getByRole('button', { name: '修改来源', exact: true }).click()
+  await sourceField.fill('https://github.com/fixture/source-b')
+  assert.equal(await page.getByTestId('repro-start').isVisible().catch(() => false), false)
+  assert.equal(await confirm.isVisible().catch(() => false), false)
+  await page.getByRole('button', { name: '预览来源', exact: true }).click()
+  await confirm.waitFor()
+  await confirm.click()
+  const notes = page.locator('#repro-notes')
+  await notes.fill('仅验证固定输入，不下载数据。保留目标草稿。')
+  await page.screenshot({ path: `${output}/s4-source-confirmed-390.png`, scale: 'css', animations: 'disabled' })
+  await page.getByTestId('repro-start').click()
+  await page.getByTestId('repro-workbench').waitFor()
+  const imports = state.writes.filter(item => item.path.endsWith('/sources/import'))
+  const creates = state.writes.filter(item => item.path === '/repro/runs')
+  assert.equal(imports.length, 1)
+  assert.equal(imports[0].body.preview_id, 'fixture-preview-2')
+  assert.equal(imports[0].body.manifest_hash, 'fixture-manifest-2')
+  assert.equal(creates.length, 1)
+  assert.equal(creates[0].body.notes, '仅验证固定输入，不下载数据。保留目标草稿。')
+  assert.ok(!Object.hasOwn(creates[0].body, 'repo_url'))
+  assert.equal(fixture.runs['s4-created-1'].status, 'awaiting_approval')
+  assert.equal(state.writes.some(item => item.path.endsWith('/execute') || item.path.endsWith('/plan/approve')), false)
+  return { sourceChangeInvalidatedPreview: true, exactReviewedImport: true, explicitCreationOnly: true, createdAwaitingApproval: true }
+}

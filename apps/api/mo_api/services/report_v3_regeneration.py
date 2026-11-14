@@ -257,14 +257,14 @@ class ResearchReportRegenerationService:
         self._guard_regeneration_entry(
             task_id, request.feedback, target_kind="section"
         )
-        self._reject_if_closure_exceeds_approval(
-            task_id, request, target_section=section_key
-        )
         reused = self._reuse_feedback(task_id, "section", section_key, request)
         if reused is not None:
             return self._result_for_feedback(
                 task_id, artifact_type, reused, request.idempotency_key
             )
+        self._reject_if_closure_exceeds_approval(
+            task_id, request, target_section=section_key
+        )
         snapshot_repo = ReportSnapshotRepository(self.session)
         base_snapshot = snapshot_repo.get_version(task_id, request.base_version)
         latest_snapshot = snapshot_repo.get_latest(task_id)
@@ -324,7 +324,9 @@ class ResearchReportRegenerationService:
                 "VERSION_CONFLICT",
                 "section owner artifact no longer matches the base report",
             )
-        self._claim_approved_plan(task_id, base_snapshot, request)
+        self._claim_approved_plan(
+            task_id, base_snapshot, request, target_kind="section", target_key=section_key
+        )
         from .report_support_dependencies import (
             CLOSURE_CATEGORIES,
             assemble_regenerated_sections,
@@ -637,6 +639,11 @@ class ResearchReportRegenerationService:
             return
         from .report_regeneration_plan import ReportRegenerationPlanService
 
+        if target_kind == "section":
+            if request.base_version != snapshot.version:
+                raise ReportV3Error("VERSION_CONFLICT", "section base version differs from report")
+            self._validate_section_approval(task_id, target_key, request)
+
         if target_kind == "artifact":
             from ..models.report_regeneration import RegenerationPlan, RegenerationPlanCreate
             from ..storage.tables import ReportRegenerationPlanTable
@@ -668,6 +675,37 @@ class ResearchReportRegenerationService:
             base_version=snapshot.version,
         )
 
+    def _validate_section_approval(self, task_id, section_key, request):
+        """Check the immutable preview input and full section closure without claiming a grant."""
+        from ..models.report_regeneration import RegenerationPlan, RegenerationPlanCreate
+        from ..storage.tables import ReportRegenerationPlanTable
+        from .report_regeneration_plan import preview_payload_matches
+        from .report_support_dependencies import plan_targeted_regeneration
+
+        row = self.session.get(ReportRegenerationPlanTable, request.approved_regeneration_plan_id)
+        if row is None or row.task_id != task_id:
+            raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "approved section plan not found")
+        approved = RegenerationPlan.model_validate(row.plan)
+        expected = RegenerationPlanCreate(
+            base_version=request.base_version, target_kind="section", target_key=section_key,
+            feedback=request.feedback, feedback_category=request.feedback_category,
+            idempotency_key=approved.feedback_id,
+        )
+        closure = plan_targeted_regeneration(
+            target_section=section_key, feedback_category=request.feedback_category,
+            changed_support_ids=approved.changed_support_ids,
+            comparison_support_ids=approved.changed_support_ids,
+        )
+        if (approved.target_kind != "section" or approved.target_key != section_key
+                or approved.base_snapshot_version != request.base_version
+                or approved.fingerprint != request.expected_plan_fingerprint
+                or not preview_payload_matches(row.payload_hash, expected)
+                or any(tuple(getattr(approved, field)) != tuple(closure[field]) for field in (
+                    "rewrite_sections", "revalidate_sections", "reuse_sections", "artifact_types_to_rebuild"))
+                or approved.owner_artifact_type != closure["owner_artifact_type"]):
+            raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "section request differs from approved plan")
+        return approved
+
     def _reuse_feedback(
         self,
         task_id: str,
@@ -694,6 +732,20 @@ class ResearchReportRegenerationService:
             raise ReportV3Error(
                 "GENERATION_NEEDS_REVIEW", "prior generation did not complete"
             )
+        if target_kind == "section":
+            original = ReportSnapshotRepository(self.session).get_version(task_id, existing.base_version)
+            if original is None:
+                raise ReportV3Error("GENERATION_NEEDS_REVIEW", "original report snapshot is missing")
+            approval_required = original.reader_contract_version == "reader-support-v2"
+            if approval_required or request.approved_regeneration_plan_id or request.expected_plan_fingerprint:
+                if not request.approved_regeneration_plan_id or not request.expected_plan_fingerprint:
+                    raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "original section approval is required")
+                approved = self._validate_section_approval(task_id, target_key, request)
+                if (approved.status not in {"claimed", "completed"}
+                        or approved.claimed_idempotency_key != request.idempotency_key):
+                    raise ReportV3Error("REGENERATION_APPROVAL_REQUIRED", "section receipt belongs to another approval")
+            # Successful replay only reads the original immutable result; no plan
+            # claim or grant activation is allowed even when latest versions advanced.
         snapshot = ReportSnapshotRepository(self.session).get_version(
             task_id, existing.applied_snapshot_version
         )

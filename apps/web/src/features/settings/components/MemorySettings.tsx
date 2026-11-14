@@ -44,6 +44,7 @@ function errText(e: unknown): string {
 export function MemorySettings() {
   const [scope, setScope] = useState<MemoryScope | 'all'>('all')
   const [q, setQ] = useState('')
+  const [visibleCount, setVisibleCount] = useState(24)
   const [draft, setDraft] = useState('')
   const [draftKind, setDraftKind] = useState<MemoryKind>('preference')
   const [notice, setNotice] = useState<{ text: string; undoId?: string } | null>(null)
@@ -68,14 +69,16 @@ export function MemorySettings() {
   }
 
   const del = async (id: string) => {
-    await remove.mutateAsync(id)
-    setNotice({ text: '已删除一条记忆。', undoId: id })
+    try {
+      await remove.mutateAsync(id)
+      setNotice({ text: '已删除一条记忆。', undoId: id })
+    } catch (error) { setNotice({ text: errText(error) }) }
   }
 
   return (
     <section id="settings-memory" className="m3-settings-section m3-mem" aria-labelledby="settings-memory-title">
       <h2 id="settings-memory-title" className="m3-settings-h2">记忆</h2>
-      <p className="m3-settings-lead">MO 会记住你的偏好和项目事实，在之后的对话里用上。你可以随时查看、修改或删除；密钥和密码永远不会被记住。</p>
+      <p className="m3-settings-lead">管理后续对话会用到的偏好与项目事实。</p>
 
       <div className="m3-card m3-settings-card">
         <div className="m3-settings-row">
@@ -118,7 +121,7 @@ export function MemorySettings() {
         <div className="m3-notice m3-notice--info m3-mem-notice" role="status">
           <span>{notice.text}</span>
           {notice.undoId ? (
-            <button type="button" className="m3-btn" onClick={() => { void restore.mutate(notice.undoId!); setNotice(null) }}><Undo2 aria-hidden />撤销</button>
+            <button type="button" className="m3-btn" disabled={restore.isPending} onClick={() => restore.mutate(notice.undoId!, { onSuccess: () => setNotice({ text: '已恢复记忆。' }), onError: (error) => setNotice({ text: errText(error), undoId: notice.undoId }) })}><Undo2 aria-hidden />撤销</button>
           ) : null}
         </div>
       ) : null}
@@ -127,24 +130,25 @@ export function MemorySettings() {
         <div className="m3-mem-tabs" role="tablist" aria-label="记忆范围">
           {SCOPE_TABS.map((t) => (
             <button key={t.value} type="button" role="tab" aria-selected={scope === t.value}
-              className="m3-chip" onClick={() => setScope(t.value)}>{t.label}</button>
+              className="m3-chip" onClick={() => { setScope(t.value); setVisibleCount(24) }}>{t.label}</button>
           ))}
         </div>
         <div className="m3-mem-search">
           <Search aria-hidden />
           <label htmlFor={searchId} className="sr-only">搜索记忆</label>
-          <input id={searchId} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索记忆" />
+          <input id={searchId} type="search" value={q} onChange={(e) => { setQ(e.target.value); setVisibleCount(24) }} placeholder="搜索记忆" />
         </div>
       </div>
 
       {query.isLoading ? <p className="m3-settings-row-sub">加载中…</p> : null}
-      {query.isError ? <p className="m3-settings-row-sub">记忆加载失败。</p> : null}
-      {!query.isLoading && !items.length ? (
+      {query.isError ? <p className="m3-settings-row-sub" role="alert">记忆加载失败。<button type="button" className="m3-btn m3-btn--text" onClick={() => void query.refetch()}>重试</button></p> : null}
+      {!query.isLoading && !query.isError && !items.length ? (
         <div className="m3-card m3-settings-card m3-mem-empty"><p className="m3-settings-row-sub">{q ? '没有匹配的记忆。' : '还没有记忆。和 MO 聊聊你的偏好，或在上面手动添加。'}</p></div>
       ) : null}
       <ul className="m3-mem-list" aria-label="记忆列表">
-        {items.map((m) => <MemoryRow key={m.id} item={m} onDelete={() => void del(m.id)} onError={(t) => setNotice({ text: t })} />)}
+        {items.slice(0, visibleCount).map((m) => <MemoryRow key={m.id} item={m} onDelete={() => void del(m.id)} onError={(t) => setNotice({ text: t })} />)}
       </ul>
+      {items.length > visibleCount ? <button type="button" className="m3-btn m3-btn--outlined" onClick={() => setVisibleCount((count) => count + 24)}>显示更多记忆（剩余 {items.length - visibleCount} 条）</button> : null}
     </section>
   )
 }
@@ -166,7 +170,7 @@ function MemoryRow({ item, onDelete, onError }: { item: MemoryItem; onDelete: ()
       <div className="min-w-0 flex-1">
         {editing ? (
           <input aria-label="编辑记忆" className="m3-mem-edit" value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} autoFocus
-            onKeyDown={(e) => { if (e.key === 'Enter') void save(); if (e.key === 'Escape') setEditing(false) }} />
+            onKeyDown={(e) => { if (e.nativeEvent.isComposing || e.keyCode === 229) return; if (e.key === 'Enter') void save(); if (e.key === 'Escape') setEditing(false) }} />
         ) : (
           <p className="m3-mem-content">{item.content}</p>
         )}

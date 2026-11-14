@@ -78,7 +78,7 @@ POST /api/tasks（PLANNING）
 | `agents/` | `runtime.py`（AgentTurnRuntime）、`skills/catalog.py`（7 个 skill）、`tools/domain_tools.py`（28 个工具）+ `registry.py` + `result_budget.py`、`policy.py`（审批判定）、`guards.py`（每轮 6 次有效调用预算、重复/失误防护） |
 | `workflows/` | 计划图 `graph.py`、执行图 `execute_graph.py`、节点在 `nodes/` |
 | `adapters/` | `model_gateway/`、`repo_discovery/`、`repo_ingest/`（worker 子进程）、`embeddings/`、`paper_research/`（PaperQA、gpt-researcher、research worker）、`paper_sources/`、`sandbox/` |
-| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、`repro_memory_tables.py`、各 repository、`alembic/versions/0001…0020`、`migrate.py` |
+| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、`repro_memory_tables.py`、各 repository、`alembic/versions/0001…0022`、`migrate.py` |
 | `repro/` | 来源 `sources`、环境 `planner/probe/profiles/environment`、目标 `contracts`、执行 `service/tools/lifecycle`、证据 `verification/compare`、历史 `persistence`、资料包 `bundle` |
 | `models/` | Pydantic API / 领域模型与枚举 |
 | `prompts/` | 模型提示词文件 |
@@ -97,7 +97,9 @@ POST /api/tasks（PLANNING）
 | 仓库摄取 / 论文 / 机制 | `repo_ingest_records`、`paper_records`、`paper_cards`、`paper_scout_results`、`mechanism_explainers` |
 | Agent | `conversations`、`conversation_messages`、`conversation_events`、`agent_turns`、`agent_tool_calls`、`agent_approvals` |
 | 笔记本 | `notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`（含 `revision`）、`learning_preferences`、`notebook_concept_mastery`、`notebook_learning_sessions`（含 `preference_snapshot`）、`notebook_learning_events` |
-| 本地复现实验 | `repro_projects`、`repro_runs`、`repro_steps`、`repro_artifacts`、`repro_checkpoints`（公开快照、追加报告与执行权） |
+| 本地复现实验 | `repro_projects`、`repro_runs`、`repro_steps`、`repro_artifacts`、`repro_checkpoints`（公开快照、追加报告与执行权）、`repro_requests`（请求输入指纹与接受关联） |
+
+`pending_interrupts.approval_scope`（`0022_step_approval_scope`）保存步骤审批时的完整公开对象与指纹。GET 不生成对象，批准绑定中断与指纹，恢复执行重新核对实际对象。历史缺失、不可安全展示或对象变化时不能直接批准新动作；完整契约与旧聊天工具的引导行为见 [后端上下文](MO_Backend.md)。
 
 常规运行时文件在 `runtime/` 下，不入库；内核工作区由 `MO_KERNEL_WORKSPACE_ROOT` 决定，Windows 可使用用户目录回退，详见 [MO_Repro](MO_Repro.md)：
 
