@@ -270,3 +270,11 @@ S3 学习：引导学习显示当前目标、步骤、反馈和合法下一步�
 交互参考实际浏览的 [P3R 官网](https://p3re.jp/)首页栏目导航与 Features 栏目的图形化章节组织。新增 `WelcomeChapterNav`：右上角展开六个章节入口，当前章节编号随滚动更新，点击原生锚点直达，支持 Escape 与点击外部收起。保持自由滚动，不强制逐屏翻页；没有使用参考站的角色、图像或代码。原有 Agent/研究任务入口及业务流程不变，无新增依赖，对应欢迎入口展示优化，不改变 R-001 至 R-004。
 
 验证：上述两个欢迎页测试文件共8项与 `npm.cmd run build` 通过，构建仍有既有分包大小提示；`node output/welcome-editorial-check.cjs` 在四种 Windows 桌面尺寸检查24个布局通过。`node output/welcome-poster-check.cjs` 验证目录展开、章节选择与编号更新、转场移出、Escape 焦点恢复、点击外部关闭、减少动态效果及结尾入口跳转通过，无页面运行异常。记录为 `output/welcome-poster-check.json`，目录/转场截图为 `output/welcome-poster-menu.png`、`output/welcome-poster-transition.png`。未运行全站回归、手机窄屏、后端或真实模型验收。
+
+### 欢迎页整屏翻页（2026-11-14，当前交互）
+
+按用户进一步确认，欢迎页由自由滚动调整为固定舞台上的六屏切换，右侧不再出现滚动条。`useWelcomePaging`管理展示页码、进退方向和短暂的转场状态；滚轮累计触发一次翻页后，连续惯性事件不继续跨页，首尾停止而不循环。保留探索目录直达，并提供上下翻页按钮、方向键、PageUp/PageDown、Home/End 与空格操作。非当前屏幕保留DOM但设为inert及aria-hidden，避免键盘跳到不可见入口。离开欢迎页后其他页面正常滚动。
+
+`welcome-paging.css`协调整屏构图的进退：上一屏文字抽离、主视觉缩放旋转，下一屏以斜向裁切展开真实内容，标题、插图与章节大字分别错峰位移，反向翻页反向衔接。删除上一版独立色块 `WelcomeSceneCut`，清除会在切换结束后重播的旧文字遮罩动画；减少动态效果时立即切屏。只改变欢迎页展示交互，既有任务/Agent入口与R-001至R-004业务流程不变，没有新增依赖或素材。
+
+验证：`npx.cmd --no-install vitest run src/features/welcome/WelcomeChapters.test.tsx src/features/welcome/WelcomeSceneBoundary.test.tsx --maxWorkers=2`共8项通过；`npm.cmd run build`通过（既有分包大小提示保留）。`node output/welcome-paging-check.cjs`在1920×1080、1440×900、1280×680检查六屏共18个布局，并检查正反向转场、连续滚轮不跨多页、目录、键盘、首尾边界、标题在转场后正常显示、减少动态效果、结尾入口及离开页面后滚动恢复，无页面运行异常。截图及记录位于`output/playwright/welcome-paging/`。本轮不运行全站、手机窄屏、后端或真实模型验收。

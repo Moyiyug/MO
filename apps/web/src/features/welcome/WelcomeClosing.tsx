@@ -7,11 +7,12 @@ import { routePaths } from '@/app/routePaths'
 import { useMotionSafe } from '@/components/common/visual/useMotionSafe'
 import closingSculpture from '@/assets/welcome/closing-sculpture.png'
 import './welcome-closing.css'
-import { WelcomeSceneCut } from './WelcomeSceneCut'
+import { welcomeScreenProps, type WelcomePageState } from './useWelcomePaging'
 
-export function WelcomeClosing() {
+export function WelcomeClosing({ page }: { page?: WelcomePageState }) {
   const section = useRef<HTMLElement>(null)
-  const visible = useInView(section, { amount: 0.25 })
+  const inView = useInView(section, { amount: 0.25 })
+  const visible = page ? page.active === 5 || page.previous === 5 : inView
   const { prefersReducedMotion } = useMotionSafe()
   const x = useMotionValue(0)
   const y = useMotionValue(0)
@@ -30,9 +31,9 @@ export function WelcomeClosing() {
   }
 
   return <section ref={section} id="welcome-ending" className="mo-welcome-final mo-grain wc-scene"
+    {...welcomeScreenProps(page, 5)}
     aria-labelledby="welcome-final-title" data-visible={visible} data-reduced={!!prefersReducedMotion}
     onPointerMove={move} onPointerLeave={() => { x.set(0); y.set(0) }}>
-    <WelcomeSceneCut index="05" word="YOUR NEXT" />
     <div className="wc-aurora" aria-hidden="true" />
     <div className="mo-welcome-final-art" aria-hidden="true">
       <div className="wc-art-enter">

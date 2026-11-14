@@ -90,17 +90,17 @@ describe('WelcomeSceneBoundary', () => {
     expect(screen.queryByText(/synthetic WebGL failure/i)).not.toBeInTheDocument()
   })
 
-  it('renders four semantic chapters independently of the scene', () => {
+  it('keeps all chapter content mounted but only exposes the current screen', () => {
     const PendingScene = lazy(
       () => new Promise<{ default: ComponentType }>(() => undefined),
     )
 
     renderWelcome(PendingScene)
 
-    expect(screen.getByRole('heading', { name: '定义问题' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '追溯证据' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '受控执行' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '版本化结论' })).toBeInTheDocument()
+    for (const name of ['定义问题', '追溯证据', '受控执行', '版本化结论']) {
+      expect(screen.getByText(name, { selector: 'h2' }).closest('section')).toHaveAttribute('inert')
+      expect(screen.queryByRole('heading', { name })).not.toBeInTheDocument()
+    }
   })
 
   it('in static-only mode skips a custom scene but still shows the static blueprint layer', async () => {
