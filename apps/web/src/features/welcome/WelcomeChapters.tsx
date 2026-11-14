@@ -2,6 +2,7 @@ import { useRef, type RefObject } from 'react'
 import { useInView } from 'motion/react'
 import { WelcomeClosing } from './WelcomeClosing'
 import { WelcomeFilmArt } from './WelcomeFilmArt'
+import { WelcomeSceneCut } from './WelcomeSceneCut'
 import type { WelcomeChapterIndex } from './useWelcomeProgress'
 
 interface WelcomeChaptersProps {
@@ -17,8 +18,10 @@ const chapters = [
 
 function Chapter({ chapter, index, active }: { chapter: typeof chapters[number]; index: number; active: boolean }) {
   const ref = useRef<HTMLElement>(null)
-  const visible = useInView(ref, { amount: .3 })
-  return <section ref={ref} className={`film-chapter film-chapter-${chapter.id}`} data-welcome-chapter={chapter.id} data-visible={visible} data-active={active} aria-current={active ? 'step' : undefined} aria-labelledby={`welcome-${chapter.id}-title`}>
+  const visible = useInView(ref, { amount: .5 })
+  return <section ref={ref} id={`welcome-scene-${chapter.id}`} className={`film-chapter film-chapter-${chapter.id}`} data-welcome-chapter={chapter.id} data-visible={visible} data-active={active} aria-current={active ? 'step' : undefined} aria-labelledby={`welcome-${chapter.id}-title`}>
+    <WelcomeSceneCut index={chapter.index} word={chapter.word} />
+    <span className="poster-chapter-number" aria-hidden="true">{chapter.index}</span>
     <div className="film-chapter-watermark" aria-hidden="true">{chapter.word}</div>
     <div className="film-chapter-copy">
       <div className="film-chapter-kicker"><span>{chapter.index}</span><h2 id={`welcome-${chapter.id}-title`}>{chapter.title}</h2></div>

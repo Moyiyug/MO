@@ -7,6 +7,7 @@ import { routePaths } from '@/app/routePaths'
 import { useMotionSafe } from '@/components/common/visual/useMotionSafe'
 import closingSculpture from '@/assets/welcome/closing-sculpture.png'
 import './welcome-closing.css'
+import { WelcomeSceneCut } from './WelcomeSceneCut'
 
 export function WelcomeClosing() {
   const section = useRef<HTMLElement>(null)
@@ -28,9 +29,10 @@ export function WelcomeClosing() {
     y.set(((event.clientY - bounds.top) / bounds.height - 0.5) * 2)
   }
 
-  return <section ref={section} className="mo-welcome-final mo-grain wc-scene"
+  return <section ref={section} id="welcome-ending" className="mo-welcome-final mo-grain wc-scene"
     aria-labelledby="welcome-final-title" data-visible={visible} data-reduced={!!prefersReducedMotion}
     onPointerMove={move} onPointerLeave={() => { x.set(0); y.set(0) }}>
+    <WelcomeSceneCut index="05" word="YOUR NEXT" />
     <div className="wc-aurora" aria-hidden="true" />
     <div className="mo-welcome-final-art" aria-hidden="true">
       <div className="wc-art-enter">

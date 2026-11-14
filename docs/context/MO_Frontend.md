@@ -262,3 +262,11 @@ S3 学习：引导学习显示当前目标、步骤、反馈和合法下一步�
 设计参考：鹰角[《终末地》官方宣传视觉](https://endfield.hypergryph.com/)的非对称构图与精细标注；[Pentagram Re-Source](https://www.pentagram.com/work/re-source)的字体尺度；[BUCK / IBM Design Language](https://buck.co/work/ibm-design-language)的图形秩序与动效节奏；[PORTO ROCHA / Gemini](https://portorocha.com/Gemini)的产品表达。仅参考设计原则，未复制角色、标志或素材。新图 `apps/web/src/assets/welcome/film-gateway.png`由内置图像工具生成（约1.34MB），提示词主题为象牙白连续折纸拱门、悬浮钴蓝球、薄荷玻璃片与浅紫轨道，三分之四视角、透明背景、无文字；其余复用项目原有原创素材。
 
 验证：`npx.cmd --no-install vitest run src/features/welcome/WelcomeChapters.test.tsx src/features/welcome/WelcomeSceneBoundary.test.tsx --maxWorkers=2`，8项通过；`npm.cmd run build`通过，保留既有分包大小提示。浏览器在1920×1080、1440×900、1280×680、1024×650逐屏检查6个画面，共24个布局，另验证章节锚点、减少动态效果及笔记本入口跳转；记录 `output/welcome-editorial-check.json`，截图 `output/welcome-editorial-<width>-<0..5>.png`。原“整页无位图”断言已按新的原创美术设计改为“兜底场景无位图，装饰图片不进入无障碍内容”。未做手机窄屏、后端或真实模型测试。
+
+### 欢迎页海报构图与章节导航（2026-11-14）
+
+进一步加强首屏的斜切钴蓝色面、错位大字、硬边按钮、立体纸雕与底部流动字带；章节使用大幅轮廓字、编号及强调色标题。新增 `welcome-poster.css` 限定在欢迎页覆盖展示样式。`WelcomeSceneCut` 在章节进入视口时播放约一秒的斜切色块转场，文字与插图错峰出现；转场不接收鼠标事件，结束后完全移出阅读区，减少动态效果时关闭。
+
+交互参考实际浏览的 [P3R 官网](https://p3re.jp/)首页栏目导航与 Features 栏目的图形化章节组织。新增 `WelcomeChapterNav`：右上角展开六个章节入口，当前章节编号随滚动更新，点击原生锚点直达，支持 Escape 与点击外部收起。保持自由滚动，不强制逐屏翻页；没有使用参考站的角色、图像或代码。原有 Agent/研究任务入口及业务流程不变，无新增依赖，对应欢迎入口展示优化，不改变 R-001 至 R-004。
+
+验证：上述两个欢迎页测试文件共8项与 `npm.cmd run build` 通过，构建仍有既有分包大小提示；`node output/welcome-editorial-check.cjs` 在四种 Windows 桌面尺寸检查24个布局通过。`node output/welcome-poster-check.cjs` 验证目录展开、章节选择与编号更新、转场移出、Escape 焦点恢复、点击外部关闭、减少动态效果及结尾入口跳转通过，无页面运行异常。记录为 `output/welcome-poster-check.json`，目录/转场截图为 `output/welcome-poster-menu.png`、`output/welcome-poster-transition.png`。未运行全站回归、手机窄屏、后端或真实模型验收。
