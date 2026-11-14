@@ -20,6 +20,34 @@ PROPOSAL_EXPERIMENT_GUIDANCE = (
     "通过 experiment_design 提交已知条件，未知项保留待确认。"
 )
 
+_RESULT_DISCUSSION_MARKER = "本轮只讨论已有结果。"
+_PLAN_DISCUSSION_MARKER = "本轮先讨论方案，不修改提案。"
+_RESULT_DISCUSSION_RUNS = re.compile(r"运行 ID[:：]\s*([a-f0-9]{12}(?:、[a-f0-9]{12})?)")
+_RESULT_DISCUSSION_POINT = re.compile(r"数据点 x[:：]\s*([0-9]{1,8})")
+
+
+def result_discussion_runs(message: str) -> set[str] | None:
+    """No marker means ordinary chat. A marked turn can name up to two existing runs."""
+    lines = message.strip().splitlines()
+    if not lines or lines[0] != _RESULT_DISCUSSION_MARKER:
+        return None
+    matches = _RESULT_DISCUSSION_RUNS.fullmatch(lines[1].strip()) if len(lines) > 1 else None
+    return set(matches[1].split("、")) if matches else set()
+
+
+def plan_discussion_only(message: str) -> bool:
+    return message.strip().split("\n", 1)[0].strip() == _PLAN_DISCUSSION_MARKER
+
+
+def research_discussion_read_only(message: str) -> bool:
+    return plan_discussion_only(message) or result_discussion_runs(message) is not None
+
+
+def result_discussion_point(message: str) -> int | None:
+    lines = message.strip().splitlines()
+    matches = _RESULT_DISCUSSION_POINT.fullmatch(lines[2].strip()) if len(lines) >= 3 else None
+    return int(matches[1]) if matches else None
+
 _SOURCE_LOOKUP = re.compile(
     r"哪个文件|文件路径|源代码(?:位置|在哪)|哪里(?:实现|定义)|列出[^。？！\n]{0,24}(?:定义|出处)|"
     r"\b(?:file path|(?:what|which) (?:file|function|line)|where (?:in the code|"

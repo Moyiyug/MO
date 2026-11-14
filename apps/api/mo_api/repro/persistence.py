@@ -180,7 +180,7 @@ def write(session: Session, run) -> None:
 
 
 def transition(run_id: str, current: str, target: str, plan_hash: str | None, *, owner: str | None = None,
-               boundary: str | None = None) -> bool:
+               boundary: str | None = None, research_plan: dict | None = None) -> bool:
     """Atomically claim a run across independent service processes."""
     with Session(db.get_engine()) as session:
         changed = session.execute(
@@ -194,6 +194,12 @@ def transition(run_id: str, current: str, target: str, plan_hash: str | None, *,
         ).rowcount
         if changed != 1:
             return False
+        if research_plan is not None:
+            from .research_execution import reserve_attempt
+            from .service import ReproError
+
+            if not reserve_attempt(session, research_plan, run_id):
+                raise ReproError("RESEARCH_BUDGET_EXHAUSTED", "当前研究已归档或已用完实验次数与时长预算。")
         checkpoint = session.get(ReproCheckpointTable, run_id)
         row = session.get(ReproRunTable, run_id)
         assert checkpoint is not None and row is not None
@@ -426,6 +432,18 @@ def get(run_id: str) -> HistoricalRun | None:
     with Session(db.get_engine()) as session:
         row = session.exec(_query().where(ReproRunTable.id == run_id)).first()
         return _historical(session, *row) if row else None
+
+
+def research_runs(cid: str) -> dict[str, list[HistoricalRun]]:
+    with Session(db.get_engine()) as session:
+        rows = session.exec(_query().options(defer(ReproCheckpointTable.reports))
+                            .where(ReproProjectTable.notebook_id == cid)
+                            .where(ReproCheckpointTable.snapshot['plan']['research_study']['experiment_id'].as_string().is_not(None))
+                            .order_by(ReproRunTable.attempt)).all()
+        result: dict[str, list[HistoricalRun]] = {}
+        for run, project, checkpoint in rows:
+            result.setdefault(project.id, []).append(_historical(session, run, project, checkpoint, summary_only=True))
+        return result
 
 
 def list_runs(limit: int | None = None) -> list[dict]:

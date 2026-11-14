@@ -138,3 +138,14 @@ class ReproRequestTable(SQLModel, table=True):
     request_id: str = Field(primary_key=True)
     input_hash: str
     receipt: dict = Field(sa_column=Column(JSON, nullable=False))
+
+
+class ResearchExperimentTable(SQLModel, table=True):
+    __tablename__ = "research_experiments"
+
+    id: str = Field(primary_key=True)
+    conversation_id: str = Field(foreign_key="conversations.id", index=True)
+    request_hash: str
+    revision: int = 1
+    versions: list = Field(sa_column=Column(JSON, nullable=False))
+    created_at: datetime = _ts()

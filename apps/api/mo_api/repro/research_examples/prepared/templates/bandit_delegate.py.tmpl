@@ -1,0 +1,13 @@
+"""Prepared comparison harness. Uses only observed actions and their feedback."""
+
+from policies import {method}
+
+
+DOMAIN = "{domain}"
+METHOD_ID = "{method}"
+PARAMETERS = {{
+{parameters}}}
+
+
+def candidate(arm_count: int, seed: int):
+    return {method}({{"epsilon": {epsilon}}}, arm_count, seed)

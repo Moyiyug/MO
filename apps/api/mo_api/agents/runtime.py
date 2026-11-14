@@ -28,6 +28,10 @@ from ..services.experiment_expression import (
     SHORT_ANSWER_TARGET,
     experiment_answer_tail,
     experiment_needs_reasoning,
+    plan_discussion_only,
+    research_discussion_read_only,
+    result_discussion_point,
+    result_discussion_runs,
 )
 from .guards import TurnToolGuard
 from .tools.result_budget import tool_context_content
@@ -99,7 +103,7 @@ _CODE_TOKEN = re.compile(
 )
 
 
-_FORCED_ONLY_SKILLS = frozenset({"guided-tutor", "proposal-mentor"})
+_FORCED_ONLY_SKILLS = frozenset({"guided-tutor", "proposal-mentor", "research-discussion"})
 
 # Deterministic routing for intents the LLM router gets wrong. A chapter rewrite asked
 # in plain words went to task-workflow, which cannot regenerate: the model kept calling
@@ -795,8 +799,11 @@ class AgentTurnRuntime:
             return self._fail(turn_id, "PREFERENCE_SNAPSHOT_UNSUPPORTED")
         self._runtime_notes = []
         self._budget_note = None
-        await self._paper_tree_focus(turn)
+        if not research_discussion_read_only(self._turn_user_text(turn_id)):
+            await self._paper_tree_focus(turn)
         messages = self._model_messages(turn)
+        research_context = self._frozen.get(turn_id, {})
+        discuss_only = research_context.get("plan_discussion_only") or "result_discussion_runs" in research_context
         try:
             forced = self._forced_skill(turn) if turn.skill_id is None else None
             if forced is None and turn.skill_id is None:
@@ -859,7 +866,7 @@ class AgentTurnRuntime:
                 # invoke all use `visible`; prompt text only mentions tools in it.
                 visible = self._visible_tools(turn, skill)
                 self._budget_note = _budget_note(guard.productive)
-                tools_off = self._force_answer
+                tools_off = self._force_answer or discuss_only
                 if (
                     guard.productive >= _CALL_BUDGET - 1
                     or turn.proposed_call_count >= PROPOSAL_BACKSTOP - 1
@@ -876,7 +883,7 @@ class AgentTurnRuntime:
                 try:
                     messages = self._model_messages(turn, visible)
                     choice = self._thinking_choice(turn.conversation_id)
-                    if (choice == "auto" and skill.id in {"notebook-qa", "evidence-qa", "proposal-mentor"}
+                    if (choice == "auto" and skill.id in {"notebook-qa", "evidence-qa", "proposal-mentor", "research-discussion"}
                             and self._frozen.get(turn_id, {}).get("experiment_reasoning")):
                         # Pin the auto decision for this turn, including its tool follow-ups.
                         choice = "high"
@@ -916,6 +923,10 @@ class AgentTurnRuntime:
                     # Tools are off: the model must answer, not call the refused tool again.
                     text = (normalized.content or "").strip()
                     if not text or text.startswith("{"):
+                        if discuss_only and format_repairs < 1:
+                            format_repairs += 1
+                            self._runtime_notes.append("请直接用规定的 JSON 回应用户，本轮无需调用工具。")
+                            continue
                         return self._fail(turn_id, self._force_code)
                     normalized = normalized.model_copy(
                         update={
@@ -930,7 +941,8 @@ class AgentTurnRuntime:
                 if not normalized.tool_calls:
                     if (
                         format_repairs < 1
-                        and (normalized.content or "").strip() == UNCLASSIFIED_REPLY_TEXT
+                        and ((normalized.content or "").strip() == UNCLASSIFIED_REPLY_TEXT
+                             or (skill.id == "research-discussion" and normalized.unwrapped_research))
                     ):
                         # dsh/Codex "respond to model": an unparsable final reply (prose plus a
                         # second, different envelope) gets one factual format note and a retry
@@ -1707,8 +1719,17 @@ class AgentTurnRuntime:
                 content,
                 reply,
                 shorter=model_context.get("response_length") == "shorter",
+                guides=[topic for topic in model_context.get("research_guides", []) if f"research-guide:{topic}" not in evidence_ids],
             ),
         )
+        if (model_context.get("research_draft") and "result_discussion_runs" not in model_context
+                and not model_context.get("plan_discussion_only")):
+            try:
+                from ..memory.research import record_teaching_reply
+
+                record_teaching_reply(turn.conversation_id, turn.user_message_id, message.id)
+            except Exception:
+                logging.getLogger(__name__).debug("research teaching note skipped", exc_info=True)
         saved = self.repository.finish_turn(turn_id, status=TurnStatus.COMPLETED)
         self.repository.append_event(
             turn.conversation_id,
@@ -1800,6 +1821,7 @@ class AgentTurnRuntime:
     ) -> tuple[str, list[str], str | None]:
         """Resolve [E##]/[S#.#] refs to stable evidence ids and gate claims (R-003)."""
         from .policy import ClaimLabel
+        from ..repro.research_examples.guides import GUIDES, PREFIX as GUIDE_PREFIX
 
         e_refs = self._ledger_refs(turn.conversation_id)
         s_refs = self._source_refs(turn.conversation_id)
@@ -1819,7 +1841,7 @@ class AgentTurnRuntime:
                     resolved.append(str(raw))
             claim.evidence_ids = resolved
             only_sources = bool(resolved) and all(
-                item.startswith("nbchunk:") for item in resolved
+                item.startswith(("nbchunk:", "research-run:", GUIDE_PREFIX)) for item in resolved
             )
             if not claim.task_id and bound and not only_sources:
                 claim.task_id = bound
@@ -1866,6 +1888,28 @@ class AgentTurnRuntime:
             evidence[evidence_id] = EvidenceDescriptor(
                 id=evidence_id, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="notebook_source"
             )
+        guide_refs = {ref for claim in reply.claims for ref in claim.evidence_ids
+                      if ref.startswith(GUIDE_PREFIX) and ref.removeprefix(GUIDE_PREFIX) in GUIDES}
+        if guide_refs:
+            from ..memory.research import is_research_discussion
+
+            if is_research_discussion(turn.conversation_id):
+                for ref in guide_refs:
+                    evidence[ref] = EvidenceDescriptor(id=ref, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="document")
+        if self.notebook is not None and any(ref.startswith("research-run:") for claim in reply.claims for ref in claim.evidence_ids):
+            from ..services.research_experiments import ResearchExperiments
+
+            run_ids = {key.split(":")[1] for claim in reply.claims for key in claim.evidence_ids
+                       if key.startswith("research-run:") and key.count(":") == 2}
+            discussion_runs = self._frozen.get(turn.id, {}).get("result_discussion_runs")
+            if discussion_runs is not None:
+                run_ids.intersection_update(discussion_runs)
+            rows = ResearchExperiments(self.notebook.session).result_context(turn.conversation_id, run_ids) if run_ids else []
+            for row in rows:
+                if row["run_id"] in run_ids and (evidence_id := row.get("evidence_id")):
+                    evidence[evidence_id] = EvidenceDescriptor(
+                        id=evidence_id, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="run_log",
+                    )
         for claim in reply.claims:
             # The model sometimes sets claims_reproduction_success on a plain code-reading
             # claim ("loss is computed in ComputeLoss"). Without any reproduction wording the
@@ -1939,9 +1983,12 @@ class AgentTurnRuntime:
 
     def _message_meta_kwargs(
         self, conversation_id: str, content: str, reply: AgentModelTurn, *, shorter: bool = False,
+        guides: list[str] | None = None,
     ) -> dict[str, Any]:
         """Claim labels after the gate + a snapshot of the [S#.#] sources the body cites."""
         meta: dict[str, Any] = {}
+        if guides:
+            meta["research_guides"] = guides
         if reply.claims:
             meta["claims"] = [
                 {
@@ -2070,6 +2117,20 @@ class AgentTurnRuntime:
                 blocks_before[item.user_message_id] = list(state["blocks"])
             for anchor, text in state.get("notes") or []:
                 notes_at.setdefault(int(anchor), []).append(text)
+        if current.get("research_draft"):
+            from ..memory.research import research_memory_context
+
+            blocks = blocks_before.setdefault(turn.user_message_id, [])
+            blocks.append(current["research_context"])
+            query = next((m.content for m in db_messages if m.id == turn.user_message_id), "")
+            try:
+                if memory := research_memory_context(turn.conversation_id, query):
+                    blocks.append(memory["text"])
+                    if current.get("research_memory") != memory["items"]:
+                        current["research_memory"] = memory["items"]
+                        self.repository.update_turn_continuation(turn.id, {"model_context": current})
+            except Exception:
+                logging.getLogger(__name__).debug("research memory context skipped", exc_info=True)
         reasoning: dict[str, dict[str, str]] = {
             item.id: dict(
                 ((self.repository.get_turn(turn.id).continuation if item.id == turn.id and hasattr(self.repository, "get_turn")
@@ -2090,7 +2151,10 @@ class AgentTurnRuntime:
                 messages.append({"role": "system", "content": text})
             for text in blocks_before.get(message.id, []):
                 messages.append({"role": "system", "content": text})
-            messages.extend(self._normalize_message(message, reasoning))
+            messages.extend(self._normalize_message(
+                message, reasoning,
+                hide_learning_replay=bool(current.get("research_draft") and getattr(message, "turn_id", None) != turn.id),
+            ))
         for anchor in sorted(notes_at):
             messages.extend({"role": "system", "content": text} for text in notes_at[anchor])
         return [*prefix, *messages]
@@ -2188,6 +2252,7 @@ class AgentTurnRuntime:
         changed = False
         if cached is None:
             blocks: list[str] = []
+            research: dict[str, Any] = {}
             response_length = "default"
             experiment_reasoning = False
             bound = self._bound_task_id(turn)
@@ -2208,6 +2273,8 @@ class AgentTurnRuntime:
                     blocks.append(retrieved)
                 proposal_state = self._proposal_state(turn.conversation_id)
                 if proposal_state:
+                    research = self._research_context(turn.conversation_id, query)
+                if proposal_state and not research:
                     blocks.append("开题项目状态（代码维护；以此为准）：\n" + proposal_state)
                 if self._guided_on(turn.conversation_id):
                     try:
@@ -2228,16 +2295,17 @@ class AgentTurnRuntime:
                 guidance = experiment_answer_tail(shorter=response_length == "shorter", completed_actions=actions)
                 if response_length == "longer":
                     guidance += " " + LONG_ANSWER_GUIDANCE
-                if proposal_state:
+                if proposal_state and not research:
                     guidance += " " + PROPOSAL_EXPERIMENT_GUIDANCE
                 blocks.append(guidance)
-                blocks.append(
-                    render_lens_instruction(
-                        parse_lens_snapshot((turn.continuation or {}).get("preference_snapshot"))
+                if not research:
+                    blocks.append(
+                        render_lens_instruction(
+                            parse_lens_snapshot((turn.continuation or {}).get("preference_snapshot"))
+                        )
                     )
-                )
             cached = {"v": 1, "blocks": blocks, "refs": list(refs) if self.notebook is not None else [], "notes": [],
-                      "response_length": response_length, "experiment_reasoning": experiment_reasoning}
+                      "response_length": response_length, "experiment_reasoning": experiment_reasoning, **research}
             changed = True
         # Anchor new runtime notes where they are raised: after the messages that exist now.
         anchored = [text for _anchor, text in cached.get("notes") or []]
@@ -2460,8 +2528,9 @@ class AgentTurnRuntime:
 
     def _forced_skill(self, turn: Any) -> tuple[str, str] | None:
         """Guided mode bypasses skill routing: every chat turn goes to the guided tutor."""
-        if self._proposal_state(turn.conversation_id) is not None:
-            return ("proposal-mentor", "1")
+        state = self._proposal_state(turn.conversation_id)
+        if state is not None:
+            return ("research-discussion" if state.startswith("研究讨论") else "proposal-mentor", "1")
         return ("guided-tutor", "1") if self._guided_on(turn.conversation_id) else None
 
     def _proposal_state(self, conversation_id: str) -> str | None:
@@ -2476,6 +2545,107 @@ class AgentTurnRuntime:
             return service.compact_state(row) if row is not None else None
         except Exception:
             return None
+
+    def _research_context(self, cid: str, query: str) -> dict:
+        from ..services.proposal_service import ProposalService
+        from ..services.research_experiments import ResearchExperiments
+        from ..repro.research_examples.guides import related_guides, teaching_context
+
+        session = getattr(self.notebook, "session", None)
+        if session is None:
+            return {}
+        proposals = ProposalService(session)
+        row = proposals.get(cid)
+        if row is None or row.state.get("mode") != "discussion":
+            return {}
+        draft = proposals.research_draft(row)
+        proposal_state = proposals.compact_state(row)
+        discussion_runs = result_discussion_runs(query)
+        plan_only = plan_discussion_only(query)
+        preferred_runs = discussion_runs if discussion_runs is not None else set(re.findall(r"\b[a-f0-9]{12}\b", query))
+        results = (ResearchExperiments(session).result_context(cid, preferred_runs)
+                   if not plan_only and (preferred_runs or discussion_runs is None) else [])
+        suggested_guides = related_guides(query)
+        supplied_guides = set(suggested_guides)
+        guide = (
+            "这是自由研究讨论。按用户希望理解、判断或推进的意图自然回答。直接解释时用当前研究举例；"
+            "只问一个真正阻碍下一步的条件，允许跳过学习。以这轮研究摘要和实测证据为准。"
+            "理解概念、读图、讨论结果和口头探索下一步时，先解答；需要时问一个可跳过的观察或判断问题。"
+            "这些请求本身不表示同意修改摘要或创建实验卡。"
+            "入门、试跑和调参用 exploration，用户明确要求留出评估才用 evaluation。"
+            "提案、代码准备、获批和开始实验是不同状态。请使用界面按钮审批和开始，工具不会执行。"
+            "基于结果讨论时指出对应运行的设定、观测、波动和限制。用给出的 research-run:… 值作为 claim evidence_ids，"
+            "正文用实测卡指向证据。具体轮次值只能引用 samples 中实际存在的 x 和对应观测，不要插值或估算成实测。没有已验证结果时不能报实验数值。"
+            "比较两次运行前检查各自的 protocol_hash。不同协议只解释条件差异和各自的观测；不要计算跨运行差值、提升或排序。"
+            "入门问题默认用两三个短段，先回答，再举一个小例子；用户要求细讲时再展开。"
+            "只用下列 research-guide:… 引用相应内置方法的定义，裸 ID 放入 claim evidence_ids，正文不要复述 ID。"
+            "指南不能作为运行或效果的证据。区分背景知识、假设和实测，保留资料引用 [S#.#]。"
+        )
+        if discussion_runs is not None:
+            results = [row for row in results if row["run_id"] in discussion_runs]
+            selected_x = result_discussion_point(query) if len(discussion_runs) == 1 else None
+            for row in results:
+                result = row["result"]
+                if result is None:
+                    continue
+                result = row["result"] = result.copy()
+                samples = result.pop("samples", [])
+                if selected_x is not None:
+                    point = next((sample for sample in samples if sample["x"] == selected_x), None)
+                    if point is not None:
+                        result["selected_point"] = {
+                            "x": selected_x,
+                            "readings": [{"method": method["label"], "value": point["values"][method["id"]]}
+                                         for method in result["methods"]],
+                        }
+                supplied_guides.update(related_guides(str(result.get("metric_label") or "")))
+            guide += (
+                "\n本轮只讨论选中的已有结果。先回应用户的观察，说明哪一点受证据支持、哪一点仍待判断；"
+                "用户跳过观察时，直接带着读一处汇总指标或区间。具体图点以界面已经展示的读数为准；"
+                "只有 selected_point 能支持对选中图点的解释。请解释它的含义，不复述图点数值，不推断未提供的走势。"
+                "仅提供汇总时，介绍如何自己用图上的滑块核对观察，勿声称你已看到分段形状或逐轮读数。"
+                "列出比较方法时只用该次实测中 methods 指定的两种方法。"
+                "只改变了两种方法时，不把结果归因于某一个未单独改变的参数；例如没有改变重采样次数，就不能说是次数导致覆盖不足。"
+                "若缺少某次选中运行的核对结果，就说明缺口，只解释手头证据，不用其他运行代替。"
+                "最后可留一个用当前图表或结果卡就能回答的观察问题。不要创建提案、写入记忆或请求任何执行。"
+            )
+        else:
+            supplied_guides.update(related_guides(draft["fields"]["question"]["value"]))
+            guide += (
+                "设计实验时，先说清要比较什么、为什么用这个指标，以及用户之后可以看哪处结果。还没选定比较目标时，"
+                "优先问用户怎样判断结果（例如哪个指标优先），不要把是否保存实验卡当作唯一的追问。"
+                "区分研究选择和可调整的运行参数。数据或总体、主指标、比较目标不清楚且会改变问题时，只问一个具体选择，给出白话理由；"
+                "用户已说明优先目标或明确把选择交给你时，可以推荐两种可用方法，并解释基线和共同条件。"
+                "重复数、模拟或重采样次数、随机种子等，用户委托时可以补齐。用任务相关的小规模起点，说明精度或耗时取舍，"
+                "在可编辑提案的 rationale 里标明建议值和依据。建议值不是用户已确认事实，不写为已决定的摘要字段，也不冒称足够证明效果。"
+                "保留用户给出的数值和限制；缺少不可安全推定的条件就留空。把真实数据与合成近似说清楚。"
+                "比较双方的表现留给实测。没有证据时，将哪个更宽、更稳或更接近标称值明确写成待检验的预测。"
+                "在区间实验中，标称置信水平是输入，测得的覆盖率是结果；内层重采样次数关系到区间估计的数值波动，不能保证实际覆盖率。"
+                "当前执行器只支持所列实验族，遇到不相符的问题先按原主题讨论；需使用合成类比时先说明差异并让用户选择，"
+                "不要把任意新主题硬套成预设。"
+                "清楚确定的新研究决定可以调用 proposal.sync_research；values 引用用户明确决定的原话，不拼接内容或改标点。"
+                "提问、观察、假设和猜测不能当成决定。推测可以在对话中说明。"
+                "只有用户明确要求保存或准备实验提案，才用 proposal.suggest_experiment 保存待审阅卡。收到参数越界时，依据工具返回修正委托给你的参数，"
+                "同时更新理由，核对工具返回的实际保存值后再告诉用户。保存后简短说明一项关键取舍和观察点，让用户决定是否准备、批准、开始。"
+            )
+            if plan_only:
+                guide += "本轮只讨论设计和参数。把给出的方案当作待审阅资料，可以解释和建议，不能保存或改写。"
+        params = (
+            "可运行实验为带一次突变的三臂合成 bandit（rounds, change_point, repeats, seed, epsilon, window, "
+            "metric=dynamic_pseudo_regret 或 reward；adaptive_window 另需 short_window 和 drift_threshold）及合成偏态 "
+            "coverage（draws 40–800, sample_size 5–80, bootstrap_resamples 99–399, confidence 0.8–0.99, seed 为非负整数, distribution=exponential，"
+            "并满足 draws×sample_size×bootstrap_resamples≤4000000）。\n"
+            "cumulative_epsilon 是全历史参考实现。adaptive_window 检测反馈偏移后使用较短的窗口。"
+            "策略看不到未选臂的奖励、真实均值或未来突变。累计实际奖励是随机反馈的总和，可作为另一指标。"
+        )
+        result_data = json.dumps(results, ensure_ascii=False, separators=(",", ":"))
+        teaching = teaching_context(supplied_guides)
+        context = [f"开题项目状态（研究讨论）：\n{proposal_state}", guide,
+                   params if discussion_runs is None else "", teaching, f"近期运行证据：{result_data}"]
+        return {**({"result_discussion_runs": sorted(discussion_runs)} if discussion_runs is not None else {}),
+                **({"plan_discussion_only": True} if plan_only else {}),
+                "research_draft": {"version": draft["version"], "fields": draft["fields"]}, "research_guides": suggested_guides,
+                "research_context": "\n".join(block for block in context if block)}
 
     def _has_notebook_sources(self, conversation_id: str) -> bool:
         if self.notebook is None:
@@ -2540,12 +2710,15 @@ class AgentTurnRuntime:
                 cache[turn_id] = {}
         return cache[turn_id]
 
-    def _normalize_message(self, message: Any, reasoning: dict[str, dict[str, str]] | None = None) -> list[dict[str, Any]]:
+    def _normalize_message(self, message: Any, reasoning: dict[str, dict[str, str]] | None = None, *,
+                           hide_learning_replay: bool = False) -> list[dict[str, Any]]:
         """One stored message as provider messages (a tool result is replayed with its call)."""
         normalized: list[dict[str, Any]] = []
         provider_call_id: str | None = None
         if message.role is MessageRole.TOOL and message.tool_call_id:
             call = self.repository.get_tool_call(message.tool_call_id)
+            if hide_learning_replay and call.tool_name == "proposal.record_learning":
+                return []
             provider_call_id = call.idempotency_key
             thought = (
                 self._turn_reasoning(getattr(message, "turn_id", None), reasoning).get(provider_call_id or "")

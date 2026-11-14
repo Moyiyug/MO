@@ -19,8 +19,8 @@ export function ProposalCard({
   const fullTitle = (p.title || '').trim()
   const displayedTitle = !fullTitle || /^开题[：:]/.test(fullTitle) ? (p.seed || '').trim() || title : fullTitle
   const stage = p.stage as ProposalStage
-  const stageZh = STAGE_ZH[stage]
-  const continueHint = stage === 'landscape' ? '继续全景' : '继续开题'
+  const stageZh = p.mode === 'discussion' ? '研究讨论' : STAGE_ZH[stage]
+  const continueHint = p.mode === 'discussion' ? '继续讨论' : stage === 'landscape' ? '继续全景' : '继续开题'
   return (
     <button
       type="button"

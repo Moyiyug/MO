@@ -63,6 +63,10 @@ _SUCCESS_PRESENTATIONS: dict[str, tuple[str, str]] = {
         "status=fallback means the deep read did not run (time/cost cap): answer from the returned page excerpts and say what stays uncovered.",
     ),
     "proposal.get_state": ("The 开题 project state was read.", "Continue with the current stage only."),
+    "proposal.sync_research": ("The research summary was checked.", "Mention only saved fields and pending suggestions actually returned."),
+    "proposal.suggest_experiment": ("An editable proposal card was saved.", "Explain the most consequential condition, then point to the card. Wait for the user's review."),
+    "proposal.research_results": ("Recent experiment records were read.", "Use only evidence references returned for verified measurements. State uncertainty and limits."),
+    "proposal.record_learning": ("The learning signal was checked.", "A saved signal is scoped to this study. Continue answering the user's question."),
     "proposal.record_intake": ("The motivation and constraints were recorded.", "Confirm briefly; then ask the next frontier or suggest moving to 全景."),
     "proposal.ask_frontier": ("The question cards are shown to the user in the side panel.", "In one or two sentences point the user to the cards (they can pick 不知道 → 推荐). Do not repeat the questions; STOP and wait."),
     "proposal.record_answers": ("The answers were recorded; unanswered ones took their recommended default.", "Summarize what changed and say which defaults became assumptions."),
@@ -346,7 +350,48 @@ class AgentDomainServiceFacade:
             "expected_plan_fingerprint": plan.fingerprint,
         }
 
-    async def _proposal(self, action: str, arguments: dict[str, Any]) -> AgentToolResult[dict[str, Any]]:
+    def _research_discussion(self, service, cid: str, action: str, arguments: dict, mutation_id: str | None):
+        from ..memory.research import record_learning_signal
+        from ..models.research_draft import ResearchPatch
+        from ..storage.agent_tables import AgentTurnTable
+        from .proposal_service import ProposalError
+        from .research_experiments import ExperimentCreate, ResearchExperiments
+
+        if service.require(cid).state.get("mode") != "discussion":
+            raise ProposalError("WRONG_STAGE", "此操作适用于研究讨论。")
+        experiments = ResearchExperiments(self.session)
+        if action == "proposal.research_results":
+            results = experiments.result_context(cid)
+            return _success(action, {"results": results}, evidence_ids=[row["evidence_id"] for row in results if row.get("evidence_id")])
+
+        service.ensure_editable(cid)
+        turn = self.session.get(AgentTurnTable, arguments.pop("research_turn_id", ""))
+        if turn is None or turn.conversation_id != cid:
+            raise ProposalError("NO_RESEARCH_CONTEXT", "无法确认这条讨论消息的来源。")
+        source_id = turn.user_message_id
+        frozen = (turn.continuation.get("model_context") or {}).get("research_draft")
+        if action == "proposal.record_learning":
+            self.session.rollback()
+            item = record_learning_signal(cid, source_id, **arguments)
+            return _success(action, {"saved": item is not None})
+        if not frozen:
+            raise ProposalError("NO_RESEARCH_CONTEXT", "未读取本轮研究摘要，请在下一条讨论中重试。")
+        if action == "proposal.sync_research":
+            patch = ResearchPatch(base_version=frozen["version"], **arguments)
+            updated = service.patch_research(cid, patch, actor="assistant", source_id=source_id)
+            return _success(action, {"version": updated["version"], "conflicts": updated["conflicts"],
+                                     "suggestions": updated["suggestions"], "fields": updated["fields"]})
+
+        if not mutation_id:
+            raise ProposalError("NO_RESEARCH_CONTEXT", "无法确认实验提案的来源。")
+        snapshot = service.research_snapshot_for_turn(cid, frozen, source_id)
+        prepared = experiments.create(cid, ExperimentCreate(spec=arguments, request_id=f"turn-{turn.id}"),
+                                      message_id=source_id, frozen_draft=snapshot, validate_complete=True)
+        latest = prepared["versions"][-1]
+        return _success(action, {"status": prepared["status"], "title": latest["spec"]["title"],
+                                 "settings": latest["spec"]["settings"], "blockers": latest["review"]["blockers"]})
+
+    async def _proposal(self, action: str, arguments: dict[str, Any], mutation_id: str | None) -> AgentToolResult[dict[str, Any]]:
         """开题 tools: ProposalService validates stage, caps and references; the model only drives it."""
         from .proposal_service import ProposalError, ProposalService
 
@@ -354,6 +399,8 @@ class AgentDomainServiceFacade:
         arguments.pop("idempotency_key", None)
         service = ProposalService(self.session)
         try:
+            if action in {"proposal.sync_research", "proposal.suggest_experiment", "proposal.record_learning", "proposal.research_results"}:
+                return self._research_discussion(service, cid, action, arguments, mutation_id)
             if action == "proposal.get_state":
                 row = service.require(cid)
                 data: Any = {"state": service.compact_state(row), "view": _proposal_public(service.view(row))}
@@ -664,7 +711,7 @@ class AgentDomainServiceFacade:
             if action.startswith("learning."):
                 return await self._learning(action, arguments)
             if action.startswith("proposal."):
-                return await self._proposal(action, arguments)
+                return await self._proposal(action, arguments, mutation_id)
             if action == "plan_manage.get_plan":
                 return self._get_plan(action, task_id)
             if action == "plan_manage.submit_clarifications":

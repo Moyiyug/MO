@@ -44,6 +44,7 @@ export interface MessageTimelineProps {
   onChooseTask?: (choice: AgentToolChoice) => void
   /** Display-time rewrite of user text (e.g. legacy task ids → task titles). */
   formatUserText?: (text: string) => string
+  showPreferenceSnapshot?: boolean
   /** Re-ask the question that produced the latest answer. */
   onRegenerate?: (question: string) => void
   onDiscover?: (question: string) => void
@@ -327,7 +328,11 @@ function ResourceLinks({
   onEvidenceClick?: (evidenceId: string) => void
 }) {
   const ledger = ledgerEvidenceIds(message.evidence_ids)
-  if (!message.task_id && ledger.length === 0) return null
+  const guideNames: Record<string, string> = {
+    'bandit-window': '固定窗口', 'bandit-regret': '动态伪遗憾', 'coverage-resampling': '覆盖率与重采样',
+  }
+  const guides = message.meta?.research_guides?.filter(topic => Object.hasOwn(guideNames, topic)) ?? []
+  if (!message.task_id && ledger.length === 0 && guides.length === 0) return null
   return (
     <div className="mo-msg-resources">
       {message.task_id ? (
@@ -342,11 +347,11 @@ function ResourceLinks({
         <button
           key={evidenceId}
           type="button"
-          aria-label={`查看证据 E${String(index + 1).padStart(2, '0')}`}
+          aria-label={evidenceId.startsWith('research-guide:') ? `查看方法说明 ${index + 1}` : `查看证据 E${String(index + 1).padStart(2, '0')}`}
           className="mo-chip-link"
           onClick={() => onEvidenceClick?.(evidenceId)}
         >
-          证据 {index + 1}
+          {evidenceId.startsWith('research-guide:') ? '方法说明' : `证据 ${index + 1}`}
         </button>
       ))}
       {ledger.length > 12 ? (
@@ -354,6 +359,8 @@ function ResourceLinks({
           另有 {ledger.length - 12} 条
         </span>
       ) : null}
+      {guides.map(topic => <button key={topic} type="button" className="mo-chip-link"
+        onClick={() => onEvidenceClick?.(`research-guide:${topic}`)}>相关方法 · {guideNames[topic]}</button>)}
     </div>
   )
 }
@@ -504,6 +511,7 @@ function MessageCard({
   onSaveNote,
   saved,
   formatUserText,
+  showPreferenceSnapshot,
   onRegenerate,
   onDiscover,
 }: {
@@ -514,6 +522,7 @@ function MessageCard({
   onSaveNote?: (message: ConversationMessage) => void
   saved: boolean
   formatUserText?: (text: string) => string
+  showPreferenceSnapshot: boolean
   onRegenerate?: () => void
   onDiscover?: () => void
 }) {
@@ -536,7 +545,7 @@ function MessageCard({
           <UserRound aria-hidden="true" className="size-3.5" />
           你
         </div>
-        {message.preference_snapshot ? <p className="mo-lens-used">本次使用：{lensOption(message.preference_snapshot.lens).label}</p> : null}
+        {showPreferenceSnapshot && message.preference_snapshot ? <p className="mo-lens-used">本次使用：{lensOption(message.preference_snapshot.lens).label}</p> : null}
         <p className="whitespace-pre-wrap break-words">{formatUserText ? formatUserText(message.content) : message.content}</p>
       </div>
     )
@@ -586,6 +595,7 @@ export function MessageTimeline({
   savedMessageIds,
   onChooseTask,
   formatUserText,
+  showPreferenceSnapshot = true,
   emptyState,
   onRegenerate,
   onDiscover,
@@ -647,6 +657,8 @@ export function MessageTimeline({
         ) : (
           <li
             key={item.kind === 'message' ? `message:${item.message.id}` : `draft:${item.turnId}`}
+            id={item.kind === 'message' ? `conversation-message-${item.message.id}` : undefined}
+            tabIndex={item.kind === 'message' ? -1 : undefined}
             className="min-w-0"
           >
             {item.kind === 'message' ? beforeMessage?.(item.message) : null}
@@ -659,6 +671,7 @@ export function MessageTimeline({
                 onSaveNote={onSaveNote}
                 saved={savedMessageIds?.has(item.message.id) ?? false}
                 formatUserText={formatUserText}
+                showPreferenceSnapshot={showPreferenceSnapshot}
                 onRegenerate={
                   onRegenerate && lastQuestion && item.message.id === lastAssistant?.id
                     ? () => onRegenerate(lastQuestion.content)

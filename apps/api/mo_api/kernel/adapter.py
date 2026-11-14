@@ -162,9 +162,12 @@ class KernelTurnRuntime(AgentTurnRuntime):
 
     def _history_projection(self, db_messages, turn):
         if self._compaction_on():
-            projected = self._history_compactor().projection(turn.conversation_id, db_messages, turn.user_message_id)
-            if projected is not None:
-                return projected
+            from ..memory.research import research_memory_rebuilt_history
+
+            if not research_memory_rebuilt_history(turn.conversation_id):
+                projected = self._history_compactor().projection(turn.conversation_id, db_messages, turn.user_message_id)
+                if projected is not None:
+                    return projected
         return super()._history_projection(db_messages, turn)
 
     async def _summarize(self, messages: list[dict[str, Any]]) -> str:

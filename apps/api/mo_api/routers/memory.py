@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from ..memory.research import ResearchMemory
 from ..memory.service import MemoryError_, get_memory_service
 from .settings import require_local
 
@@ -15,7 +16,8 @@ router = APIRouter(prefix="/api/memory", tags=["memory"], dependencies=[Depends(
 
 
 def _err(exc: MemoryError_) -> JSONResponse:
-    return JSONResponse(status_code=404 if exc.code == "NOT_FOUND" else 422,
+    status = {"NOT_FOUND": 404, "MEMORY_CHANGED": 409, "MEMORY_READ_ONLY": 409}.get(exc.code, 422)
+    return JSONResponse(status_code=status,
                         content={"error": exc.code, "detail": str(exc)})
 
 
@@ -35,6 +37,49 @@ class SettingsBody(BaseModel):
     retrieval: bool | None = None
     auto_extract: bool | None = None
     confirm_user_scope: bool | None = None
+
+
+class ResearchPreferenceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=600)
+
+
+class ResearchMemoryEditBody(ResearchPreferenceBody):
+    revision: str = Field(min_length=1, max_length=60)
+
+
+@router.get("/research/{cid}")
+def list_research_memory(cid: str):
+    try:
+        return ResearchMemory(get_memory_service()).current_view(cid)
+    except MemoryError_ as exc:
+        return _err(exc)
+
+
+@router.post("/research/{cid}", status_code=201)
+def set_research_preference(cid: str, body: ResearchPreferenceBody):
+    try:
+        return ResearchMemory(get_memory_service()).set_preference(cid, body.content)
+    except MemoryError_ as exc:
+        return _err(exc)
+
+
+@router.patch("/research/{cid}/{item_id}")
+def edit_research_memory(cid: str, item_id: str, body: ResearchMemoryEditBody):
+    try:
+        return ResearchMemory(get_memory_service()).edit(cid, item_id, body.content, body.revision)
+    except MemoryError_ as exc:
+        return _err(exc)
+
+
+@router.delete("/research/{cid}/{item_id}")
+def forget_research_memory(cid: str, item_id: str, revision: str = Query(min_length=1, max_length=60)):
+    try:
+        ResearchMemory(get_memory_service()).forget(cid, item_id, revision)
+    except MemoryError_ as exc:
+        return _err(exc)
+    return {"ok": True}
 
 
 @router.get("")

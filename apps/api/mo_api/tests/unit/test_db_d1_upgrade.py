@@ -10,7 +10,7 @@ from mo_api.storage import db
 from mo_api.storage.migrations import alembic_config, current_revision, head_revision
 
 NEW = {"repro_projects", "repro_runs", "repro_steps", "repro_artifacts", "memory_items",
-       "memory_audit", "memory_fts", "session_index"}
+       "memory_audit", "memory_fts", "session_index", "research_experiments"}
 
 
 def _file_engine(tmp_path, name="d1.db"):
@@ -28,7 +28,7 @@ def test_upgrade_downgrade_upgrade_round_trip(tmp_path):
     command.downgrade(cfg, "0015_proposal_projects")
     assert not (NEW & set(inspect(engine).get_table_names()))
     command.upgrade(cfg, "head")
-    assert current_revision(engine) == head_revision(engine) == "0022_step_approval_scope"
+    assert current_revision(engine) == head_revision(engine) == "0023_research_experiments"
     assert NEW <= set(inspect(engine).get_table_names())
 
 

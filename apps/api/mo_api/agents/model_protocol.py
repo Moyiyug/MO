@@ -30,6 +30,7 @@ class AgentModelTurn(BaseModel):
     ] = "unstructured"
     reasoning_content: str | None = None
     length_exception: LengthException | None = None
+    unwrapped_research: bool = False
 
 
 class AgentModelClient(Protocol):
@@ -285,6 +286,7 @@ class GatewayAgentModelClient:
                     }
                 ],
                 response_kind="research",
+                unwrapped_research=True,
             )
         # A plain-text question back to the user (e.g. "which of these tasks?") makes
         # no factual claim, so it can be shown as a clarification as-is.

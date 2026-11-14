@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GuidedSession, GuidedState } from '@/types/notebook'
 
 import { notebookKeys } from '@/api/notebooks'
+import { MessageTimeline } from '@/features/agent/components/MessageTimeline'
 import { useAgentUiStore } from '@/stores/agentUiStore'
 
 import { NotebookLayout } from './NotebookLayout'
@@ -97,6 +98,129 @@ describe('guided learning view', () => {
     view.notebook('nb-2')
     expect(await screen.findByRole('textbox', { name: '学习目标' })).toHaveValue('')
     expect(posted()).toHaveLength(0)
+  })
+
+  it('keeps the research learning draft between tabs and joins discussion after leaving guided mode', async () => {
+    let guided = true
+    const operations: string[] = []
+    let completeModeSwitch: () => void = () => {}
+    fetchMock.mockImplementation(async (input, init) => {
+      const path = String(input)
+      let payload: unknown
+      if (path === '/api/proposals/research') {
+        payload = { conversation_id: 'research', mode: 'discussion', stage: 'intake', seed: '验证窗口效果', contract: {}, task_proposals: [] }
+      } else if (path === '/api/proposals/research/experiments') {
+        payload = { experiments: [], examples: [], budget: { attempts: 0, max_attempts: 8, seconds: 0, max_seconds: 400 } }
+      } else if (path === '/api/memory/research/research') {
+        payload = { enabled: true, concepts: [], items: [], used: [] }
+      } else if (path.endsWith('/settings')) {
+        if (init?.method === 'PATCH') {
+          operations.push('switch mode')
+          await new Promise<void>(resolve => { completeModeSwitch = resolve })
+          guided = false
+        }
+        payload = { guided, lens: 'balanced', revision: guided ? 1 : 2 }
+      } else if (path.endsWith('/messages') && init?.method === 'POST') {
+        operations.push(JSON.parse(String(init.body)).content)
+        payload = {}
+      } else return guidedFetch(input, init)
+      return new Response(JSON.stringify(payload), { status: init?.method === 'POST' ? 202 : 200,
+        headers: { 'Content-Type': 'application/json' } })
+    })
+    const snapshot = { schema_version: 1, lens: 'balanced' } as const
+    const messages = [{ id: 'research-message', conversation_id: 'research', seq: 1, role: 'user' as const,
+      content: '怎么验证窗口长度？', turn_id: 'research-turn', tool_call_id: null, task_id: null, evidence_ids: [],
+      idempotency_key: null, input_fingerprint: null, created_at: '', preference_snapshot: snapshot }]
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}>
+      <NotebookLayout conversationId="research"
+        conversation={{ id: 'research', kind: 'proposal', title: '验证窗口效果', status: 'idle', last_message_seq: 1,
+          last_event_seq: 0, active_turn_id: null, created_at: '', updated_at: '', archived_at: null,
+          active_turn_preference_snapshot: snapshot }}
+        messages={messages} streamConnection="offline" archived={false} activeTurn={false} evidenceTaskIds={{}}
+        onEvidence={vi.fn()} composer={() => null} timeline={props => <MessageTimeline {...props} messages={messages} />} />
+    </QueryClientProvider></MemoryRouter>)
+    const panels = within(screen.getByRole('group', { name: '工作区面板' }))
+    fireEvent.click(await panels.findByRole('button', { name: '研究' }))
+    const tabs = within(await screen.findByRole('navigation', { name: '研究内容' }))
+    fireEvent.click(tabs.getByRole('button', { name: '学习' }))
+    const topic = screen.getByRole('textbox', { name: '想讨论的概念或问题' })
+    fireEvent.change(topic, { target: { value: '窗口长度' } })
+    fireEvent.click(tabs.getByRole('button', { name: '实验' }))
+    fireEvent.click(tabs.getByRole('button', { name: '学习' }))
+    expect(screen.getByRole('textbox', { name: '想讨论的概念或问题' })).toHaveValue('窗口长度')
+    expect(screen.queryByText('内置方法说明')).not.toBeInTheDocument()
+    const memory = within(screen.getByRole('region', { name: '项目记忆' }))
+    fireEvent.click(await memory.findByRole('button', { name: '添加偏好' }))
+    expect(memory.getByRole('textbox', { name: '希望怎样解释？' })).toBeVisible()
+    fireEvent.click(memory.getByRole('button', { name: '取消' }))
+
+    fireEvent.click(screen.getByRole('button', { name: /帮我理解/ }))
+    await waitFor(() => expect(operations).toEqual(['switch mode']))
+    await act(async () => completeModeSwitch())
+    await waitFor(() => expect(operations).toEqual(['switch mode', expect.stringContaining('「窗口长度」')]))
+    expect(await screen.findByRole('heading', { name: '研究讨论' })).toBeVisible()
+    expect(screen.getByText('怎么验证窗口长度？')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /关注：/ })).not.toBeInTheDocument()
+    expect(screen.queryAllByText('本次使用：均衡')).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: '对话设置' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: '学习目标与对话设置' }))
+    const settings = within(await screen.findByRole('dialog', { name: '学习目标与对话设置' }))
+    expect(settings.getByRole('textbox', { name: '我想搞懂什么' })).toBeVisible()
+    expect(settings.getByText('学习水平与回复偏好')).toBeVisible()
+    expect(settings.queryAllByText(/关注视角/)).toHaveLength(0)
+  })
+
+  it('restores the last research tab and experiment when returning to a proposal', async () => {
+    const scrollIntoView = vi.fn()
+    const originalScroll = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollIntoView
+    const study = { id: 'fixed-window', status: 'draft', revision: 1, versions: [{
+      revision: 1, spec: { domain: 'bandit', title: '窗口练习', question: '窗口有帮助吗？', settings: {} },
+      review: { blockers: [], settings: {}, settings_labels: {}, methods: {}, conditions: {} },
+      research_version: 1, differences: {}, runs: [],
+    }] }
+    fetchMock.mockImplementation(async (input, init) => {
+      const path = String(input)
+      let payload: unknown
+      if (path.endsWith('/experiments')) {
+        payload = { experiments: [study], examples: [], budget: { attempts: 0, max_attempts: 8, seconds: 0, max_seconds: 400 } }
+      } else if (path.startsWith('/api/proposals/')) {
+        payload = { conversation_id: path.split('/').at(-1), mode: 'discussion', stage: 'intake', seed: '验证窗口效果', contract: {}, task_proposals: [] }
+      } else if (path.endsWith('/settings')) {
+        payload = { guided: false, lens: 'balanced', revision: 1 }
+      } else return guidedFetch(input, init)
+      return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } })
+    })
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const element = (id: string) => <MemoryRouter><QueryClientProvider client={client}>
+      <NotebookLayout conversationId={id}
+        conversation={{ id, kind: 'proposal', title: '验证窗口效果', status: 'idle', last_message_seq: 0,
+          last_event_seq: 0, active_turn_id: null, created_at: '', updated_at: '', archived_at: null }}
+        messages={[]} streamConnection="offline" archived={false} activeTurn={false} evidenceTaskIds={{}}
+        onEvidence={vi.fn()} composer={() => null} timeline={() => null} />
+    </QueryClientProvider></MemoryRouter>
+    const openSide = async () => {
+      const panels = within(screen.getByRole('group', { name: '工作区面板' }))
+      fireEvent.click(await panels.findByRole('button', { name: '研究' }))
+      return within(await screen.findByRole('navigation', { name: '研究内容' }))
+    }
+    const view = render(element('research-return'))
+    try {
+      const tabs = await openSide()
+      fireEvent.click(tabs.getByRole('button', { name: '实验' }))
+      fireEvent.click(await screen.findByRole('button', { name: '查看方案：窗口练习' }))
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+
+      view.rerender(element('another-proposal'))
+      expect((await openSide()).getByRole('button', { name: '摘要' })).toHaveAttribute('aria-pressed', 'true')
+      view.rerender(element('research-return'))
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2))
+      expect((await openSide()).getByRole('button', { name: '实验' })).toHaveAttribute('aria-pressed', 'true')
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScroll
+    }
   })
 
   it('retains pending and unknown answers across modes without unlocking replay', async () => {

@@ -1,0 +1,38 @@
+"""Prepared comparison harness. Uses only observed actions and their feedback."""
+
+from collections import deque
+from random import Random
+
+from policies import action_from_feedback
+
+
+DOMAIN = "{domain}"
+METHOD_ID = "{method}"
+PARAMETERS = {{
+{parameters}}}
+
+
+def candidate(arm_count: int, seed: int):
+    rng = Random(seed)
+    history = deque(maxlen={window})
+    short = {short_window}
+
+    def choose():
+        feedback = list(history)
+        if len(feedback) >= 2 * short:
+            older, recent = feedback[:-short], feedback[-short:]
+            # Compare the same arm's rewards across the two observed segments.
+            for arm in range(arm_count):
+                before = [reward for action, reward in older if action == arm]
+                after = [reward for action, reward in recent if action == arm]
+                if len(before) >= 3 and len(after) >= 3 and abs(
+                    sum(after) / len(after) - sum(before) / len(before)
+                ) >= {drift_threshold}:
+                    feedback = recent
+                    break
+        return action_from_feedback(feedback, arm_count, {epsilon}, rng)
+
+    def observe(arm, reward):
+        history.append((arm, reward))
+
+    return choose, observe

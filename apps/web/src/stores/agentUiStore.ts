@@ -24,6 +24,8 @@ export type SourcePreviewTarget = {
 }
 
 export type AddSourceMode = 'menu' | 'repo' | 'paper' | 'task' | 'url' | 'text' | 'file'
+export type ResearchWorkspaceTab = 'summary' | 'experiments' | 'learning'
+type ResearchWorkspaceBookmark = { tab: ResearchWorkspaceTab; targetId: string | null }
 
 interface AgentUiState {
   sourcePreview: SourcePreviewTarget | null
@@ -37,6 +39,8 @@ interface AgentUiState {
   openDiscover: (notebookId: string, goal?: string) => void
   closeDiscover: () => void
   drafts: Record<string, string>
+  researchWorkspace: Record<string, ResearchWorkspaceBookmark>
+  saveResearchWorkspace: (id: string, bookmark: ResearchWorkspaceBookmark) => void
   handoffs: Record<string, AgentMessageHandoff>
   sidebarOpen: boolean
   contextDrawer: AgentContextTarget | null
@@ -66,6 +70,9 @@ export const useAgentUiStore = create<AgentUiState>((set) => ({
   openDiscover: (notebookId, goal) => set({ discover: { notebookId, goal } }),
   closeDiscover: () => set({ discover: null }),
   drafts: {},
+  researchWorkspace: {},
+  saveResearchWorkspace: (id, bookmark) =>
+    set((state) => ({ researchWorkspace: { ...state.researchWorkspace, [id]: bookmark } })),
   handoffs: {},
   sidebarOpen: false,
   contextDrawer: null,

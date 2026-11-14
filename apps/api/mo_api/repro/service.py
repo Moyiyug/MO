@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 import uuid
@@ -75,6 +76,10 @@ class ReproError(ValueError):
 
 def _now() -> float:
     return time.time()
+
+
+def research_project_id(experiment_id: str, revision: int) -> str:
+    return persistence.canonical_hash({"experiment": experiment_id, "revision": revision})[:12]
 
 
 def _short(v: Any, n: int = 600) -> str:
@@ -300,6 +305,7 @@ class ReproRun:
     verification_target: dict | None = None
     target_source_hashes: dict[str, str] = field(default_factory=dict)
     verification: dict = field(default_factory=dict)
+    research_result: dict | None = None
     verdict: str | None = None
     summary: str | None = None
     report_md: str | None = None
@@ -580,6 +586,8 @@ class ReproRun:
                      target_metrics=target_metric_rows(self.verification_target, self.steps),
                      report_md=self.report_md, report_version=self.report_version, loaded_skills=self.flow.loaded_skills,
                      preflight=self.preflight, source_changes=self.source_changes)
+            if self.research_result is not None:
+                d["research_result"] = self.research_result
         return d
 
     # ---- persistence (best effort; never breaks the run) ------------------------------
@@ -677,10 +685,16 @@ class ReproService:
                              mode: str = "reproduce", notebook_id: str | None = None,
                              verification_target: dict | None = None,
                              experiment_design: ExperimentDesign | None = None,
-                             approval_mode: ApprovalMode | None = None, propose_minimum: bool = False) -> ReproRun:
+                             approval_mode: ApprovalMode | None = None, propose_minimum: bool = False,
+                             research_study: dict | None = None) -> ReproRun | persistence.HistoricalRun:
         root = workspace_root()
         source_store = self.sources()
         project_id, run_id = uuid.uuid4().hex[:12], uuid.uuid4().hex[:12]
+        if research_study is not None:
+            project_id = research_project_id(research_study["experiment_id"], research_study["revision"])
+            run_id = project_id
+            if existing := persistence.get(run_id):
+                return existing
         if mode not in ("reproduce", "diagnose"):
             raise ReproError("BAD_MODE", "请选择复现或诊断")
         if approval_mode == "reviewed_plan" and (mode != "reproduce" or verification_target is None):
@@ -694,15 +708,22 @@ class ReproService:
                        persistence.scrub(paper_ref), persistence.clean_text(notes), root / f"repro-{project_id}",
                        mode=mode, notebook_id=notebook_id, status="awaiting_approval")
         await asyncio.to_thread(self._prepare_plan, run, source_store, source, verification_target,
-                                experiment_design, approval_mode, propose_minimum=propose_minimum)
-        self._db_create(run)
+                                experiment_design, approval_mode, propose_minimum=propose_minimum,
+                                research_study=research_study)
+        try:
+            self._db_create(run)
+        except Exception:
+            if research_study and (existing := persistence.get(run_id)):
+                return existing
+            raise
         self.runs[run.id] = run
         return run
 
     @staticmethod
     def _prepare_plan(run: ReproRun, source_store, source: dict, target_value: dict | None,
                       experiment_design: ExperimentDesign | None = None,
-                      approval_mode: ApprovalMode | None = None, *, propose_minimum: bool = False) -> None:
+                      approval_mode: ApprovalMode | None = None, *, propose_minimum: bool = False,
+                      research_study: dict | None = None) -> None:
         from .planner import plan, resolve
         from .probe import probe
 
@@ -710,9 +731,14 @@ class ReproService:
         with tempfile.TemporaryDirectory(prefix=".repro-plan-", dir=run.workspace.parent) as scratch:
             checkout = Path(scratch) / "source"
             source_store.copy_to(source_id, checkout)
-            facts = probe(str(run.workspace.parent))
+            facts = probe(str(run.workspace.parent), ["python"]) if research_study else probe(str(run.workspace.parent))
             os_name = facts.get("os", {}).get("system", "linux")
             candidates = [p for p in facts.get("python", []) if p.get("version")]
+            optional_dependencies = (research_study or {}).get("assessment", {}).get("dependency_versions", {})
+            if optional_dependencies:
+                # Availability is reviewed in the API interpreter. Bind that same interpreter
+                # instead of picking a different available host Python with unknown packages.
+                candidates = [p for p in candidates if os.path.normcase(p["path"]) == os.path.normcase(sys.executable)]
             dependencies = resolve(checkout, python=None, os_name=os_name, has_gpu=bool(facts.get("gpu")),
                                    python_candidates=candidates)
             static = plan(checkout)
@@ -797,6 +823,15 @@ class ReproService:
                 if persistence.scrub(design_body) != design_body:
                     raise ReproError("BAD_EXPERIMENT_DESIGN", "请移除实验条件中的凭据或敏感参数。")
                 bind_experiment_design(plan_body, source, experiment_design, source_store=source_store)
+            if research_study is not None:
+                from .research_execution import COMMAND_SECONDS, PREFLIGHT_SECONDS
+
+                plan_body["research_study"] = research_study
+                plan_body["authorization"].update(command_seconds=COMMAND_SECONDS, preflight_seconds=PREFLIGHT_SECONDS)
+                if optional_dependencies and not pinned:
+                    plan_body["blockers"].append("无法绑定已审阅的 MABWiser 解释器。可改用参考实现。")
+                if pinned and not plan_body["authorization"]["approved_command"]:
+                    plan_body["blockers"].append("当前环境无法将已审阅的命令绑定到审批。")
             run.plan = {**plan_body, "hash": persistence.canonical_hash(plan_body)}
 
     def _planned_run(self, run_id: str, version: int, plan_hash: str) -> ReproRun:
@@ -902,7 +937,8 @@ class ReproService:
             raise ReproError("SOURCE_CHANGED", "批准的源快照已变化，请重新导入")
         unknown = previous.snapshot["status"] == "interrupted"
         occupied = previous.snapshot.get("error_code") == "SOURCE_DESTINATION_EXISTS"
-        may_reuse = not unknown and not occupied
+        research_study = plan.get("research_study")
+        may_reuse = research_study is None and not unknown and not occupied
         if may_reuse and draft.workspace.exists() and not self._approved_source_intact(draft):
             raise ReproError("SOURCE_CHANGED", "原工作区源文件已变化，请重新导入并生成计划")
         environment = None
@@ -946,7 +982,7 @@ class ReproService:
             if target:
                 target = {**target, "argv": ["python", *target["argv"][1:]]}
             self._prepare_plan(draft, source_store, source, target,
-                               approval_mode=plan["authorization"].get("approval_mode"))
+                               approval_mode=plan["authorization"].get("approval_mode"), research_study=research_study)
             body = dict(draft.plan)
             if proposal := plan.get("minimum_validation"):
                 body["minimum_validation"] = proposal
@@ -978,6 +1014,8 @@ class ReproService:
 
         self._require_compatible_history(persistence.get(run_id))
         previous = self.runs.get(run_id)
+        if previous is not None and (previous.plan or {}).get("research_study"):
+            raise ReproError("RESEARCH_PLAN_SCOPED", "请在原研究讨论中修改实验并准备新版本。")
         if previous is None or not previous.can_revise_environment:
             raise ReproError("WORKSPACE_ENV_UNAVAILABLE",
                              "只有当前进程已暂停的运行可以修订环境，且工作区需有普通文件形式的 .venv")
@@ -1086,6 +1124,8 @@ class ReproService:
         if previous is None:
             raise ReproError('RUN_NOT_FOUND', '没有这个复现运行')
         data, plan = previous.snapshot, previous.snapshot.get('plan')
+        if plan and plan.get("research_study"):
+            raise ReproError("RESEARCH_PLAN_SCOPED", "请在原研究讨论中修改实验并准备新版本。")
         if (not plan or plan['version'] != version or plan['hash'] != plan_hash
                 or persistence.canonical_hash({k: v for k, v in plan.items() if k != 'hash'}) != plan_hash):
             raise ReproError('PLAN_MISMATCH', '计划已变更，请重新核对。')
@@ -1134,7 +1174,8 @@ class ReproService:
         if run.plan.get('blockers'):
             raise ReproError('PLAN_BLOCKED', '计划仍有未解决的环境条件，请先核对阻断项。')
         owner = uuid.uuid4().hex
-        if not persistence.transition(run_id, "approved", "preparing", plan_hash, owner=owner):
+        if not persistence.transition(run_id, "approved", "preparing", plan_hash, owner=owner,
+                                      research_plan=run.plan if run.plan.get("research_study") else None):
             raise ReproError("RUN_BUSY", "此计划已开始执行")
         run.status, run.lease_owner, run.checkpoint = "preparing", owner, "claimed"
         self.runs[run.id] = run
@@ -1238,10 +1279,20 @@ class ReproService:
                 run.status = "cancelled"
                 return
             if not valid:
-                run.finish("blocked", "已批准的 Python 在当前沙箱内不可用", ["检查沙箱与 Python 配置后创建新计划"], None)
-                run.status = "done"
+                context = plan.get("research_study")
+                summary = "已批准的 Python 在当前受控运行环境中不可用。"
+                run.finish("blocked", summary, ["检查运行环境与 Python 配置后创建新计划"], None)
+                if context:
+                    run.error = summary
+                    run.error_code = (run.steps[-1].get("outcome") if run.steps else None) or "RESEARCH_PREFLIGHT_FAILED"
+                run.status = "failed" if context else "done"
                 return
-            await self._round(run, self._intake_message(run), limits)
+            if plan.get("research_study"):
+                from .research_execution import run_reviewed_study
+
+                await run_reviewed_study(run)
+            else:
+                await self._round(run, self._intake_message(run), limits)
         except asyncio.CancelledError:
             run.status, run.error = "interrupted", "执行已中断，请检查最后一步"
             raise
@@ -1330,7 +1381,8 @@ class ReproService:
         services.pop("approvals", None)
         context = ToolContext(run.session.id, "reviewed-preflight", str(run.workspace), services)
         try:
-            result = await argv_handler(context, argv, timeout_s=15, tool="repro_preflight")
+            timeout = (run.plan or {}).get("authorization", {}).get("preflight_seconds", 15)
+            result = await argv_handler(context, argv, timeout_s=timeout, tool="repro_preflight")
             step["logs"] = save_logs(run.workspace, step["id"], result)
             version = f"Python {pinned['version']}"
             verified = result.get("outcome") == "ok" and result.get("exit_code") == 0 and any(
@@ -1707,6 +1759,8 @@ class ReproService:
 
         run = self.get(run_id)
         self._require_compatible_history(run)
+        if (run.to_dict().get("plan") or {}).get("research_study"):
+            raise ReproError("RESEARCH_PLAN_SCOPED", "请在原研究讨论中创建恢复方案，重新批准后开始。")
         if isinstance(run, persistence.HistoricalRun):
             raise ReproError("RUN_STALE", "历史记录为只读，请打开仍在运行的会话")
         if run.task and not run.task.done():

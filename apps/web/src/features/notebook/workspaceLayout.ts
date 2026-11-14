@@ -32,11 +32,12 @@ export function resolveWorkspaceLayout(
   selection: WorkspaceSelection,
   reader: boolean,
   note: boolean,
+  research = false,
 ) {
   const wide = viewport >= 1440
   const mainMinimum = wide ? 560 : 520
   const leftWidth = wide ? (reader ? 400 : 280) : (reader ? 360 : 320)
-  const rightWidth = wide ? (note ? 440 : 300) : (note ? 360 : 320)
+  const rightWidth = research && wide ? 352 : wide ? (note ? 440 : 300) : (note ? 360 : 320)
   const widths = { left: leftWidth, right: rightWidth }
   const selectedWidths = ([ 'left', 'right' ] as const).filter((side) => selection[side]).map((side) => widths[side])
   const minimumSide = selection.active === 'main'

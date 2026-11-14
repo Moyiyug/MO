@@ -1,0 +1,23 @@
+"""Prepared comparison harness. Receives only the current outer sample."""
+
+from random import Random
+
+
+DOMAIN = "{domain}"
+METHOD_ID = "{method}"
+PARAMETERS = {{
+{parameters}}}
+
+
+def candidate(sample: list[float], seed: int) -> tuple[float, float]:
+    rng = Random(seed)
+    n = len(sample)
+    means = sorted(sum(rng.choices(sample, k=n)) / n for _ in range({bootstrap_resamples}))
+
+    def quantile(p):
+        position = p * (len(means) - 1)
+        i = int(position)
+        return means[i] + (means[i + 1] - means[i]) * (position - i)
+
+    alpha_half = (1 - {confidence}) / 2
+    return quantile(alpha_half), quantile(1 - alpha_half)

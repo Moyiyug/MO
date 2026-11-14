@@ -55,6 +55,12 @@ POST /api/tasks（PLANNING）
 
 结构化实验设计由 `services/experiment_design.py` 检查，复用开题 state JSON、ResearchArtifact 负载和 Repro 计划。设计检查与固定命令验收分别保存。执行规模、失败重试和恢复尝试沿用 Repro checkpoint 与 lease。恢复计划保留来源和前一尝试链接，重新批准并显式执行。
 
+### 1.4 交互式研究开题（`/proposals`）
+
+自由讨论从已有题目进入，复用对话、来源和引用校验。当前研究摘要保存在开题 JSON 状态。人工编辑、字段固定、AI 建议和撤销按修订号处理，旧五阶段模式继续读写。入口为 `routers/proposals.py`、`services/proposal_service.py` 与 `services/research_draft.py`。
+
+提案由 `services/research_experiments.py` 关联研究版本，使用受审阅的老虎机和置信区间覆盖率实验。准备固定源与评估协议，复用 Repro 计划、批准、执行权、恢复和证据。已核查测量回到原讨论。`memory/research.py` 从现有记忆和概念记录提供本项目的辅导偏好和学习线索。详见 [后端接口](MO_Backend.md#44-交互式研究开题ir-01ir-08) 与 [执行边界](MO_Repro.md)。
+
 ## 2. 技术栈
 
 | 层 | 当前实现 | 入口 |
@@ -78,8 +84,8 @@ POST /api/tasks（PLANNING）
 | `agents/` | `runtime.py`（AgentTurnRuntime）、`skills/catalog.py`（7 个 skill）、`tools/domain_tools.py`（28 个工具）+ `registry.py` + `result_budget.py`、`policy.py`（审批判定）、`guards.py`（每轮 6 次有效调用预算、重复/失误防护） |
 | `workflows/` | 计划图 `graph.py`、执行图 `execute_graph.py`、节点在 `nodes/` |
 | `adapters/` | `model_gateway/`、`repo_discovery/`、`repo_ingest/`（worker 子进程）、`embeddings/`、`paper_research/`（PaperQA、gpt-researcher、research worker）、`paper_sources/`、`sandbox/` |
-| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、`repro_memory_tables.py`、各 repository、`alembic/versions/0001…0022`、`migrate.py` |
-| `repro/` | 来源 `sources`、环境 `planner/probe/profiles/environment`、目标 `contracts`、执行 `service/tools/lifecycle`、证据 `verification/compare`、历史 `persistence`、资料包 `bundle` |
+| `storage/` | `tables.py`、`agent_tables.py`、`repo_ingest_tables.py`、`repro_memory_tables.py`、各 repository、`alembic/versions/0001…0023`、`migrate.py` |
+| `repro/` | 来源 `sources`、环境 `planner/probe/profiles/environment`、目标 `contracts`、执行 `service/tools/lifecycle`、证据 `verification/compare`、历史 `persistence`、资料包 `bundle`；内置研究实验 `research_examples/`、`research_execution.py` |
 | `models/` | Pydantic API / 领域模型与枚举 |
 | `prompts/` | 模型提示词文件 |
 | `tests/` | `unit/`、`integration/`、`evals/`（真实模型 Agent 评测，不被 pytest 收集）、`slow_tests.txt` |
@@ -97,6 +103,7 @@ POST /api/tasks（PLANNING）
 | 仓库摄取 / 论文 / 机制 | `repo_ingest_records`、`paper_records`、`paper_cards`、`paper_scout_results`、`mechanism_explainers` |
 | Agent | `conversations`、`conversation_messages`、`conversation_events`、`agent_turns`、`agent_tool_calls`、`agent_approvals` |
 | 笔记本 | `notebook_sources`、`notebook_source_chunks`、`notebook_notes`、`notebook_settings`（含 `revision`）、`learning_preferences`、`notebook_concept_mastery`、`notebook_learning_sessions`（含 `preference_snapshot`）、`notebook_learning_events` |
+| 开题 | `proposal_projects`（研究摘要）、`proposal_events`（编辑及执行预算记录）、`research_experiments`（提案版本，迁移 `0023_research_experiments`） |
 | 本地复现实验 | `repro_projects`、`repro_runs`、`repro_steps`、`repro_artifacts`、`repro_checkpoints`（公开快照、追加报告与执行权）、`repro_requests`（请求输入指纹与接受关联） |
 
 `pending_interrupts.approval_scope`（`0022_step_approval_scope`）保存步骤审批时的完整公开对象与指纹。GET 不生成对象，批准绑定中断与指纹，恢复执行重新核对实际对象。历史缺失、不可安全展示或对象变化时不能直接批准新动作；完整契约与旧聊天工具的引导行为见 [后端上下文](MO_Backend.md)。

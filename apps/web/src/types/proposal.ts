@@ -1,7 +1,9 @@
 import type { ExperimentDesign, ExperimentReview } from './experimentDesign'
+import type { ResearchDraft } from './researchWorkspace'
 
 export type ProposalStage = 'intake' | 'landscape' | 'converge' | 'vet' | 'contract'
 export type ProposalDepth = 'fast' | 'deep'
+export type ProposalMode = 'discussion' | 'guided'
 
 export interface ProposalQuestion {
   id: string
@@ -141,6 +143,8 @@ export interface TaskProposal {
 }
 
 export interface ProposalView {
+  mode?: ProposalMode
+  research?: ResearchDraft
   id: string
   conversation_id: string
   depth: ProposalDepth
@@ -175,6 +179,7 @@ export interface ProposalView {
 }
 
 export interface ProposalSummary {
+  mode?: ProposalMode
   id: string
   conversation_id: string
   title: string

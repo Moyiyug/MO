@@ -14,6 +14,8 @@ from sqlmodel import Session, SQLModel, create_engine
 from mo_api.storage.db import init_db
 from mo_api.storage.migrations import alembic_config, current_revision, head_revision
 from mo_api.storage.migrate import main
+from mo_api.storage.agent_tables import ConversationTable
+from mo_api.storage.repro_memory_tables import ResearchExperimentTable
 from mo_api.storage.tables import TaskTable
 from mo_api.storage.migrations import include_object
 
@@ -31,7 +33,7 @@ def _engine(tmp_path, monkeypatch):
 def test_empty_database_matches_metadata(tmp_path, monkeypatch):
     engine = _engine(tmp_path, monkeypatch)
     init_db()
-    assert current_revision(engine) == head_revision(engine) == "0022_step_approval_scope"
+    assert current_revision(engine) == head_revision(engine) == "0023_research_experiments"
     with engine.connect() as connection:
         diff = compare_metadata(
             MigrationContext.configure(connection, opts={"compare_type": True, "include_object": include_object}),
@@ -47,11 +49,42 @@ def test_legacy_database_is_stamped_without_losing_rows(tmp_path, monkeypatch):
         session.add(TaskTable(id="t1", goal="keep", status="DRAFT"))
         session.commit()
     init_db()
-    assert current_revision(engine) == "0022_step_approval_scope"
+    assert current_revision(engine) == "0023_research_experiments"
     with Session(engine) as session:
         row = session.get(TaskTable, "t1")
     assert row is not None
     assert row.goal == "keep"
+
+
+def test_research_experiments_upgrade_preserves_data_and_repairs_missing_index(tmp_path, monkeypatch):
+    engine = _engine(tmp_path, monkeypatch)
+    config = alembic_config(engine)
+    command.upgrade(config, "0022_step_approval_scope")
+    assert not inspect(engine).has_table("research_experiments")
+    with Session(engine) as session:
+        session.add(ConversationTable(id="proposal-1", status="active", kind="proposal"))
+        session.commit()
+
+    command.upgrade(config, "head")
+    assert current_revision(engine) == "0023_research_experiments"
+    with Session(engine) as session:
+        assert session.get(ConversationTable, "proposal-1").kind == "proposal"
+        session.add(ResearchExperimentTable(id="experiment-1", conversation_id="proposal-1",
+                                            request_hash="original", versions=[{"revision": 1}]))
+        session.commit()
+
+    # Recover a table created before Alembic was stamped, even if its index is missing.
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX ix_research_experiments_conversation_id")
+    command.stamp(config, "0022_step_approval_scope")
+    command.upgrade(config, "head")
+
+    assert {"ix_research_experiments_conversation_id"} <= {
+        index["name"] for index in inspect(engine).get_indexes("research_experiments")
+    }
+    with Session(engine) as session:
+        assert session.get(ResearchExperimentTable, "experiment-1").versions == [{"revision": 1}]
+    _assert_matches_metadata(engine)
 
 
 def test_stale_revision_without_auto_upgrade_refuses_startup(tmp_path, monkeypatch):
@@ -75,7 +108,7 @@ def test_cli_current_prints_head(tmp_path, monkeypatch, capsys):
     _engine(tmp_path, monkeypatch)
     init_db()
     assert main(["current"]) == 0
-    assert "head=0022_step_approval_scope" in capsys.readouterr().out
+    assert "head=0023_research_experiments" in capsys.readouterr().out
 
 
 def _assert_matches_metadata(engine):
@@ -100,7 +133,7 @@ def test_cli_upgrade_adopts_legacy_database(tmp_path, monkeypatch, capsys):
     assert main(["upgrade"]) == 0
     out = capsys.readouterr().out
     assert "stamped legacy database at 0001_baseline" in out
-    assert "upgraded to 0022_step_approval_scope" in out
+    assert "upgraded to 0023_research_experiments" in out
     assert current_revision(engine) == head_revision(engine)
     with Session(engine) as session:
         assert session.get(TaskTable, "t1").goal == "keep"
@@ -132,7 +165,7 @@ def test_legacy_database_missing_old_columns_gets_them_added(tmp_path, monkeypat
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE repo_ingest_records DROP COLUMN budget")
     init_db()
-    assert current_revision(engine) == "0022_step_approval_scope"
+    assert current_revision(engine) == "0023_research_experiments"
     _assert_matches_metadata(engine)
 
 
@@ -240,7 +273,7 @@ def test_lens_migration_preserves_old_rows_on_a_copy(tmp_path) -> None:
     )
     copy_config = alembic_config(copy_engine)
     command.upgrade(copy_config, "head")
-    assert current_revision(copy_engine) == "0022_step_approval_scope"
+    assert current_revision(copy_engine) == "0023_research_experiments"
 
     def _snapshot(connection):
         settings = connection.exec_driver_sql("SELECT settings, revision FROM notebook_settings").one()
@@ -301,5 +334,5 @@ def test_renamed_branch_revision_upgrades_to_head(tmp_path, monkeypatch, old_rev
         connection.execute(text("ALTER TABLE conversation_messages ADD COLUMN meta JSON"))
         connection.execute(text(f"UPDATE alembic_version SET version_num = '{old_revision}'"))
     upgrade_to_head(engine)
-    assert current_revision(engine) == head_revision(engine) == "0022_step_approval_scope"
+    assert current_revision(engine) == head_revision(engine) == "0023_research_experiments"
     assert "learning_preferences" in set(inspect(engine).get_table_names())

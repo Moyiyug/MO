@@ -17,8 +17,14 @@ from sqlmodel import Session
 
 from ..models.agent import ConversationCreateRequest
 from ..models.experiment_design import ExperimentDesign
+from ..models.research_draft import ResearchPatch, ResearchUndo
+from ..repro.service import ReproError
+from ..repro.sources import SourceError
 from ..services.conversation_service import ConversationService
 from ..services.proposal_service import ProposalError, ProposalService
+from ..services.research_experiments import (
+    ExperimentBinding, ExperimentCreate, ExperimentEdit, ExperimentPrepare, ResearchExperiments,
+)
 from ..services.task_service import TaskService
 from ..storage.db import get_session
 from .conversations import get_conversation_service_dependency
@@ -30,6 +36,7 @@ class ProposalCreate(BaseModel):
     seed: str = Field(default="", max_length=2000)
     title: str | None = Field(default=None, max_length=120)
     depth: Literal["fast", "deep"] = "fast"
+    mode: Literal["guided", "discussion"] = "guided"
 
 
 class AnswerItem(BaseModel):
@@ -89,6 +96,7 @@ def _err(exc: ProposalError) -> JSONResponse:
     code = 404 if exc.code in ("NOT_FOUND", "NO_PROPOSAL") else 409 if exc.code in (
         "WRONG_STAGE", "GATE_NOT_MET", "DEPTH_DOWNGRADE", "FRONTIER_OPEN", "LAST_STAGE",
         "EXPERIMENT_DESIGN_BLOCKED", "EXPERIMENT_DESIGN_NEEDS_INFORMATION", "PROPOSAL_ARCHIVED", "PROPOSAL_BUSY",
+        "EXPERIMENT_CHANGED", "EXPERIMENT_BLOCKED", "RESEARCH_CONFLICT", "RESEARCH_VERSION_MISMATCH", "RESEARCH_EVALUATION_REUSED",
     ) else 422
     return JSONResponse(status_code=code, content={"error": exc.code, "detail": exc.message, "resolution": exc.resolution})
 
@@ -128,6 +136,7 @@ def list_proposals(session: Session = Depends(get_session)) -> list[dict[str, An
         out.append({
             "id": row.id, "conversation_id": row.conversation_id, "title": conv.title or row.seed[:40] or "未命名开题",
             "stage": row.stage, "depth": row.depth, "seed": row.seed[:200],
+            "mode": row.state.get("mode", "guided"),
             "direction": next((d["title"] for d in row.state.get("directions", []) if d["id"] == row.state.get("chosen_direction")), None),
             "task_count": sum(1 for t in row.state.get("task_proposals", []) if t.get("task_id")),
             "updated_at": row.updated_at.isoformat(),
@@ -145,7 +154,7 @@ def create_proposal(
     conv = conversations.create(ConversationCreateRequest(title=title))
     service = ProposalService(session)
     try:
-        service.create(conv.id, seed=body.seed, depth=body.depth)
+        service.create(conv.id, seed=body.seed, depth=body.depth, mode=body.mode)
     except ProposalError as exc:
         return _err(exc)
     return public_view(service, conv.id)
@@ -180,6 +189,75 @@ def delete_proposal(cid: str, session: Session = Depends(get_session)) -> Respon
 @router.post("/{cid}/answers")
 def answer(cid: str, body: AnswersBody, session: Session = Depends(get_session)):
     return _act(session, cid, lambda s: s.record_answers(cid, [a.model_dump() for a in body.answers]))
+
+
+@router.patch("/{cid}/research")
+def edit_research(cid: str, body: ResearchPatch, session: Session = Depends(get_session)):
+    return _act(session, cid, lambda s: s.patch_research(cid, body))
+
+
+@router.post("/{cid}/research/undo")
+def undo_research(cid: str, body: ResearchUndo, session: Session = Depends(get_session)):
+    return _act(session, cid, lambda s: s.undo_research(cid, body))
+
+
+@router.get("/{cid}/research/guide/{topic}")
+def read_research_guide(cid: str, topic: str, session: Session = Depends(get_session)):
+    from ..repro.research_examples.guides import GUIDES
+
+    proposal = ProposalService(session).get(cid)
+    if proposal is None or proposal.state.get("mode") != "discussion" or topic not in GUIDES:
+        return _err(ProposalError("NOT_FOUND", "找不到这份内置方法说明。"))
+    return GUIDES[topic]
+
+
+@router.get("/{cid}/experiments")
+def list_experiments(cid: str, session: Session = Depends(get_session)):
+    try:
+        return ResearchExperiments(session).list(cid)
+    except ProposalError as exc:
+        return _err(exc)
+
+
+@router.post("/{cid}/experiments")
+def create_experiment(cid: str, body: ExperimentCreate, session: Session = Depends(get_session)):
+    try:
+        return ResearchExperiments(session).create(cid, body)
+    except ProposalError as exc:
+        return _err(exc)
+
+
+@router.patch("/{cid}/experiments/{experiment_id}")
+def edit_experiment(cid: str, experiment_id: str, body: ExperimentEdit, session: Session = Depends(get_session)):
+    try:
+        return ResearchExperiments(session).revise(cid, experiment_id, body)
+    except ProposalError as exc:
+        return _err(exc)
+
+
+@router.post("/{cid}/experiments/{experiment_id}/prepare")
+async def prepare_experiment(cid: str, experiment_id: str, body: ExperimentPrepare, session: Session = Depends(get_session)):
+    try:
+        return await ResearchExperiments(session).prepare(cid, experiment_id, body.revision)
+    except ProposalError as exc:
+        return _err(exc)
+    except (ReproError, SourceError) as exc:
+        from ..repro.routes import _err as repro_error
+
+        return repro_error(exc)
+
+
+@router.post("/{cid}/experiments/{experiment_id}/{action}")
+async def act_on_experiment(cid: str, experiment_id: str, action: Literal["approve", "start", "recover", "cancel"],
+                            body: ExperimentBinding, session: Session = Depends(get_session)):
+    try:
+        return await ResearchExperiments(session).act(cid, experiment_id, action, body)
+    except ProposalError as exc:
+        return _err(exc)
+    except (ReproError, SourceError) as exc:
+        from ..repro.routes import _err as repro_error
+
+        return repro_error(exc)
 
 
 @router.post("/{cid}/landscape/{item_id}/label")

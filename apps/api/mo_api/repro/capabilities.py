@@ -28,6 +28,8 @@ def capabilities(run, data: dict) -> dict:
     busy = live and run.task is not None and not run.task.done()
     if data.get('error_code') == persistence.EXECUTION_POLICY_UNSUPPORTED:
         return dict(allowed_actions=actions, required_inputs=required)
+    if plan and plan.get('research_study'):
+        return dict(allowed_actions=actions, required_inputs=required)
     owned, retired, compatible, owns_session = False, False, True, True
     if plan:
         with Session(db.get_engine()) as session:

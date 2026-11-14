@@ -1,0 +1,17 @@
+"""Prepared comparison harness. Receives only the current outer sample."""
+
+from math import sqrt
+from statistics import NormalDist, mean, stdev
+
+
+DOMAIN = "{domain}"
+METHOD_ID = "{method}"
+PARAMETERS = {{
+{parameters}}}
+
+
+def candidate(sample: list[float], seed: int) -> tuple[float, float]:
+    avg = mean(sample)
+    critical = NormalDist().inv_cdf((1 + {confidence}) / 2)
+    error = critical * stdev(sample) / sqrt(len(sample))
+    return avg - error, avg + error

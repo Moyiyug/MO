@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProposalSummary } from '@/types/proposal'
+import { useAgentUiStore } from '@/stores/agentUiStore'
 
 import { ProposalListView } from './ProposalListView'
 
@@ -65,25 +66,28 @@ describe('ProposalListView hub', () => {
     refetch.mockReset()
   })
 
-  it('presents the research entry heading without a history popover', () => {
+  it('presents a blank research editor and history without example shortcuts', () => {
     renderHub()
-    expect(screen.getByRole('heading', { name: '把一个想法，变成研究方向' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '开题工作台' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: '研究想法' })).not.toHaveAttribute('placeholder')
+    expect(screen.queryByRole('group', { name: '研究想法示例' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: '试跑实验样例' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^历史$/ })).toBeNull()
   })
 
-  it('fills a suggested idea without creating a proposal and submits the selected depth', async () => {
-    createProposal.mockResolvedValue({ conversation_id: 'example' })
+  it('submits a typed idea with the selected guided depth', async () => {
+    createProposal.mockResolvedValue({ conversation_id: 'guided' })
     renderHub()
-    const suggestion = within(screen.getByRole('group', { name: '研究想法示例' })).getAllByRole('button')[0]
-    fireEvent.click(suggestion)
     const seed = screen.getByRole('textbox', { name: '研究想法' })
-    expect(seed).toHaveValue('小模型靠检索能否追上大模型的问答效果？')
+    fireEvent.change(seed, { target: { value: '比较两种策略的适应速度。' } })
     expect(createProposal).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '分步开题' }))
     const deep = screen.getByRole('radio', { name: /深入/ })
     expect(deep).toHaveAttribute('type', 'radio')
     fireEvent.click(deep)
     fireEvent.click(screen.getByRole('button', { name: '开始开题' }))
-    await waitFor(() => expect(createProposal).toHaveBeenCalledWith({ seed: '小模型靠检索能否追上大模型的问答效果？', depth: 'deep' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/proposals/guided', { state: { returnToPreviousEntry: true } }))
+    expect(createProposal).toHaveBeenCalledWith({ seed: '比较两种策略的适应速度。', depth: 'deep', mode: 'guided' })
   })
 
   it('requires a list read after a lost create response and offers the matching record without replaying the write', async () => {
@@ -133,6 +137,8 @@ describe('ProposalListView hub', () => {
     expect(navigate).toHaveBeenCalledWith('/proposals/history')
   })
 })
+
+beforeEach(() => useAgentUiStore.getState().clearDraft('proposal-entry'))
 
 it('focuses the new proposal editor without submitting', () => {
   createProposal.mockClear()

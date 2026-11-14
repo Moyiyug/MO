@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ChevronDown, CornerDownRight, FolderGit2, GraduationCap, Layers, Lightbulb, MessagesSquare, MoreVertical, Plus, RefreshCw, Settings2 } from 'lucide-react'
+import { ArrowDown, ArrowLeft, BookOpen, ChevronDown, CornerDownRight, FlaskConical, FolderGit2, GraduationCap, Layers, Lightbulb, MessagesSquare, MoreVertical, Plus, RefreshCw, Settings2, Telescope } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
@@ -28,7 +28,7 @@ import { AgentContextDrawer } from '@/features/agent/components/AgentContextDraw
 import type { AgentComposerProps } from '@/features/agent/components/AgentComposer'
 import type { MessageTimelineProps } from '@/features/agent/components/MessageTimeline'
 import { createIdempotencyKey } from '@/lib/idempotencyKey'
-import { useAgentUiStore, type SourcePreviewTarget } from '@/stores/agentUiStore'
+import { useAgentUiStore, type ResearchWorkspaceTab, type SourcePreviewTarget } from '@/stores/agentUiStore'
 import type { AgentToolChoice, Conversation, ConversationMessage } from '@/types/agent'
 import type { NotebookSource } from '@/types/notebook'
 
@@ -52,10 +52,18 @@ import { useChatFollow } from './useChatFollow'
 import { useStudioGeneration } from './useStudioGeneration'
 import { activateWorkspacePanel, closeWorkspacePanel, initialWorkspaceSelection, resolveWorkspaceLayout, WORKSPACE_GAP, WORKSPACE_RAIL_WIDTH, type WorkspaceSelection } from './workspaceLayout'
 import { useProposal } from '@/api/proposals'
+import { studyError, useResearchExperiments, useStudyAction } from '@/api/researchWorkspace'
 import { ProposalCurrentStage, ProposalPanel, ProposalProgress } from '@/features/proposal/ProposalPanel'
 import { ProposalStageRail } from '@/features/proposal/ProposalStageRail'
 import { ProposalEmptyState } from '@/features/proposal/ProposalEmptyState'
+import { ResearchDialogs, ResearchGuideDialog, ResearchWelcome } from '@/features/proposal/ResearchDiscussion'
+import { ResearchLearningPanel } from '@/features/proposal/ResearchLearningPanel'
+import { ResearchExperimentIndex, ResearchOverview } from '@/features/proposal/ResearchOverview'
+import { ResearchStudyCard } from '@/features/proposal/ResearchStudyCard'
 import type { ProposalStage } from '@/types/proposal'
+import type { ResearchEntryState, ResearchExperiment } from '@/types/researchWorkspace'
+
+import '@/styles/research-workspace.css'
 
 /** Typography only — no disclosure fold on chat bubbles (playtest: users hated mid-answer「展开详情»). */
 const ANSWER_READABLE = true
@@ -120,6 +128,9 @@ function NotebookWorkspace({
   timeline,
   onCompact,
 }: NotebookLayoutProps) {
+  const { state: entryState } = useLocation()
+  const [entrySample] = useState(() => (entryState as ResearchEntryState | null)?.researchSample)
+  const [researchBookmark] = useState(() => useAgentUiStore.getState().researchWorkspace[conversationId])
   const sources = useNotebookSources(conversationId)
   const notes = useNotebookNotes(conversationId)
   const guide = useNotebookGuide(conversationId)
@@ -134,9 +145,9 @@ function NotebookWorkspace({
   const guidedOn = Boolean(settings.data?.guided)
   const [visitedGuided, setVisitedGuided] = useState(false)
   if (guidedOn && !visitedGuided) setVisitedGuided(true)
-  const setGuided = (on: boolean) => {
+  const setGuided = (on: boolean, callbacks?: { onSuccess: () => void; onError: () => void }) => {
     if (!settings.data || on === guidedOn || runBlocked) return
-    patchSettings.mutate({ guided: on, expected_revision: settings.data.revision })
+    patchSettings.mutate({ guided: on, expected_revision: settings.data.revision }, callbacks)
   }
   const openSourcePreview = useAgentUiStore((state) => state.openSourcePreview)
   const closeSourcePreview = useAgentUiStore((state) => state.closeSourcePreview)
@@ -232,8 +243,28 @@ function NotebookWorkspace({
   const [openNoteId, setOpenNoteId] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
   const isProposal = destination === 'proposal'
+  const proposal = useProposal(conversationId, isProposal, isProposal && activeTurn)
+  const discussion = isProposal && proposal.data?.mode === 'discussion'
+  const [seenDiscussion, setSeenDiscussion] = useState(discussion)
+  if (seenDiscussion !== discussion) {
+    setSeenDiscussion(discussion)
+    if (discussion) setSelection({ active: 'main', preferred: 'right', left: false, right: true })
+  }
+  const experiments = useResearchExperiments(conversationId, discussion)
+  const exampleAction = useStudyAction(conversationId)
+  const exampleIds = useRef<Partial<Record<'bandit' | 'coverage', string>>>({})
+  const [researchTab, setResearchTab] = useState<ResearchWorkspaceTab>(researchBookmark?.tab ?? (entrySample ? 'experiments' : 'summary'))
+  const [visitedLearning, setVisitedLearning] = useState(false)
+  if (researchTab === 'learning' && !visitedLearning) setVisitedLearning(true)
+  const [researchDialog, setResearchDialog] = useState<{ kind: 'new' | 'compare'; run?: string } | null>(null)
+  const dialogOrigin = useRef<HTMLElement | null>(null)
+  const [guideTopic, setGuideTopic] = useState<string | null>(null)
+  const [discussionTarget, setDiscussionTarget] = useState<string | null>(() => researchBookmark
+    ? researchBookmark.targetId : entrySample?.experimentId ? `study-${entrySample.experimentId}` : null)
+  const [focusTarget, setFocusTarget] = useState(!researchBookmark)
+  const [requestedRun, setRequestedRun] = useState<{ id: string; token: number } | null>(null)
   const readerOpen = sourcePreview?.notebookId === conversationId
-  const layout = resolveWorkspaceLayout(space.viewport, space.available, selection, readerOpen, openNoteId !== null)
+  const layout = resolveWorkspaceLayout(space.viewport, space.available, selection, readerOpen, openNoteId !== null, discussion)
   const leftVisible = layout.panels.includes('left')
   const mainVisible = layout.panels.includes('main')
   const rightVisible = layout.panels.includes('right')
@@ -283,7 +314,6 @@ function NotebookWorkspace({
     closeSourcePreview()
     setSelection(activateWorkspacePanel(citationOrigin.selection, citationOrigin.panel))
   }
-  const proposal = useProposal(conversationId, isProposal, isProposal && activeTurn)
   const [viewingStage, setViewingStage] = useState<ProposalStage | null>(null)
   const proposalStage = proposal.data?.stage
   const [seenStage, setSeenStage] = useState(proposalStage)
@@ -293,9 +323,24 @@ function NotebookWorkspace({
   }
   const proposalSeq = messages[messages.length - 1]?.seq ?? 0
   const refetchProposal = proposal.refetch
+  const refetchExperiments = experiments.refetch
   useEffect(() => {
     if (isProposal) void refetchProposal()
   }, [isProposal, proposalSeq, activeTurn, refetchProposal])
+  useEffect(() => {
+    if (discussion) void refetchExperiments()
+  }, [discussion, proposalSeq, activeTurn, refetchExperiments])
+  useLayoutEffect(() => {
+    if (!mainVisible || !discussionTarget || selection.active !== 'main') return
+    const target = document.getElementById(discussionTarget)
+    if (!target) return
+    const frame = requestAnimationFrame(() => {
+      target.scrollIntoView({ block: discussionTarget.startsWith('study-') ? 'start' : 'nearest' })
+      if (focusTarget) target.focus({ preventScroll: true })
+      setDiscussionTarget(null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [discussionTarget, focusTarget, mainVisible, selection.active, experiments.data, proposalSeq])
 
   const titleById = useMemo(
     () => Object.fromEntries((taskOptions.data ?? []).map((task) => [task.task_id, task.title])),
@@ -396,6 +441,88 @@ function NotebookWorkspace({
   const title = notebookTitle(conversation.title, titleById)
   const hasMessages = messages.length > 0
   const questions = guide.data?.questions ?? []
+  const researchDraft = proposal.data?.research
+  const researchTitle = researchDraft?.fields.question.value || proposal.data?.seed || title
+  const experimentRows = experiments.data?.experiments ?? []
+  const comparableRuns = experimentRows.flatMap(item => item.versions.flatMap(version => version.runs.filter(run => run.result))).length
+  const missingEntrySample = entrySample && !entrySample.experimentId && experiments.data && !experimentRows.some(experiment =>
+    experiment.versions[0].spec.domain === entrySample.domain)
+  const anchorByExperiment: Record<string, string> = {}
+  for (const experiment of experimentRows) {
+    const userMessage = messages.find(message => message.id === experiment.versions[0].message_id)
+    if (!userMessage) continue
+    const assistant = messages.find(message => message.turn_id === userMessage.turn_id && message.role === 'assistant')
+    anchorByExperiment[experiment.id] = assistant?.id ?? userMessage.id
+  }
+  const discussionBusy = activeTurn || archived || runBlocked || (guidedOn && patchSettings.isPending)
+  function saveResearchTab(tab: ResearchWorkspaceTab) {
+    const store = useAgentUiStore.getState()
+    store.saveResearchWorkspace(conversationId, { tab, targetId: store.researchWorkspace[conversationId]?.targetId ?? null })
+    setResearchTab(tab)
+  }
+  function openResearch(tab: ResearchWorkspaceTab) {
+    saveResearchTab(tab)
+    showSideFromMain('right')
+  }
+  function focusDiscussion(id: string) {
+    if (guidedOn) setGuided(false)
+    if (discussion) useAgentUiStore.getState().saveResearchWorkspace(conversationId, { tab: researchTab, targetId: id })
+    setFocusTarget(true)
+    setDiscussionTarget(id)
+    showPanel('main')
+  }
+  function askFromResearch(text: string) {
+    useAgentUiStore.getState().saveResearchWorkspace(conversationId, { tab: researchTab, targetId: null })
+    setDiscussionTarget(null)
+    showPanel('main')
+    if (guidedOn) {
+      setSendError(null)
+      setGuided(false, {
+        onSuccess: () => void send(text),
+        onError: () => setSendError('暂未确认已切换到研究讨论。本次问题还未提交，可以重试。'),
+      })
+    } else {
+      jumpToLatest()
+      void send(text)
+    }
+  }
+  function openResearchDialog(kind: 'new' | 'compare', run?: string) {
+    const trigger = document.activeElement
+    dialogOrigin.current = trigger instanceof HTMLElement ? trigger : null
+    setResearchDialog({ kind, run })
+  }
+  function createExample(domain: 'bandit' | 'coverage', request?: string) {
+    if (archived || exampleAction.isPending) return
+    const requestId = request ?? exampleIds.current[domain] ?? createIdempotencyKey('study')
+    exampleIds.current[domain] = requestId
+    exampleAction.mutate({ type: 'create', request_id: requestId, example: domain }, {
+      onSuccess: item => { delete exampleIds.current[domain]; focusDiscussion(`study-${item.id}`) },
+    })
+  }
+  const studyCard = (experiment: ResearchExperiment) => <ResearchStudyCard key={experiment.id}
+    cid={conversationId} experiment={experiment} examples={experiments.data?.examples ?? []} archived={archived}
+    limitReached={!!experiments.data && (experiments.data.budget.attempts >= experiments.data.budget.max_attempts
+      || experiments.data.budget.seconds >= experiments.data.budget.max_seconds)}
+    requestedRun={requestedRun}
+    askDisabled={discussionBusy}
+    onAsk={archived ? undefined : askFromResearch}
+    onCompare={comparableRuns >= 2 ? run => openResearchDialog('compare', run) : undefined} />
+  function openDiscussionEvidence(evidenceId: string) {
+    if (discussion && evidenceId.startsWith('research-guide:')) {
+      setGuideTopic(evidenceId.slice('research-guide:'.length))
+      return
+    }
+    if (!evidenceId.startsWith('research-run:')) {
+      onEvidence(evidenceId)
+      return
+    }
+    const [, id] = evidenceId.split(':')
+    const experiment = experimentRows.find(row => row.versions.some(version => version.runs.some(run => run.id === id)))
+    if (experiment) {
+      setRequestedRun(previous => ({ id, token: (previous?.token ?? 0) + 1 }))
+      focusDiscussion(`study-${experiment.id}`)
+    }
+  }
 
   const modeSwitch = settings.data && !archived ? (
     <Segmented
@@ -411,7 +538,10 @@ function NotebookWorkspace({
     />
   ) : null
 
-  const emptyState = isProposal ? (
+  const emptyState = discussion ? (
+    <ResearchWelcome question={researchTitle} disabled={discussionBusy} onAsk={askFromResearch}
+      onSources={() => openAddSource(conversationId, 'text')} onExamples={() => openResearch('experiments')} />
+  ) : isProposal ? (
     <ProposalEmptyState seed={proposal.data?.seed ?? ''} disabled={activeTurn || archived || runBlocked} onSend={(text) => void send(text)} />
   ) : (
     <NotebookGuidePanel
@@ -427,21 +557,25 @@ function NotebookWorkspace({
   )
 
   return (
-    <div className={`mo-nb-page${isProposal ? ' m3-proposal-workspace' : ' m3-notebook-workspace'}`}>
+    <div className={`mo-nb-page${isProposal ? ' m3-proposal-workspace' : ' m3-notebook-workspace'}${discussion ? ' ir-workspace' : ''}`}>
       <div className="sr-only" role="status" aria-label="回复进度">
         {completedReplyId ? <span key={completedReplyId}>回复已完成。</span> : null}
       </div>
       <HeaderPortal fallbackClassName="mo-nb-head-fallback">
         <NotebookHeader
           notebookId={conversationId}
-          title={title}
+          title={discussion ? researchTitle : title}
           rawTitle={conversation.title ?? ''}
           streamConnection={streamConnection}
           archived={archived}
           isProposal={isProposal}
+          researchActions={discussion ? <div className="ir-top-actions">
+            <button type="button" className="m3-btn m3-btn--text" onClick={() => showSideFromMain('left')}><BookOpen size={16} /> 资料 <span>{sourceList.length}</span></button>
+            <button type="button" className="m3-btn m3-btn--text" onClick={() => openResearch('experiments')}><FlaskConical size={16} /> 实验 <span>{experimentRows.length}</span></button>
+          </div> : null}
         />
       </HeaderPortal>
-      {isProposal && proposal.data ? <ProposalCurrentStage view={proposal.data} visiblePanels={layout.panels} onOpen={(panel) => {
+      {isProposal && !discussion && proposal.data ? <ProposalCurrentStage view={proposal.data} visiblePanels={layout.panels} onOpen={(panel) => {
         setViewingStage(null)
         panelButtons.current[panel]?.focus({ preventScroll: true })
         showPanel(panel)
@@ -451,7 +585,7 @@ function NotebookWorkspace({
         action={<button type="button" className="m3-btn m3-btn--outlined" disabled={proposal.isFetching}
           onClick={() => void refetchProposal()}>重试</button>} /> : null}
       <ResponsiveWorkspace
-        labels={{ left: isProposal ? '进度' : '来源', main: isProposal ? '讨论' : guidedOn ? '引导学习' : '对话', right: isProposal ? '契约' : 'Studio' }}
+        labels={{ left: isProposal && !discussion ? '进度' : discussion ? '资料' : '来源', main: isProposal ? '讨论' : guidedOn ? '引导学习' : '对话', right: discussion ? '研究' : isProposal ? '契约' : 'Studio' }}
         visiblePanels={layout.panels}
         gridRef={gridRef}
         gridStyle={{ gridTemplateColumns: columns, gap: WORKSPACE_GAP }}
@@ -487,7 +621,7 @@ function NotebookWorkspace({
           ) : null,
         }}
         panels={{
-          left: isProposal ? (
+          left: isProposal && !discussion ? (
             proposal.data ? (
               <ProposalStageRail key={conversationId} view={proposal.data} viewing={viewingStage ?? proposal.data.stage}
                 onView={setViewingStage} busy={activeTurn || archived || runBlocked}>
@@ -514,6 +648,7 @@ function NotebookWorkspace({
             />
           ),
           main: <>
+          {guidedOn && sendError ? <ActionFeedback state="submit-error" description={sendError} /> : null}
           {visitedGuided || guidedOn ? (
             <GuidedLearningView
               active={guidedOn}
@@ -528,7 +663,7 @@ function NotebookWorkspace({
                   : undefined
               }
               modeSwitch={modeSwitch}
-              lensSwitch={<LensQuickSwitch notebookId={conversationId} archived={archived} />}
+              lensSwitch={!discussion ? <LensQuickSwitch notebookId={conversationId} archived={archived} /> : undefined}
               onOpenSettings={() => openSettings()}
               onReviewCards={() => {
                 if (runBlocked) return
@@ -553,8 +688,9 @@ function NotebookWorkspace({
           {!guidedOn ? (
           <section className="mo-nb-chat" aria-label="对话">
             <header className="mo-nb-col-head mo-nb-chat-head">
-              <h2>{isProposal ? '讨论' : '对话'}</h2>
+              <h2>{discussion ? <><Telescope size={18} aria-hidden="true" /> 研究讨论</> : isProposal ? '讨论' : '对话'}</h2>
               <div className="mo-nb-head-tools">
+                {discussion ? <button type="button" className="m3-btn m3-btn--text ir-learning-shortcut" onClick={() => openResearch('learning')}><GraduationCap size={18} /> 学习辅导</button> : null}
                 {modeSwitch}
                 <ChatMenu onOpenSettings={openSettings} onCompact={onCompact} />
               </div>
@@ -563,13 +699,18 @@ function NotebookWorkspace({
               <div className="mo-nb-thread">
               {timeline({
                 emptyState,
+                ...(discussion ? {
+                  afterMessage: (message: ConversationMessage) => experimentRows.filter(row => anchorByExperiment[row.id] === message.id).map(studyCard),
+                  onEvidenceClick: openDiscussionEvidence,
+                   showPreferenceSnapshot: false,
+                } : {}),
                 renderAssistantMarkdown: (message) => (
                   <NotebookMarkdown
                     content={message.content}
                     evidenceIds={message.evidence_ids}
                     chunks={chunks}
                     onSourceRef={openRef}
-                    onEvidence={onEvidence}
+                    onEvidence={discussion ? openDiscussionEvidence : onEvidence}
                     className="mo-msg-prose"
                     readable={ANSWER_READABLE}
                   />
@@ -584,7 +725,10 @@ function NotebookWorkspace({
                 onRegenerate: activeTurn || archived || runBlocked ? undefined : (question) => void send(question),
                 onDiscover: archived ? undefined : (question) => openDiscover(conversationId, question),
               })}
-              {hasMessages && questions.length > 0 && !activeTurn ? (
+              {discussion ? experimentRows.filter(row => !anchorByExperiment[row.id]).map(studyCard) : null}
+              {discussion && experiments.isError ? <ActionFeedback state="read-error" description="暂时无法取得最新实验记录。"
+                action={<button type="button" className="m3-btn m3-btn--text" onClick={() => void experiments.refetch()}>重新读取</button>} /> : null}
+              {hasMessages && !discussion && questions.length > 0 && !activeTurn ? (
                 <div className="mo-nb-followups" aria-label="建议问题">
                   {questions.slice(0, 3).map((question) => (
                     <button key={question} type="button" disabled={runBlocked} onClick={() => void send(question)}>
@@ -603,19 +747,19 @@ function NotebookWorkspace({
               </button>
             ) : null}
             <div className="mo-nb-compose">
-              <div className="mo-nb-compose-tools">
+              {!discussion ? <div className="mo-nb-compose-tools">
                 <LensQuickSwitch notebookId={conversationId} archived={archived} />
                 {conversation.active_turn_preference_snapshot ? (
                   <p role="status">本次使用：{lensOption(conversation.active_turn_preference_snapshot.lens).label}</p>
                 ) : null}
-              </div>
+              </div> : null}
               {runBlocked ? <p role="status">{RUN_BLOCKED_TEXT}</p> : null}
               {sendError ? <ActionFeedback state="submit-error" description={sendError} /> : null}
               {composer({
                 sendBlocked: runBlocked,
                 leading: (
                   <>
-                    {sourceList.length > 0 ? <button
+                    {sourceList.length > 0 || discussion ? <button
                       type="button"
                       className="ui-btn ui-btn--secondary ui-btn--icon mo-composer-plus"
                       aria-label="添加来源"
@@ -645,7 +789,36 @@ function NotebookWorkspace({
           </section>
           ) : null}
           </>,
-          right: isProposal ? (
+          right: discussion ? (
+            <aside className="mo-nb-col ir-rail" aria-label="研究工作区">
+              <nav className="ir-rail-tabs" aria-label="研究内容">
+                {[['summary', '摘要', Telescope], ['experiments', '实验', FlaskConical], ['learning', '学习', GraduationCap]].map(([key, label, Icon]) => {
+                  const Glyph = Icon as typeof Telescope
+                  return <button key={String(key)} type="button" aria-pressed={researchTab === key} onClick={() => saveResearchTab(key as ResearchWorkspaceTab)}>
+                    <Glyph size={16} aria-hidden="true" />{String(label)}
+                  </button>
+                })}
+              </nav>
+              <div className="ir-rail-panel" hidden={researchTab !== 'summary'}>{researchDraft ? <ResearchOverview
+                cid={conversationId} draft={researchDraft} archived={archived} onSource={id => focusDiscussion(`conversation-message-${id}`)}
+                onOpenExperiments={() => saveResearchTab('experiments')} /> : <LoaderBlock phase="正在读取研究摘要" />}</div>
+              <div className="ir-rail-panel" hidden={researchTab !== 'experiments'}>
+                {missingEntrySample && !archived ? <div className="ir-sample-retry">
+                  <ActionFeedback state="unknown" description="开题已创建，可以重新载入实验样例。" action={<button type="button" className="m3-btn m3-btn--outlined"
+                    disabled={exampleAction.isPending} onClick={() => createExample(entrySample.domain, `entry-sample-${entrySample.domain}`)}>重新载入样例</button>} />
+                </div> : null}
+                <ResearchExperimentIndex view={experiments.data} archived={archived} onExample={createExample}
+                  onNew={() => openResearchDialog('new')} onOpen={id => focusDiscussion(`study-${id}`)} onCompare={() => openResearchDialog('compare')} />
+                {exampleAction.isPending ? <ActionFeedback state="pending" title="正在保存实验提案" /> : null}
+                {exampleAction.isError ? <ActionFeedback state="submit-error" description={studyError(exampleAction.error, '暂未确认创建结果，请核对实验记录。')} /> : null}
+                {experiments.isError ? <ActionFeedback state="read-error" description="实验记录暂时无法读取。"
+                  action={<button type="button" className="m3-btn m3-btn--text" onClick={() => void experiments.refetch()}>重试</button>} /> : null}
+              </div>
+              {visitedLearning ? <div className="ir-rail-panel" hidden={researchTab !== 'learning'}><ResearchLearningPanel conversationId={conversationId}
+                busy={discussionBusy} archived={archived} revision={completedReplyId || String(proposalSeq)} onAsk={askFromResearch}
+                onOpenMessage={id => focusDiscussion(`conversation-message-${id}`)} /></div> : null}
+            </aside>
+          ) : isProposal ? (
             proposal.data ? (
               <ProposalPanel key={conversationId} view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived || runBlocked}
                 onAsk={(text, opts) => void send(text, opts?.explain ? { skill: 'notebook-qa' } : {})} />
@@ -686,6 +859,12 @@ function NotebookWorkspace({
           ),
         }}
       />
+      {researchDialog ? <ResearchDialogs key={researchDialog.kind} open={researchDialog.kind} startingRun={researchDialog.run}
+        origin={dialogOrigin} onClose={() => setResearchDialog(null)}
+        cid={conversationId} question={researchDraft?.fields.question.value ?? ''} experiments={experiments.data}
+        onCreated={id => focusDiscussion(`study-${id}`)} onAsk={discussionBusy ? undefined : askFromResearch} /> : null}
+      {guideTopic ? <ResearchGuideDialog cid={conversationId} topic={guideTopic}
+        onClose={() => setGuideTopic(null)} /> : null}
       <AddSourceDialog
         notebookId={conversationId}
         onAdded={(source, intent) => {
@@ -693,7 +872,8 @@ function NotebookWorkspace({
         }}
       />
       <DiscoverSourcesDialog notebookId={conversationId} />
-      <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} archived={archived} onOpenChange={setSettingsOpen} returnFocusRef={settingsTrigger} />
+      <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} archived={archived} showLens={!discussion}
+        onOpenChange={setSettingsOpen} returnFocusRef={settingsTrigger} />
       <ExportDialog notebookId={conversationId} open={exportOpen} onOpenChange={setExportOpen} sources={sourceList} titleById={titleById} />
       <CreateTaskDialog
         open={createTaskOpen}
@@ -716,6 +896,7 @@ function NotebookHeader({
   streamConnection,
   archived,
   isProposal = false,
+  researchActions,
 }: {
   notebookId: string
   title: string
@@ -723,6 +904,7 @@ function NotebookHeader({
   streamConnection: string
   archived: boolean
   isProposal?: boolean
+  researchActions?: ReactNode
 }) {
   const rename = useRenameNotebook()
   const [editing, setEditing] = useState(false)
@@ -734,7 +916,7 @@ function NotebookHeader({
   const backTip = isProposal ? '全部开题' : '全部笔记本'
   return (
     <WorkspaceHeader
-      className="mo-nb-head"
+      className={researchActions ? 'mo-nb-head ir-page-header' : 'mo-nb-head'}
       titleClassName="mo-nb-title"
       titleHint={title}
       leading={<Link
@@ -751,7 +933,7 @@ function NotebookHeader({
       >
         <ArrowLeft aria-hidden="true" />
       </Link>}
-      title={editing ? title : (
+      title={editing || researchActions ? title : (
         <button ref={editTrigger} type="button" disabled={archived} onClick={() => setEditing(true)}>{title}</button>
       )}
       titleEditor={editing ? (
@@ -770,6 +952,7 @@ function NotebookHeader({
       actions={(
         <>
           {streamConnection === 'reconnecting' ? <span role="status" className="ui-tag"><RefreshCw className="size-3 animate-spin" aria-hidden="true" />正在重新连接…</span> : null}
+          {researchActions}
           {archived ? <span className="ui-tag">此笔记本已归档（只读）</span> : null}
         </>
       )}

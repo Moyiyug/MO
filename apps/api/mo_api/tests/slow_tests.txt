@@ -14,6 +14,7 @@ integration/test_report_generation.py::test_report_cache_hit  # 1.3s
 integration/test_report_generation.py::test_report_generation_and_export  # 1.1s
 integration/test_report_recovery_lifecycle.py::test_repeated_recovery_reuses_chapters_without_minting_a_grant  # 1.1s
 integration/test_report_recovery_lifecycle.py::test_research_content_change_does_not_reuse_stored_pre_v2_chapter[repo_card]  # 1.2s
+integration/test_repro_recovery_api.py::test_interrupted_research_attempt_keeps_its_plan_and_budget  # 17.0s on Windows
 integration/test_smoke_driver_api_flow.py::test_real_client_create_plan_approve_execute  # 3.0s
 integration/test_sse_connection_lifecycle.py::test_idle_streams_release_connections_and_task_reads_still_work  # 1.3s
 integration/test_sse_connection_lifecycle.py::test_missing_task_is_404_before_the_stream  # 1.1s

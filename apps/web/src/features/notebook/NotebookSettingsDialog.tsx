@@ -14,12 +14,14 @@ export function NotebookSettingsDialog({
   notebookId,
   open,
   archived = false,
+  showLens = true,
   onOpenChange,
   returnFocusRef,
 }: {
   notebookId: string
   open: boolean
   archived?: boolean
+  showLens?: boolean
   onOpenChange: (open: boolean) => void
   returnFocusRef?: RefObject<HTMLElement | null>
 }) {
@@ -29,7 +31,9 @@ export function NotebookSettingsDialog({
       <DialogContent className="mo-nb-dialog m3-notebook-settings max-w-lg" returnFocusRef={returnFocusRef}>
         <DialogHeader>
           <DialogTitle>学习目标与对话设置</DialogTitle>
-          <DialogDescription>保存在这个笔记本里。关注视角从下一轮对话、新的 Studio 产出或重新规划的路线开始生效。</DialogDescription>
+          <DialogDescription>{showLens
+            ? '保存在这个笔记本里。关注视角从下一轮对话、新的 Studio 产出或重新规划的路线开始生效。'
+            : '学习目标和回复偏好保存在当前开题里。'}</DialogDescription>
         </DialogHeader>
         {settings.isPending ? <ActionFeedback state="loading" title="正在读取笔记本设置" /> : null}
         {settings.isError ? (
@@ -40,7 +44,7 @@ export function NotebookSettingsDialog({
           />
         ) : null}
         {settings.data ? (
-          <SettingsForm notebookId={notebookId} server={settings.data} archived={archived} onOpenChange={onOpenChange} />
+          <SettingsForm notebookId={notebookId} server={settings.data} archived={archived} showLens={showLens} onOpenChange={onOpenChange} />
         ) : null}
       </DialogContent>
     </Dialog>
@@ -51,11 +55,13 @@ function SettingsForm({
   notebookId,
   server,
   archived,
+  showLens,
   onOpenChange,
 }: {
   notebookId: string
   server: NotebookSettingsResponse
   archived: boolean
+  showLens: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const patch = usePatchNotebookSettings(notebookId)
@@ -156,10 +162,10 @@ function SettingsForm({
           <span className="font-medium">重点模块 / 主题</span>
           <input className="mo-quiz-input" aria-label="重点模块" value={shown.focus} disabled={archived} placeholder="例如：hnswalg.h、searchBaseLayer" onChange={(event) => edit('focus', event.target.value)} />
         </label>
-        <details className="m3-notebook-settings-group">
+        {showLens ? <details className="m3-notebook-settings-group">
           <summary>关注视角</summary>
           <LensSelector name={`${notebookId}-lens`} value={shown.lens ?? server.lens} onChange={(lens) => edit('lens', lens)} disabled={archived} />
-        </details>
+        </details> : null}
         <details className="m3-notebook-settings-group">
         <summary>学习水平与回复偏好</summary>
         <fieldset className="grid gap-1.5" disabled={archived}>

@@ -12,24 +12,31 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import re
+import sqlite3
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import ValidationError
+from sqlalchemy import func, inspect, update
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
 from ..models.agent import ConversationStatus
 from ..models.experiment_design import DesignIssue, ExperimentDesign, ExperimentReview
+from ..models.research_draft import ProposalMode, ResearchPatch, ResearchUndo
 from ..storage.agent_repository import ActiveTurnConflict, AgentRecordNotFound, AgentRepository
 from ..storage.agent_tables import (
-    ConversationTable, NotebookSourceChunkTable, NotebookSourceTable, ProposalEventTable, ProposalProjectTable,
+    ConversationMessageTable, ConversationTable, NotebookSourceChunkTable, NotebookSourceTable,
+    ProposalEventTable, ProposalProjectTable,
 )
 from .experiment_design import (
     DesignSource, declared_base_capacity, design_fingerprint, design_needs_confirmation,
     review_experiment_design, structured_source_conditions,
 )
+from .research_draft import FIELD_LABELS, ResearchActor, initial_draft, patch_draft, read_draft, undo_draft
 
 STAGES = ("intake", "landscape", "converge", "vet", "contract")
 STAGE_ZH = {"intake": "起点", "landscape": "全景", "converge": "收敛", "vet": "质询", "contract": "契约"}
@@ -131,23 +138,27 @@ class ProposalService:
         self.session = session
 
     # ---- rows -------------------------------------------------------------------------------
-    def create(self, conversation_id: str, *, seed: str = "", depth: str = "fast") -> ProposalProjectTable:
+    def create(self, conversation_id: str, *, seed: str = "", depth: str = "fast",
+               mode: ProposalMode = "guided") -> ProposalProjectTable:
         if depth not in DEPTH:
             raise ProposalError("INVALID_DEPTH", "depth must be fast or deep")
+        if mode not in ("guided", "discussion"):
+            raise ProposalError("INVALID_MODE", "请选择讨论式或分阶段开题。")
         conv = self.session.get(ConversationTable, conversation_id)
         if conv is None:
             raise ProposalError("NOT_FOUND", "notebook not found")
         conv.kind = "proposal"
         self.session.add(conv)
+        seed = seed.strip()[:2000]
+        state = _empty_state()
+        if mode == "discussion":
+            state.update(mode=mode, research=initial_draft(seed))
         row = ProposalProjectTable(
-            id=uuid.uuid4().hex, conversation_id=conversation_id, depth=depth, seed=seed.strip()[:2000], state=_empty_state()
+            id=uuid.uuid4().hex, conversation_id=conversation_id, depth=depth, seed=seed, state=state,
         )
-        if row.seed:
-            row.state["intake"]["motivation"] = ""
         self.session.add(row)
-        self.session.commit()
+        self._event(row, "created", {"depth": depth, "seed": seed, "mode": mode})
         self.session.refresh(row)
-        self._event(row, "created", {"depth": depth, "seed": row.seed})
         return row
 
     def get(self, conversation_id: str) -> ProposalProjectTable | None:
@@ -193,18 +204,36 @@ class ProposalService:
             state["experiment_review"] = self._stale_experiment_review(
                 ExperimentReview.model_validate(state["experiment_review"])
             ).model_dump(mode="json")
-        row.state = copy.deepcopy(state)
-        row.round_count = sum(int(v) for v in state["rounds"].values())
-        row.updated_at = _now()
-        self.session.add(row)
-        self.session.commit()
-        self.session.refresh(row)
+        # Legacy tools can run while the research draft changes in another session.
+        # Update their changed keys against the current JSON instead of rewriting the snapshot.
+        separate_keys = {"research", "mode"}
+        pairs: list[Any] = []
+        for key, value in state.items():
+            if key not in separate_keys and (key not in row.state or value != row.state[key]):
+                pairs.extend((f"$.{key}", func.json(json.dumps(value, ensure_ascii=False))))
+        removed = [f"$.{key}" for key in row.state.keys() - state.keys() - separate_keys]
+        values: dict[str, Any] = {"updated_at": _now()}
+        state_update = func.json_set(ProposalProjectTable.state, *pairs) if pairs else ProposalProjectTable.state
+        if pairs or removed:
+            values["state"] = func.json_remove(state_update, *removed) if removed else state_update
+        if state["rounds"] != row.state["rounds"]:
+            values["round_count"] = sum(int(v) for v in state["rounds"].values())
+        columns = inspect(row).attrs
+        for column in ("stage", "depth"):
+            if columns[column].history.has_changes():
+                values[column] = getattr(row, column)
+        with self.session.no_autoflush:
+            self.session.exec(update(ProposalProjectTable).where(ProposalProjectTable.id == row.id)
+                              .values(**values).execution_options(synchronize_session=False))
+        self.session.expire(row)
         self._event(row, kind, payload)
+        self.session.refresh(row)
         return row
 
-    def _event(self, row: ProposalProjectTable, kind: str, payload: dict[str, Any]) -> None:
+    def _event(self, row: ProposalProjectTable, kind: str, payload: dict[str, Any], *, event_id: str | None = None) -> None:
         self.session.add(ProposalEventTable(
-            id=uuid.uuid4().hex, project_id=row.id, conversation_id=row.conversation_id, stage=row.stage, kind=kind, payload=payload,
+            id=event_id or uuid.uuid4().hex, project_id=row.id, conversation_id=row.conversation_id,
+            stage=row.stage, kind=kind, payload=payload,
         ))
         self.session.commit()
 
@@ -215,6 +244,98 @@ class ProposalService:
 
     def limits(self, row: ProposalProjectTable) -> dict[str, Any]:
         return DEPTH[row.depth]
+
+    # ---- research discussion --------------------------------------------------------------
+    def research_draft(self, cid: str | ProposalProjectTable) -> dict[str, Any]:
+        if isinstance(cid, ProposalProjectTable):
+            return read_draft(cid.state, cid.seed)
+        row = self.require(cid)
+        self.session.refresh(row)
+        return read_draft(row.state, row.seed)
+
+    def patch_research(self, cid: str, body: ResearchPatch, *, actor: ResearchActor = "user",
+                       source_id: str | None = None) -> dict[str, Any]:
+        return self._edit_research(cid, body, actor=actor, source_id=source_id)
+
+    def undo_research(self, cid: str, body: ResearchUndo) -> dict[str, Any]:
+        return self._edit_research(cid, body, actor="user", source_id=None)
+
+    def research_snapshot_for_turn(self, cid: str, frozen: dict, message_id: str) -> dict:
+        """Use accepted same-turn edits without folding unrelated concurrent edits into the plan."""
+        row = self.require(cid)
+        synced = self.session.exec(select(ProposalEventTable).where(
+            ProposalEventTable.project_id == row.id, ProposalEventTable.kind == "research_change",
+            func.json_extract(ProposalEventTable.payload, "$.source_id") == message_id,
+        )).first()
+        if synced is None:
+            return frozen
+        current = self.research_draft(cid)
+        revision = synced.payload["version"]
+        changed = synced.payload.get("fields", {})
+        unchanged = all(field["revision"] == frozen["fields"][key]["revision"]
+                        for key, field in current["fields"].items() if key not in changed)
+        if current["version"] == revision and unchanged:
+            return {"version": revision, "fields": current["fields"]}
+        return frozen
+
+    def _edit_research(self, cid: str, body: ResearchPatch | ResearchUndo, *, actor: ResearchActor,
+                       source_id: str | None) -> dict[str, Any]:
+        row = self.require(cid)
+        for _ in range(3):
+            self.session.refresh(row)
+            self.ensure_editable(cid)
+            current = read_draft(row.state, row.seed)
+            expected = current["version"]
+            if body.base_version > expected:
+                raise ProposalError("RESEARCH_VERSION_MISMATCH", "研究摘要版本无效，请刷新后再试。")
+            draft = copy.deepcopy(current)
+            if isinstance(body, ResearchUndo):
+                original = self.session.get(ProposalEventTable, body.change_id)
+                if (original is None or original.project_id != row.id or original.kind != "research_change"
+                        or original.payload.get("actor") != "assistant" or not original.payload.get("before_fields")):
+                    raise ProposalError("RESEARCH_CHANGE_NOT_FOUND", "找不到可撤销的 AI 变更。")
+                edit = undo_draft(draft, base_version=body.base_version, change_id=body.change_id, original=original.payload)
+                kind = "research_undo"
+            else:
+                source_text = ""
+                if actor == "assistant":
+                    source = self.session.get(ConversationMessageTable, source_id) if source_id else None
+                    if source is None or source.conversation_id != cid or source.role != "user":
+                        raise ProposalError("RESEARCH_SOURCE_REQUIRED", "研究摘要只能引用本开题的用户消息。")
+                    prior = self.session.exec(select(ProposalEventTable.id).where(
+                        ProposalEventTable.project_id == row.id, ProposalEventTable.kind == "research_change",
+                        func.json_extract(ProposalEventTable.payload, "$.source_id") == source.id,
+                    ).limit(1)).first()
+                    if prior:
+                        return current
+                    source_text = source.content
+                edit = patch_draft(draft, body, actor=actor, source_id=source_id, source_text=source_text)
+                kind = "research_change"
+            if draft == current and actor == "user":
+                return current
+            event_id, payload = edit.advance()
+            editable = select(ConversationTable.id).where(
+                ConversationTable.id == cid, ConversationTable.status != ConversationStatus.ARCHIVED.value,
+            ).exists()
+            statement = update(ProposalProjectTable).where(
+                ProposalProjectTable.id == row.id,
+                func.coalesce(func.json_extract(ProposalProjectTable.state, "$.research.version"), 0) == expected,
+                editable,
+            ).values(
+                state=func.json_set(ProposalProjectTable.state, "$.research", func.json(json.dumps(draft, ensure_ascii=False))),
+                updated_at=_now(),
+            ).execution_options(synchronize_session=False)
+            try:
+                result = self.session.exec(statement)
+                if result.rowcount == 1:
+                    self._event(row, kind, payload, event_id=event_id)
+                    return draft
+            except OperationalError as exc:
+                code = getattr(exc.orig, "sqlite_errorcode", 0) or 0
+                if code & 0xFF != sqlite3.SQLITE_BUSY:
+                    raise
+            self.session.rollback()
+        raise ProposalError("RESEARCH_CONFLICT", "研究摘要刚有其他修改，请刷新后再试。")
 
     # ---- views ------------------------------------------------------------------------------
     def view(self, row: ProposalProjectTable) -> dict[str, Any]:
@@ -239,6 +360,8 @@ class ProposalService:
             ],
             "gate": self.gate(row),
             **state,
+            "mode": state.get("mode", "guided"),
+            "research": read_draft(state, row.seed),
             "created_at": row.created_at.isoformat(),
             "updated_at": row.updated_at.isoformat(),
         }
@@ -286,6 +409,18 @@ class ProposalService:
     def compact_state(self, row: ProposalProjectTable) -> str:
         """Short state for the mentor prompt tail (never in the cached prefix)."""
         s = row.state
+        if s.get("mode") == "discussion":
+            research = read_draft(s, row.seed)
+            fields = [
+                f"{FIELD_LABELS[key]} ({key}){' [用户固定]' if field['pinned'] else ''}：{field['value'][:250]}"
+                for key, field in research["fields"].items() if field["value"] or field["pinned"]
+            ]
+            return "\n".join([
+                f"研究讨论 · 研究摘要版本 v{research['version']}。无需推进五阶段，围绕用户眼下的问题继续。",
+                *fields,
+                "用户明确表达的字段可用 proposal.sync_research 逐字摘录；推测或备选写为建议。",
+                "要设计实验用 proposal.suggest_experiment 草拟，运行结果用 proposal.research_results 读取。",
+            ])
         lim = self.limits(row)
         gate = self.gate(row)
         lines = [

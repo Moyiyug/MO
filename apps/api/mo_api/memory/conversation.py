@@ -37,8 +37,10 @@ def _safe(cid: str) -> str:
 
 def frozen_snapshot(conversation_id: str, first_query: str | None, *, svc: MemoryService | None = None,
                     base: Path | None = None) -> str:
+    from .research import is_research_discussion
+
     svc = svc or get_memory_service()
-    if not svc.settings()["retrieval"]:
+    if not svc.settings()["retrieval"] or is_research_discussion(conversation_id, svc=svc):
         return ""
     path = (base or _dir()) / f"{_safe(conversation_id)}.txt"
     try:
@@ -75,8 +77,10 @@ def _transcript(messages: list[Any]) -> list[dict[str, str]]:
 async def extract(messages: list[Any], complete: Complete, *, conversation_id: str,
                   svc: MemoryService | None = None) -> list[dict[str, Any]]:
     """Run one extraction call; returns applied results as dicts (op, item)."""
+    from .research import is_research_discussion
+
     svc = svc or get_memory_service()
-    if not svc.settings()["auto_extract"]:
+    if not svc.settings()["auto_extract"] or is_research_discussion(conversation_id, svc=svc):
         return []
     convo = _transcript(messages)
     if not any(m["role"] == "user" for m in convo):
@@ -111,8 +115,10 @@ def delta_block(conversation_id: str, snapshot: str, earlier: list[str], *,
                 svc: MemoryService | None = None) -> str:
     """Active memories visible to this conversation that neither the frozen snapshot nor an
     earlier delta block mentions. Deterministic order (created_at, id)."""
+    from .research import is_research_discussion
+
     svc = svc or get_memory_service()
-    if not svc.settings()["retrieval"]:
+    if not svc.settings()["retrieval"] or is_research_discussion(conversation_id, svc=svc):
         return ""
     seen = snapshot + "\n".join(earlier)
     rows = [r for r in svc.list(limit=500)

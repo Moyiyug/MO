@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, WithJsonSchema
 
 from ...models.agent import AgentToolResult
 from ...models.experiment_design import ExperimentDesign
+from ...models.research_draft import ResearchField, ResearchValue
+from ...repro.research_examples import StudySpec
 from .contracts import AgentToolContext, AgentToolDefinition
 from .registry import AgentToolRegistry
 
@@ -29,6 +31,30 @@ class JsonData(RootModel[dict[str, Any]]):
 
 class EmptyArgs(BaseModel):
     pass
+
+
+class ResearchSyncArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    values: dict[ResearchField, ResearchValue] = Field(default_factory=dict)
+    suggested: dict[ResearchField, ResearchValue] = Field(default_factory=dict)
+    reason: str = Field(default="", max_length=300)
+
+
+class ResearchLearningArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["preference", "review", "self_reported", "applied"]
+    quote: str = Field(min_length=2, max_length=600)
+    concept: str | None = Field(default=None, max_length=120)
+
+
+ResearchMethod = Literal['cumulative_epsilon', 'mabwiser_epsilon', 'fixed_window', 'adaptive_window',
+                         'normal_interval', 'percentile_bootstrap']
+
+
+class ResearchExperimentArgs(StudySpec):
+    baseline: ResearchMethod | None = Field(default=None, description="Canonical ID of the comparison baseline, not its display label.")
+    method: ResearchMethod | None = Field(default=None, description="Canonical ID of the candidate method, not its display label.")
+    purpose: Literal["exploration", "evaluation"] = Field(default="exploration", description="Use exploration for examples and tuning. Use evaluation only for an explicitly requested held-out check.")
 
 
 class TaskIdArgs(BaseModel):
@@ -389,6 +415,8 @@ def _notebook_handler(
         arguments = {**args.model_dump(mode="json"), "notebook_id": context.conversation_id}
         if action == "proposal.draft_contract":
             arguments["experiment_turn_id"] = context.turn_id
+        if action in {"proposal.sync_research", "proposal.suggest_experiment", "proposal.record_learning"}:
+            arguments["research_turn_id"] = context.turn_id
         result = await facade.invoke(action, arguments, mutation_id=context.call_id)
         if result.data is None:
             return result.model_copy()
@@ -412,6 +440,10 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
         ("learning.update_mastery", LearningMasteryArgs, "low", True, "Record mastery (mastered / review) of one concept; shared with flashcards and quiz"),
         ("learning.advance", LearningAdvanceArgs, "low", True, "Move the guided-learning route: begin, next, skip (我懂了，跳过), hint, or reveal (直接告诉我)"),
         ("proposal.get_state", EmptyArgs, "low", False, "Read this 开题 project's full state (stage, open questions, landscape, gaps, map, directions, contract)"),
+        ("proposal.sync_research", ResearchSyncArgs, "low", True, "Research discussion only. Once per user turn sync the editable summary. values must consist of exact quotes of explicit user decisions from the current message. Put your own inferences, paraphrases or proposals in suggested. Keys: question, context, hypothesis, comparison, metric, constraints, open_questions. Do not call on simple follow-up questions"),
+        ("proposal.suggest_experiment", ResearchExperimentArgs, "low", True, "Research discussion only. Save an editable draft. Use canonical method IDs from the field schema. Bandit methods: cumulative_epsilon, mabwiser_epsilon, fixed_window, adaptive_window. Coverage methods: normal_interval, percentile_bootstrap. Use exploration unless the user explicitly requests held-out evaluation. Leave unknown parameters open. This tool never prepares, approves or starts a run."),
+        ("proposal.research_results", EmptyArgs, "low", False, "Read recent experiments from this discussion. Cite the experiment and link to its evidence via the result card. Missing result means there is no confirmed measurement"),
+        ("proposal.record_learning", ResearchLearningArgs, "low", True, "Remember only an explicit communication preference, self-reported understanding, question to revisit, or concrete application in the current discussion. quote must be exact text in this user message. Never infer mastery"),
         ("proposal.record_intake", ProposalIntakeArgs, "low", True, "Stage intake: record the user's motivation, constraints and seed sources"),
         ("proposal.ask_frontier", ProposalAskArgs, "low", True, "Ask the current round of frontier questions as cards (each with a recommended answer). The code caps rounds and questions per depth; then STOP and wait"),
         ("proposal.record_answers", ProposalAnswersArgs, "low", True, "Record the user's answers (typed in chat) to the open frontier questions; 不知道/empty → recommended default as an assumption"),

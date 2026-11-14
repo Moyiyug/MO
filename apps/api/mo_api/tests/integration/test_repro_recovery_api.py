@@ -126,6 +126,77 @@ async def test_restart_recovery_fences_expired_attempt_and_keeps_history(tmp_pat
         assert (await client.post(candidate_url + "/execute", json=binding)).status_code == 409
 
 
+async def test_interrupted_research_attempt_keeps_its_plan_and_budget(client, tmp_path, engine, monkeypatch):
+    from mo_api.repro.research_execution import ATTEMPT_SECONDS
+    from mo_api.services import research_experiments
+
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    monkeypatch.setattr(service, "workspace_root", lambda: root)
+    monkeypatch.setattr("mo_api.storage.db.get_engine", lambda: engine)
+    repro = service.ReproService()
+    monkeypatch.setattr(research_experiments, "get_repro_service", lambda: repro)
+
+    proposal = await client.post("/api/proposals", json={"mode": "discussion", "seed": "研究偏态区间的覆盖率"})
+    assert proposal.status_code == 201, proposal.text
+    experiments = f"/api/proposals/{proposal.json()['conversation_id']}/experiments"
+    study = await client.post(experiments, json={"example": "coverage", "request_id": "recovery-check"})
+    assert study.status_code == 200, study.text
+    url = f"{experiments}/{study.json()['id']}"
+
+    prepared = await client.post(url + "/prepare", json={"revision": 1})
+    assert prepared.status_code == 200, prepared.text
+    prior, = prepared.json()["versions"][0]["runs"]
+    binding = {"revision": 1, "run_id": prior["id"], "plan_version": prior["plan_version"], "plan_hash": prior["plan_hash"]}
+    assert (await client.post(url + "/approve", json=binding)).status_code == 200
+    previous_run = repro.runs[prior["id"]]
+    assert persistence.transition(previous_run.id, "approved", "running", binding["plan_hash"], owner="prior",
+                                  boundary="tools_started", research_plan=previous_run.plan)
+    repro.sources().copy_to(previous_run.plan["source_id"], previous_run.workspace)
+    prior_evidence = previous_run.workspace / "prior-evidence.txt"
+    prior_evidence.write_text("partial output retained", encoding="utf-8")
+    with Session(engine) as db:
+        checkpoint = db.get(ReproCheckpointTable, previous_run.id)
+        checkpoint.heartbeat = 1
+        db.add(checkpoint)
+        db.commit()
+
+    repro = service.ReproService()
+    attempted = []
+
+    async def record_start(run, **_):
+        attempted.append(run.id)
+
+    monkeypatch.setattr(repro, "_execute_approved", record_start)
+    current = (await client.get(experiments)).json()
+    assert current["experiments"][0]["versions"][0]["runs"][0]["status"] == "interrupted"
+    assert (current["budget"]["attempts"], current["budget"]["seconds"]) == (1, ATTEMPT_SECONDS)
+
+    recovery = await client.post(url + "/recover", json=binding)
+    assert recovery.status_code == 200, recovery.text
+    old_attempt, candidate = recovery.json()["versions"][0]["runs"]
+    assert old_attempt["status"] == "interrupted"
+    assert candidate["status"] == "awaiting_approval" and candidate["plan_version"] == 2
+    assert candidate["previous_run_id"] == previous_run.id
+    candidate_run = repro.runs[candidate["id"]]
+    assert candidate_run.plan["research_study"] == previous_run.plan["research_study"]
+    assert candidate_run.plan["target_source_hashes"] == previous_run.plan["target_source_hashes"]
+    assert candidate_run.workspace != previous_run.workspace and not candidate_run.workspace.exists()
+    assert prior_evidence.read_text(encoding="utf-8") == "partial output retained"
+    retry = await client.post(url + "/recover", json=binding)
+    assert retry.status_code == 200 and [run["id"] for run in retry.json()["versions"][0]["runs"]] == [previous_run.id, candidate_run.id]
+    new_binding = {**binding, "run_id": candidate["id"], "plan_version": candidate["plan_version"], "plan_hash": candidate["plan_hash"]}
+    assert (await client.post(url + "/start", json=new_binding)).status_code == 409
+    assert (await client.post(url + "/approve", json=new_binding)).status_code == 200
+    approved = (await client.get(experiments)).json()
+    assert (approved["budget"]["attempts"], approved["budget"]["seconds"]) == (1, ATTEMPT_SECONDS) and not attempted
+    assert (await client.post(url + "/start", json=new_binding)).status_code == 200
+    await candidate_run.task
+    assert attempted == [candidate_run.id]
+    restarted = (await client.get(experiments)).json()
+    assert (restarted["budget"]["attempts"], restarted["budget"]["seconds"]) == (2, 2 * ATTEMPT_SECONDS)
+
+
 @pytest.mark.parametrize("scenario", ["prepared", "occupied", "partial", "verified", "stale-proof", "live-revision"])
 async def test_recovery_after_restart_checks_workspace_before_reuse(tmp_path, engine, monkeypatch, scenario):
     from mo_api.repro.environment import inspect_workspace_environment

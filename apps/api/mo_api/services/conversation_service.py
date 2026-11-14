@@ -315,6 +315,14 @@ class ConversationService:
             )
         if not accepted.reused:
             try:
+                from .experiment_expression import research_discussion_read_only
+                from ..memory.research import record_research_preference
+
+                if not research_discussion_read_only(payload.content):
+                    record_research_preference(conversation_id, accepted.message.id)
+            except Exception:
+                pass
+            try:
                 with Session(self.engine) as session:
                     from .notebook_service import NotebookService
 

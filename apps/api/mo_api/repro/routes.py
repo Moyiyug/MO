@@ -154,7 +154,7 @@ def _err(exc: ReproError | SourceError, status: int = 400) -> JSONResponse:
                       "WORKSPACE_ENV_UNAVAILABLE", "WORKSPACE_ENV_INCOMPATIBLE", "WORKSPACE_DEPENDENCIES_UNVERIFIED",
                       "HOST_PYTHON_REPROBE_REQUIRED",
                       "SCALE_ANSWER_REQUIRED", "INSTALL_RECOVERY_ANSWER_REQUIRED", "INSTALL_RECOVERY_PLAN_REQUIRED",
-                      "EXECUTION_POLICY_UNSUPPORTED"}:
+                      "EXECUTION_POLICY_UNSUPPORTED", "RESEARCH_BUDGET_EXHAUSTED", "RESEARCH_PLAN_SCOPED", "RESEARCH_EVALUATION_REUSED"}:
         status = 409
     return JSONResponse(status_code=status, content={"error": exc.code, "message": str(exc), "detail": str(exc)})
 

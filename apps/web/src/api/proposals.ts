@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import type { ProposalContractPatch, ProposalDepth, ProposalStage, ProposalSummary, ProposalView, LandscapeLabel } from '@/types/proposal'
+import type { ProposalContractPatch, ProposalDepth, ProposalMode, ProposalStage, ProposalSummary, ProposalView, LandscapeLabel } from '@/types/proposal'
 
 import { MOError, api } from './client'
 import { conversationKeys } from './conversations'
@@ -57,7 +57,7 @@ export function useCreateProposal() {
   const qc = useQueryClient()
   return useMutation({
     retry: false,
-    mutationFn: (body: { seed: string; depth: ProposalDepth; title?: string }) => api<ProposalView>('/api/proposals', post(body), 201),
+    mutationFn: (body: { seed: string; depth: ProposalDepth; mode?: ProposalMode; title?: string }) => api<ProposalView>('/api/proposals', post(body), 201),
     onSuccess: () => qc.invalidateQueries({ queryKey: proposalKeys.all }),
   })
 }

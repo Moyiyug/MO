@@ -249,6 +249,29 @@ M14 research artifact/report API 已在上表固化为 typed routes；不得复�
 - `ExperimentPlanPayload` 保存可选的候选设计和服务端检查。`experiment_planning` 没有结构化条件时显示待确认，启用模型增强时从任务已有证据提取候选，最多修正一次格式。已冻结的契约设计沿用原版。产物按当前任务的强仓库文件证据 ID 识别数据文件，同一路径的不同未固定版本摘录继续显示待确认。产物校验重算设计问题并映射至 `ValidationIssue`，既有产物无字段时仍可读取。
 - Repro 创建已导入快照的运行时可提交 `experiment_design`。计划哈希绑定设计和检查，审批与执行都核对快照和检查。固定命令的运行结果另由原有 `VerificationTarget` 核对。引用定位成功只说明来源可查，检查范围限于已声明条件的确定性核对。引用中的指标分母未核实时，开题与复现要求先澄清。
 
+### 4.4 交互式研究开题（IR-01～IR-08）
+
+`POST /api/proposals` 支持 `mode: "discussion" | "guided"`。旧客户端省略时默认 `guided`，历史记录兼容该默认值。`GET /api/proposals/{cid}` 返回 `mode` 和 `research`；`cid` 仍是对话 ID。
+
+| 接口 | 契约 |
+|---|---|
+| `PATCH /api/proposals/{cid}/research` | 提交 `base_version`、局部 `values` 或 `pins`。七个字段为 `question`、`context`、`hypothesis`、`comparison`、`metric`、`constraints`、`open_questions`。响应含当前摘要、建议、变更历史与冲突字段。 |
+| `POST /api/proposals/{cid}/research/undo` | `{base_version, change_id}` 撤销已保存的 AI 变更中仍处于原修订号的字段。 |
+| `GET /api/proposals/{cid}/research/guide/{topic}` | 返回内置方法的定义、例子和实现依据，限研究讨论。真实运行证据仍独立核对。 |
+| `GET /api/proposals/{cid}/experiments` | 返回实验预设、提案及版本、研究条件差异、关联尝试、可核查结果与项目执行预算。 |
+| `POST /api/proposals/{cid}/experiments` | 以 `request_id` 和 `spec` 或 `example` 创建待审阅提案。 |
+| `PATCH /api/proposals/{cid}/experiments/{id}` | `{base_revision, spec}` 追加新提案版本，历史版本继续可读。 |
+| `POST /api/proposals/{cid}/experiments/{id}/prepare` | `{revision}` 导入经核对的内置源快照，生成对应的 Repro 待审批计划。 |
+| `POST /api/proposals/{cid}/experiments/{id}/{approve\|start\|recover\|cancel}` | `{revision, run_id, plan_version, plan_hash}` 绑定当前操作的尝试、提案和计划。批准只保存授权。 |
+| `GET` / `POST /api/memory/research/{cid}` | 查看项目学习记录及近期参考项，或保存讲解偏好 `content`。 |
+| `PATCH` / `DELETE /api/memory/research/{cid}/{item_id}` | 修改提交 `content` 与 `revision`；忘记通过查询参数提交 `revision`。均沿用本机记忆接口限制。 |
+
+- `ProposalService` 在 `proposal_projects.state.research` 保存字段修订号、固定状态及来源。SQLite 条件更新和 `proposal_events` 同事务提交；旧阶段写入保留并发研究摘要。AI 同步以当前轮冻结的研究版本、同对话的用户消息为依据。用户原话可自动整理为字段，推测和与已固定字段冲突的内容作为建议。
+- `AgentDomainServiceFacade` 的研究工具处理摘要同步、提案草拟、学习信号和结果读取。研究记忆复用 `MemoryService` 与概念记录，标注来源和适用范围。更正及忘记影响后续召回，同一来源有持久删除记录，原消息按聊天历史保留。动态研究资料、运行证据和召回内容追加在本轮上下文。
+- 设计讨论区分决定比较意义的条件和可交给 AI 建议的运行参数。用户委托时可以补齐重复次数、重采样次数和种子，`spec.rationale` 记录建议值的取舍。用户明确要求保存时才草拟提案。模型建议值不能写成已确认事实。条件齐全但未通过参数检查的模型提案在持久化前返回具体问题，可在当前轮修正。卡片发起的「讨论这份方案」沿用只读对话的工具限制。
+- 结果卡发起的只读讨论在消息首行标明「本轮只讨论已有结果。」并在第二行指定一到两次运行。模型读取选中运行的已核对汇总。在图上明确选点时，第三行指定横轴位置，服务端只提供该点按方法标明的读数。当前轮禁用工具调用和自动记录学习记忆，保留原模型工具列表以维持前缀。普通讨论按用户意图继续使用现有提案和审批流程。
+- `0023_research_experiments` 新增 `research_experiments` 保存提案版本，执行绑定现有 Repro 计划及审批，结果来自经协议和日志哈希核对的测量。受控执行的支持范围见 [本地复现实验](MO_Repro.md)。
+
 ## 5. 数据与状态
 
 主业务 SQLite 表：
