@@ -9,6 +9,7 @@ export type ReproStatus =
   | 'awaiting_approval' | 'approved' | 'interrupted'
 
 export type ReproAction = 'approve_plan' | 'execute' | 'revise_design' | 'revise_environment' | 'recover' | 'answer' | 'continue' | 'cancel'
+export type ReproApprovalMode = 'review_each' | 'reviewed_plan'
 export interface ReproRequestReceipt {
   request_id: string; action: 'continue' | 'revise_design'; source_run_id: string; run_id: string; round: number | null
 }
@@ -22,7 +23,9 @@ export interface ReproSourceSnapshot extends Omit<ReproSourcePreview, 'preview_i
 export interface ReproPlan {
   version: number; hash: string; source_id?: string; source_manifest_hash?: string; notes?: string
   target?: ReproVerificationTarget | null
-  authorization: Record<string, unknown>
+  minimum_validation?: { status: 'proposed' | 'needs_input'; inputs: string[]; reason?: string; expected_output?: string[] }
+  authorization: Record<string, unknown> & { approval_mode?: ReproApprovalMode }
+  repository?: { readme_commands?: string[]; entrypoints?: string[]; open_questions?: string[] }
   environment?: {
     python?: { executable: string; version: string } | null
     os?: { system?: string; arch?: string }
@@ -190,9 +193,12 @@ export const reproKeys = {
 export const ACTIVE: ReproStatus[] = ['pending', 'preparing', 'running']
 
 export interface ReproHistoryQuery { limit?: number; cursor?: string; q?: string; status?: ReproStatus }
+export interface ReproWorkspaceRoot {
+  configured: string | null; effective: string | null; fallback: boolean; note: string | null; auto_repair?: boolean
+}
 export interface ReproHistoryPage {
   workspace_root_configured: boolean
-  workspace_root?: { configured: string | null; effective: string | null; fallback: boolean; note: string | null }
+  workspace_root?: ReproWorkspaceRoot
   items: ReproRun[]
   next_cursor?: string | null
 }
@@ -216,7 +222,27 @@ export function useReproRun(id: string | undefined) {
   })
 }
 
-export interface CreateReproInput { repo_url?: string; source_id?: string; paper_ref?: string; notes?: string; mode: 'reproduce' | 'diagnose'; verification_target?: ReproVerificationTarget; experiment_design?: ExperimentDesign }
+export function useDeleteReproHistory() {
+  const client = useQueryClient()
+  return useMutation({
+    retry: false,
+    mutationFn: (id: string) => api<{ deleted_run_ids: string[] }>(`/repro/runs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    onSuccess: async ({ deleted_run_ids }) => {
+      for (const id of deleted_run_ids) client.removeQueries({ queryKey: reproKeys.run(id) })
+      const deleted = new Set(deleted_run_ids)
+      client.setQueriesData<ReproHistoryPage>({ queryKey: reproKeys.list() }, (page) => page && ({
+        ...page, items: page.items.filter((run) => !deleted.has(run.id)),
+      }))
+      await client.invalidateQueries({ queryKey: reproKeys.list() })
+    },
+  })
+}
+
+export interface CreateReproInput {
+  repo_url?: string; source_id?: string; paper_ref?: string; notes?: string; mode: 'reproduce' | 'diagnose'
+  approval_mode?: ReproApprovalMode; verification_target?: ReproVerificationTarget; experiment_design?: ExperimentDesign
+  propose_minimum?: boolean
+}
 
 export function usePreviewReproSource() {
   return useMutation({ retry: false, mutationFn: (input: { path: string } | { repo_url: string }) =>
@@ -318,5 +344,24 @@ export function useRootRepair(path: string) {
     mutationFn: (input: { path: string; dry_run?: boolean; confirm?: boolean }) =>
       api<RootRepairResult & { plan?: string[] }>('/repro/workspace-root/repair', { method: 'POST', body: JSON.stringify(input) }),
     onSuccess: (_r, input) => { if (!input.dry_run) void client.invalidateQueries({ queryKey: reproKeys.list() }) },
+  })
+}
+
+export function useWorkspaceAutoRepair(path: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationKey: ['repro', 'workspace-auto-repair', path],
+    gcTime: Infinity,
+    retry: false,
+    mutationFn: (enabled: boolean) => api<{ ok: boolean; workspace_root?: ReproWorkspaceRoot }>('/repro/workspace-root/repair', {
+      method: 'POST', body: JSON.stringify({ path, confirm: true, auto_repair: enabled }),
+    }),
+    onSuccess: async ({ workspace_root }) => {
+      if (workspace_root?.configured === path && typeof workspace_root.auto_repair === 'boolean') {
+        client.setQueryData<ReproHistoryPage>(reproKeys.list(), (page) =>
+          page?.workspace_root?.configured === path ? { ...page, workspace_root } : page)
+      }
+      await client.invalidateQueries({ queryKey: reproKeys.list() })
+    },
   })
 }

@@ -2,7 +2,27 @@ import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 
 import { MOError } from '@/api/client'
-import { type ReproSourcePreview, useCreateRepro, useImportReproSource, usePreviewReproSource } from '@/api/repro'
+import { type ReproApprovalMode, type ReproSourcePreview, useCreateRepro, useImportReproSource, usePreviewReproSource } from '@/api/repro'
+
+const publicPreviewErrors = new Set([
+  'REPO_URL_INVALID', 'URL_INVALID', 'URL_BLOCKED', 'URL_UNREACHABLE',
+  'GIT_MISSING', 'GIT_TOO_OLD', 'CLONE_FAILED', 'CLONE_TIMEOUT',
+  'SOURCE_INVALID', 'SOURCE_UNREADABLE', 'SOURCE_UNSUPPORTED', 'SOURCE_TOO_LARGE',
+  'SOURCE_CHANGED', 'SOURCE_PREVIEW_LIMIT', 'SOURCE_PREVIEW_FAILED', 'WORKSPACE_ROOT_UNSET',
+])
+
+function previewErrorText(error: unknown) {
+  if (error instanceof MOError) {
+    if (error.status === 408 || error.errorCode === 'transport_timeout') {
+      return '预览来源超时。请检查 MO 服务和代理连接后重试。'
+    }
+    if (error.status === 0) return '无法连接 MO 服务。请检查后端是否运行后重试。'
+    if (error.status < 500 && publicPreviewErrors.has(error.errorCode) && typeof error.detail === 'string') {
+      return error.detail
+    }
+  }
+  return '暂时无法预览来源。请稍后重试。'
+}
 
 const newDraft = {
   sourceKind: 'git' as 'git' | 'local',
@@ -11,11 +31,12 @@ const newDraft = {
   goal: '',
   limits: '',
   mode: 'reproduce' as 'reproduce' | 'diagnose',
+  approvalMode: 'review_each' as ReproApprovalMode,
   fixedTarget: false,
   targetKind: 'readme_example' as 'readme_example' | 'test_suite',
   description: '',
-  args: 'python\nexample.py',
-  files: 'README.md\nexample.py',
+  args: '',
+  files: '',
   stdout: '',
 }
 
@@ -42,6 +63,7 @@ export const useReproPreparation = create<Preparation>(() => initialPreparation(
 export function editReproDraft(patch: Partial<Preparation['draft']>) {
   useReproPreparation.setState((state) => {
     const draft = { ...state.draft, ...patch }
+    if (draft.mode === 'diagnose' || !draft.fixedTarget) draft.approvalMode = 'review_each'
     const draftRevision = state.draftRevision + 1
     if (draft.source === state.draft.source && draft.sourceKind === state.draft.sourceKind) return { draft, draftRevision }
     return {
@@ -88,10 +110,10 @@ export function useReproPreparationActions() {
         client.setQueryData(previewKey(revision), response)
         useReproPreparation.setState({ previewing: false, step: 2 })
       }
-    } catch {
+    } catch (error) {
       if (useReproPreparation.getState().sourceRevision === revision) {
         useReproPreparation.setState({
-          previewing: false, feedback: { operation: 'preview', text: '暂时无法预览来源。请核对地址或目录权限后重新预览。' },
+          previewing: false, feedback: { operation: 'preview', text: previewErrorText(error) },
         })
       }
     }
@@ -128,6 +150,9 @@ export function useReproPreparationActions() {
     try {
       const run = await create.mutateAsync({
         source_id: sourceId, mode: draft.mode, paper_ref: draft.paper, notes,
+        ...(draft.mode === 'reproduce' ? draft.fixedTarget
+          ? { approval_mode: draft.approvalMode }
+          : { propose_minimum: true } : {}),
         ...(draft.fixedTarget ? { verification_target: {
           kind: draft.targetKind, description: draft.description.trim(),
           argv: draft.args.split(/\r?\n/).filter(Boolean), source_files: files, source_ref: files[0], stdout_regex: draft.stdout,
@@ -151,7 +176,7 @@ export function useReproPreparationActions() {
         feedback: { operation: 'create', text: expired
           ? '导入的快照已不可用。请重新预览来源。'
           : error instanceof MOError && error.errorCode === 'BAD_VERIFICATION_TARGET'
-            ? '请核对命令参数、仓库内文件及预期输出。'
+            ? '固定验收无法绑定到当前仓库。请核对命令、文件路径和预期输出，或取消固定验收后重新生成计划。'
             : '暂时无法生成计划。请核对输入后重试。' },
       })
     }

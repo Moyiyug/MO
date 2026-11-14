@@ -91,7 +91,9 @@ async def lifespan(app: FastAPI):
 
     if kernel_enabled():
         from .kernel.sandbox.platform import capability_report
+        from .kernel.workspace_root import initialize_auto_repair
 
+        await asyncio.to_thread(initialize_auto_repair)
         cap = capability_report()
         app.state.sandbox_capability = cap
         logger.info("agent kernel sandbox capability: %s", cap.to_dict())

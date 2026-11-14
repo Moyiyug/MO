@@ -46,6 +46,7 @@ export default async function installOffline(page, { baseURL = 'http://127.0.0.1
     if (path === '/kernel/approvals') return controls.approvalRead === 200 ? json({ items: approvals }) : json(data.errors.unavailable.body, controls.approvalRead)
     if (path === '/kernel/runs') return json({ items: [] })
     if (path === '/api/proposals') return json(data.proposals)
+    if (path === `/api/proposals/by-project/${data.proposal.id}`) return json({ conversation_id: data.proposal.conversation_id })
     if (path === '/api/proposals/fx-proposal') return json(data.proposal)
     if (path === '/api/notebooks') return json({ items: [{ ...data.conversations['fx-notebook'], source_count: 1, note_count: 1, message_count: 2, task_titles: [] }], total: 1 })
     if (/^\/api\/notebooks\/(task-options|repo-options)$/.test(path)) return json([])

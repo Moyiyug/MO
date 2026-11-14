@@ -14,6 +14,7 @@ const GPU_SUPPORT = {
   cpu_supported: '文档明确支持 CPU', gpu_required: '文档明确要求 GPU',
   conflicting: '文档与依赖声明冲突，待核对', unknown: '尚未确认 GPU 要求',
 }
+const REPOSITORY_CLUE_LIMIT = 5
 
 export function ReproPlanPanel({ run, onRevised, onRefresh }: {
   run: ReproRun
@@ -31,6 +32,17 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
   if (!plan) return null
   const decision = { id: run.id, input: { plan_version: plan.version, plan_hash: plan.hash } }
   const review = plan.experiment_review
+  const minimum = plan.minimum_validation
+  const hasProposal = minimum?.status === 'proposed' && !!plan.target
+  const missingProposal = minimum?.status === 'needs_input' || (minimum?.status === 'proposed' && !plan.target)
+  const argv = plan.target?.argv
+  const inlineCode = hasProposal && argv?.at(-2) === '-c' ? argv.at(-1) : undefined
+  const repository = plan.repository
+  const repositoryClues = [
+    { title: 'README 候选命令', items: repository?.readme_commands, code: true },
+    { title: '候选入口文件', items: repository?.entrypoints, code: true },
+    { title: '待核对条件', items: repository?.open_questions, code: false },
+  ]
   const gpuSupport = plan.environment?.dependencies?.gpu_support
   const designBlocksApproval = review?.status === 'blocked' && (run.mode !== 'diagnose' || !!plan.target)
   const error = approve.error || execute.error || revise.error || recover.error
@@ -59,23 +71,63 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
       <summary>{run.status === 'approved' ? '已批准计划' : folded ? '查看本次计划' : '复现计划'} · 第 {plan.version} 版</summary>
       <div className="repro-plan-groups">
       <section className="repro-plan-group"><h3>目标</h3>
-      <p>{plan.target?.description ?? '分析仓库和环境，逐步验证可以运行的示例。未固定验收目标时只报告局部验证。'}</p>
+      <p>{plan.target?.description ?? (missingProposal ? '确定一项可核对的仓库示例。' : '分析仓库和环境，逐步验证可以运行的示例。未固定验收目标时只报告局部验证。')}</p>
       <ExperimentReviewPanel review={review} />
-      <h4 className="font-medium">目标验证</h4>
+      <h4 className="font-medium">{hasProposal ? 'MO 提议的最小验证' : missingProposal ? '最小验证方案待补充' : '目标验证'}</h4>
       {plan.target ? (
         <div className="space-y-2">
-          <p className="repro-muted">依据：{plan.target.source_ref}</p>
+          {hasProposal ? <p className="repro-muted">此方案来自仓库文件，生成计划时尚未运行。</p> : null}
+          <p className="repro-muted">依据：<code>{plan.target.source_ref}</code></p>
+          {hasProposal ? <p className="repro-muted">相关文件：{plan.target.source_files.map((file, index) => (
+            <span key={file}>{index > 0 ? '、' : ''}<code>{file}</code></span>
+          ))}</p> : null}
+          {hasProposal ? <h5 className="font-medium">运行命令</h5> : null}
+          {inlineCode ? <>
+            <p><code>{commandSummary('', argv?.slice(0, -1))}</code></p>
+            <pre className="repro-term repro-plan-command"><code>{inlineCode}</code></pre>
+          </> : null}
           <details>
-            <summary className="break-all"><code>{commandSummary(plan.target.cmd ?? '', plan.target.argv)}</code></summary>
+            <summary className="break-all">{inlineCode ? '查看完整命令参数' : <code>{commandSummary(plan.target.cmd ?? '', plan.target.argv)}</code>}</summary>
             <pre className="repro-term repro-plan-command">{plan.target.argv ? JSON.stringify(plan.target.argv, null, 2) : plan.target.cmd}</pre>
           </details>
-          <p className="repro-muted">工作目录：{plan.target.cwd || '.'} · 预期退出码：{plan.target.expected_exit_code ?? 0}{plan.target.setting ? ` · 实验设置：${plan.target.setting}` : ''}</p>
+          {hasProposal ? <>
+            <p className="repro-muted">工作目录：<code>{plan.target.cwd || '.'}</code>{plan.target.setting ? ` · 实验设置：${plan.target.setting}` : ''}</p>
+            <h5 className="font-medium">所需输入</h5>
+            {minimum.inputs.length ? <ul className="list-disc pl-5">{minimum.inputs.map((input) => <li key={input}>{input}</li>)}</ul>
+              : <p>无需额外输入。</p>}
+            <h5 className="font-medium">通过条件</h5>
+            <p className="repro-muted">预期退出码：{plan.target.expected_exit_code ?? 0}</p>
+            {minimum.expected_output?.length ? <div>
+              <p className="repro-muted">预期输出</p>
+              <pre className="repro-term repro-plan-command"><code>{minimum.expected_output.join('\n')}</code></pre>
+            </div> : null}
+          </> : <p className="repro-muted">工作目录：{plan.target.cwd || '.'} · 预期退出码：{plan.target.expected_exit_code ?? 0}{plan.target.setting ? ` · 实验设置：${plan.target.setting}` : ''}</p>}
           {plan.target.metrics?.length ? <ul className="list-disc pl-5">{plan.target.metrics.map((m) => (
             <li key={m.name}>{m.name}：{m.value}{m.unit === 'percent' ? '%' : ''}，容差 {m.tolerance ?? 0}</li>
           ))}</ul> : null}
           {plan.target.stdout_regex ? <p className="repro-muted break-all">输出检查：<code>{plan.target.stdout_regex}</code></p> : null}
         </div>
-      ) : <p className="repro-muted">未固定命令级验收目标</p>}
+      ) : <>
+        {missingProposal ? <>
+          <p className="repro-muted">{minimum?.reason || '当前仓库资料不足以确定可验证的命令和通过条件。'}</p>
+          {minimum?.inputs.length ? <ul className="list-disc pl-5">{minimum.inputs.map((input) => <li key={input}>{input}</li>)}</ul> : null}
+          <p>可在<Link className="text-m3-primary" to={routePaths.repro.new()}>新建复现</Link>时补充验收标准，或选择「只诊断不运行」先查看仓库和环境。</p>
+        </> : <p className="repro-muted">未固定命令级验收目标</p>}
+        {repositoryClues.some(({ items }) => items?.length) ? (
+          <div className="space-y-3 text-sm">
+            <p className="repro-muted">以下是仓库静态检查得到的线索，生成计划时尚未运行验证。</p>
+            {repositoryClues.map(({ title, items, code }) => items?.length ? (
+              <div key={title} className="space-y-1">
+                <h5 className="font-medium">{title}</h5>
+                <ul className="list-disc pl-5">
+                  {items.slice(0, REPOSITORY_CLUE_LIMIT).map((item) => <li key={item}>{code ? <code>{item}</code> : item}</li>)}
+                </ul>
+                {items.length > REPOSITORY_CLUE_LIMIT ? <p className="repro-muted">显示前 {REPOSITORY_CLUE_LIMIT} 项，共 {items.length} 项。</p> : null}
+              </div>
+            ) : null)}
+          </div>
+        ) : null}
+      </>}
       </section>
       <section className="repro-plan-group"><h3>环境</h3>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm break-all">
@@ -92,6 +144,10 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
       <section className="repro-plan-group"><h3>授权</h3>
       {plan.scope ? <p>{plan.scope}</p> : null}
       {plan.authorization.agent_scope ? <p>{plan.authorization.agent_scope === 'read-only' ? '仅分析与读取仓库内容。' : plan.authorization.agent_scope === 'workspace-write' ? '可在本次工作区内写入文件。' : '具体操作范围见完整授权说明。'}</p> : null}
+      {plan.authorization.approval_mode === 'review_each' && run.mode === 'reproduce' ? <p>逐项确认：固定验证命令也会单独请求许可。</p> : null}
+      {plan.authorization.approval_mode === 'reviewed_plan' ? <p>{plan.authorization.approved_command
+        ? '计划审批只涵盖计划中这条固定验证命令的一次执行，其他操作仍需按权限逐项确认。'
+        : '当前计划尚未绑定可随计划批准的固定验证命令。'}</p> : null}
       <details className="repro-authorization-details"><summary>查看完整授权范围</summary>
         <pre className="repro-term">{JSON.stringify(plan.authorization, null, 2)}</pre>
       </details>
@@ -122,7 +178,7 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
       </details>
       <div className="repro-plan-actions">
       {allowed('approve_plan', !run.readonly && run.status === 'awaiting_approval') ? (
-        <button className="m3-btn m3-btn--filled" disabled={approve.isPending || !!plan.blockers?.length || designBlocksApproval || conflictPending}
+        <button className="m3-btn m3-btn--filled" disabled={approve.isPending || !!plan.blockers?.length || designBlocksApproval || missingProposal || conflictPending}
           onClick={() => approve.mutate(decision)}>批准此计划</button>
       ) : null}
       {allowed('execute', !run.readonly && run.status === 'approved') ? (

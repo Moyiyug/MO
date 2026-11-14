@@ -20,7 +20,9 @@ from typing import Any
 from pydantic import ValidationError
 from sqlmodel import Session, select
 
+from ..models.agent import ConversationStatus
 from ..models.experiment_design import DesignIssue, ExperimentDesign, ExperimentReview
+from ..storage.agent_repository import ActiveTurnConflict, AgentRecordNotFound, AgentRepository
 from ..storage.agent_tables import (
     ConversationTable, NotebookSourceChunkTable, NotebookSourceTable, ProposalEventTable, ProposalProjectTable,
 )
@@ -160,6 +162,26 @@ class ProposalService:
         if row is None:
             raise ProposalError("NO_PROPOSAL", "this notebook has no 开题 project", "Create one from the 开题 page")
         return row
+
+    def ensure_editable(self, conversation_id: str) -> None:
+        conv = self.session.get(ConversationTable, conversation_id)
+        if conv is not None and conv.status == ConversationStatus.ARCHIVED.value:
+            raise ProposalError("PROPOSAL_ARCHIVED", "此开题已归档，只能查看。")
+
+    def archive(self, conversation_id: str) -> None:
+        self.require(conversation_id)
+        try:
+            AgentRepository(self.session).archive_conversation(conversation_id)
+        except AgentRecordNotFound as exc:
+            raise ProposalError("NOT_FOUND", "这条开题已不存在。") from exc
+        except ActiveTurnConflict as exc:
+            raise ProposalError("PROPOSAL_BUSY", "这条开题仍有进行中的对话，请结束后重试。") from exc
+
+    def source_conversation_id(self, project_id: str) -> str:
+        row = self.session.get(ProposalProjectTable, project_id)
+        if row is None or self.session.get(ConversationTable, row.conversation_id) is None:
+            raise ProposalError("NOT_FOUND", "这条开题已不存在。")
+        return row.conversation_id
 
     def list(self) -> list[ProposalProjectTable]:
         return list(self.session.exec(select(ProposalProjectTable).order_by(ProposalProjectTable.updated_at.desc())).all())

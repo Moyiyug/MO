@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import func, or_, update
+from sqlalchemy import delete, func, or_, update
 from sqlalchemy.orm import defer
 from sqlmodel import Session, select
 
@@ -22,6 +22,7 @@ from ..storage.repro_memory_tables import (
     ReproArtifactTable,
     ReproCheckpointTable,
     ReproProjectTable,
+    ReproRequestTable,
     ReproRunTable,
     ReproStepTable,
 )
@@ -432,3 +433,41 @@ def list_runs(limit: int | None = None) -> list[dict]:
         rows = session.exec(_query().options(defer(ReproCheckpointTable.reports))
                             .order_by(ReproRunTable.started_at.desc(), ReproRunTable.id.desc()).limit(limit))
         return [_historical(session, *row, summary_only=True).to_dict() for row in rows]
+
+
+class HistoryInUse(ValueError):
+    """A project has an active attempt and cannot be removed from history."""
+
+
+def delete_history(run_id: str, active_run_ids: set[str]) -> list[str]:
+    """Delete one project's history without touching the shared source or workspace."""
+    with Session(db.get_engine()) as session:
+        # Take SQLite's write lock before reading attempts or checking execution ownership.
+        # Execution claims and recovery insertions then happen entirely before or after deletion.
+        session.execute(update(ReproRunTable).where(ReproRunTable.id == run_id).values(id=run_id))
+        selected = session.get(ReproRunTable, run_id)
+        if selected is None:
+            return []
+        project_id = selected.project_id
+        attempts = session.exec(
+            select(ReproRunTable.id, ReproRunTable.status, ReproCheckpointTable.plan_hash,
+                   ReproCheckpointTable.owner, ReproCheckpointTable.heartbeat)
+            .outerjoin(ReproCheckpointTable, ReproRunTable.id == ReproCheckpointTable.run_id)
+            .where(ReproRunTable.project_id == project_id)
+        ).all()
+        lease_cutoff = time.time() - LEASE_SECONDS
+        for attempt_id, status, plan_hash, owner, heartbeat in attempts:
+            legacy_without_lease = status in ACTIVE and plan_hash is None and heartbeat is None
+            if (attempt_id in active_run_ids or (owner and heartbeat is not None and heartbeat >= lease_cutoff)
+                    or legacy_without_lease):
+                raise HistoryInUse
+
+        project_runs = select(ReproRunTable.id).where(ReproRunTable.project_id == project_id)
+        session.execute(delete(ReproArtifactTable).where(ReproArtifactTable.run_id.in_(project_runs)))
+        session.execute(delete(ReproStepTable).where(ReproStepTable.run_id.in_(project_runs)))
+        session.execute(delete(ReproRequestTable).where(ReproRequestTable.source_run_id.in_(project_runs)))
+        session.execute(delete(ReproCheckpointTable).where(ReproCheckpointTable.run_id.in_(project_runs)))
+        session.execute(delete(ReproRunTable).where(ReproRunTable.project_id == project_id))
+        session.execute(delete(ReproProjectTable).where(ReproProjectTable.id == project_id))
+        session.commit()
+        return [row.id for row in attempts]

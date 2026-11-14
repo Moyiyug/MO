@@ -10,7 +10,7 @@ import copy
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session
@@ -88,7 +88,7 @@ class DeriveBody(BaseModel):
 def _err(exc: ProposalError) -> JSONResponse:
     code = 404 if exc.code in ("NOT_FOUND", "NO_PROPOSAL") else 409 if exc.code in (
         "WRONG_STAGE", "GATE_NOT_MET", "DEPTH_DOWNGRADE", "FRONTIER_OPEN", "LAST_STAGE",
-        "EXPERIMENT_DESIGN_BLOCKED", "EXPERIMENT_DESIGN_NEEDS_INFORMATION",
+        "EXPERIMENT_DESIGN_BLOCKED", "EXPERIMENT_DESIGN_NEEDS_INFORMATION", "PROPOSAL_ARCHIVED", "PROPOSAL_BUSY",
     ) else 422
     return JSONResponse(status_code=code, content={"error": exc.code, "detail": exc.message, "resolution": exc.resolution})
 
@@ -105,6 +105,7 @@ def public_view(service: ProposalService, cid: str) -> dict[str, Any]:
 def _act(session: Session, cid: str, fn) -> Any:
     service = ProposalService(session)
     try:
+        service.ensure_editable(cid)
         extra = fn(service)
     except ProposalError as exc:
         return _err(exc)
@@ -157,6 +158,23 @@ def get_proposal(cid: str, session: Session = Depends(get_session)):
         return public_view(service, cid)
     except ProposalError as exc:
         return _err(exc)
+
+
+@router.get("/by-project/{project_id}")
+def get_proposal_source(project_id: str, session: Session = Depends(get_session)):
+    try:
+        return {"conversation_id": ProposalService(session).source_conversation_id(project_id)}
+    except ProposalError as exc:
+        return _err(exc)
+
+
+@router.delete("/{cid}", status_code=204)
+def delete_proposal(cid: str, session: Session = Depends(get_session)) -> Response:
+    try:
+        ProposalService(session).archive(cid)
+    except ProposalError as exc:
+        return _err(exc)
+    return Response(status_code=204)
 
 
 @router.post("/{cid}/answers")
@@ -221,7 +239,9 @@ def patch_contract(cid: str, body: ContractPatch, session: Session = Depends(get
 @router.post("/{cid}/derive")
 async def derive(cid: str, body: DeriveBody, session: Session = Depends(get_session)):
     try:
-        ProposalService(session).check_derivation(cid)
+        service = ProposalService(session)
+        service.ensure_editable(cid)
+        service.check_derivation(cid)
     except ProposalError as exc:
         return _err(exc)
     discovered = await _discover_for_unseeded(session, cid, body.proposal_ids)

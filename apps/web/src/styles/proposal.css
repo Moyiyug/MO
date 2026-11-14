@@ -321,6 +321,9 @@
   .mo-pr-history-search:focus-within { outline: var(--m3-focus-width) solid var(--m3-focus-color); }
   .mo-pr-history-search input:focus { outline: none; }
   .mo-pr-history-grid { display: grid; gap: var(--m3-space-4); }
+  .mo-pr-history-item { position: relative; }
+  .mo-pr-history-item > .mo-pr-grid-card { padding-inline-end: calc(var(--m3-touch-target) + var(--m3-space-3)); }
+  .m3-proposal-history-delete { position: absolute; inset-block-start: var(--m3-space-1); inset-inline-end: var(--m3-space-1); min-width: var(--m3-touch-target); min-height: var(--m3-touch-target); color: var(--m3-on-surface-variant); }
   .mo-pr-cloth-root { position: relative; min-height: inherit; }
   .mo-pr-cloth {
     position: fixed; inset: 0; z-index: 50; pointer-events: none;

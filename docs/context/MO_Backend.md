@@ -243,6 +243,7 @@ M14 research artifact/report API 已在上表固化为 typed routes；不得复�
 ### 4.3 实验条件检查（F-018、R-002/R-003）
 
 - 开题 `PATCH /api/proposals/{id}/contract` 和 `proposal.draft_contract` 接受可选的 `experiment_design`。明确要设计实验但条件仍不足时，可用 `experiment_design_required` 保存待确认草稿。原契约文本字段继续按字符串或字符串数组保存。服务端按当前启用的笔记本来源解析 `[S#.#]`，生成 `experiment_review` 并随契约版本派生给任务。编辑相关契约文本或改变绑定来源会使检查失效。条件冲突和影响下一步的缺项会阻止强制推进及派生。
+- `DELETE /api/proposals/{conversation_id}` 归档开题，重复删除返回 `204`，活动对话返回 `409 PROPOSAL_BUSY`。归档开题可读，开题操作返回 `409 PROPOSAL_ARCHIVED`。`GET /api/proposals/by-project/{project_id}` 允许派生任务定位来源开题，保留对归档来源的只读访问。
 - `proposal.draft_contract` 向模型提供实际的设计字段类型，包括布尔条件与按字段记录的引用列表。候选仍在 facade 核对，格式错误进入已有的单次修正流程。
 - 同轮已尝试提交实验草稿时，正文发布核对服务端当前检查。草稿仍存在冲突、缺项或失效时，返回检查问题与下一步。该轮也会拒绝生成可能写回为假设的默认澄清答案。普通讨论和未经提交的草稿仍可在契约中编辑。
 - `ExperimentPlanPayload` 保存可选的候选设计和服务端检查。`experiment_planning` 没有结构化条件时显示待确认，启用模型增强时从任务已有证据提取候选，最多修正一次格式。已冻结的契约设计沿用原版。产物按当前任务的强仓库文件证据 ID 识别数据文件，同一路径的不同未固定版本摘录继续显示待确认。产物校验重算设计问题并映射至 `ValidationIssue`，既有产物无字段时仍可读取。

@@ -96,3 +96,30 @@ def test_route_not_needed_without_fallback(monkeypatch):
     app = FastAPI()
     app.include_router(routes.router)
     assert TestClient(app).post("/repro/workspace-root/repair", json={"confirm": True}).status_code == 409
+
+
+def test_auto_repair_route_records_explicit_consent_without_editing_permissions(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from mo_api.kernel import workspace_root
+    from mo_api.repro import routes
+
+    settings = {"enabled": False}
+    monkeypatch.setattr(workspace_root, "resolve", lambda: workspace_root.RootInfo("/cfg/root", "/cfg/root", False, None))
+    monkeypatch.setattr(workspace_root, "set_auto_repair",
+                        lambda enabled, path: settings.update(enabled=enabled, path=path))
+    monkeypatch.setattr(workspace_root, "auto_repair_enabled", lambda: settings["enabled"])
+    monkeypatch.setattr(w, "repair", lambda *_: pytest.fail("Saving consent must not repair the directory"))
+    app = FastAPI()
+    app.include_router(routes.router)
+    with TestClient(app) as client:
+        url = "/repro/workspace-root/repair"
+        assert client.post(url, json={"path": "/cfg/root", "auto_repair": True}).status_code == 400
+        assert client.post(url, json={"path": "/cfg/root", "auto_repair": "true", "confirm": True}).status_code == 400
+        assert settings == {"enabled": False}
+        for enabled in (True, False):
+            result = client.post(url, json={"path": "/cfg/root", "confirm": True, "auto_repair": enabled})
+            assert result.status_code == 200
+            assert result.json()["workspace_root"]["auto_repair"] is enabled
+            assert settings == {"enabled": enabled, "path": "/cfg/root"}

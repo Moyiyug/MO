@@ -85,7 +85,7 @@ JSON 中历史 `default_routes` 已不控制生产绑定；运行时由四个角
 
 ### 本地复现实验
 
-`/repro` 支持预览本机目录或 HTTPS 仓库，导入快照后先生成计划；批准与开始执行是两个动作。可以固定 README 数值或测试断言，查看实测日志并导出资料包。Windows 工作区需要满足内核隔离权限；若配置目录不可用，界面会提示使用了用户目录工作区。接口、支持矩阵、历史恢复边界见 [MO_Repro](docs/context/MO_Repro.md)，本轮结果见 [验证记录](docs/testing/2026-11-11-repro-development.md)。
+`/repro` 支持预览本机目录或 HTTPS 仓库，导入快照后先生成计划。固定验收目标可选择随计划审批，已审阅的短命令在开始执行后可复用一次授权。批准与开始执行是两个动作。可以查看实测日志并导出资料包。Windows 上可在「设置 → 沙箱状态 → 复现工作区」授权服务在启动时按需修复配置目录。接口、支持矩阵、历史恢复边界见 [MO_Repro](docs/context/MO_Repro.md)，本轮结果见 [验证记录](docs/testing/2026-11-11-repro-development.md)。
 
 ### 其他配置要点
 
@@ -110,7 +110,7 @@ JSON 中历史 `default_routes` 已不控制生产绑定；运行时由四个角
 apps/api/.venv/Scripts/python.exe -m uvicorn mo_api.main:app --reload --reload-dir apps/api/mo_api --host 127.0.0.1 --port 8000 --app-dir apps/api
 ```
 
-`--reload-dir apps/api/mo_api` 只监视后端代码：不加时 `--reload` 监视整个仓库，复现克隆到 `runtime/kernel-workspaces` 的文件会触发重载，进行中的复现会被打断。Windows 上复现工作区默认放在 `%LOCALAPPDATA%\MO\kernel-workspaces`；`.env` 里的 `MO_KERNEL_WORKSPACE_ROOT` 若在当前用户没有「完全控制」权限的目录（例如 D: 盘的仓库里，未提升的管理员账户只有修改权限），沙箱无法打低完整性标签，后端会自动改用前者，并在复现首页提示。
+`--reload-dir apps/api/mo_api` 只监视后端代码：不加时 `--reload` 监视整个仓库，复现克隆到 `runtime/kernel-workspaces` 的文件会触发重载，进行中的复现会被打断。Windows 上复现工作区默认放在 `%LOCALAPPDATA%\MO\kernel-workspaces`；配置目录无法设置低完整性标签时，服务会使用通过检查的用户目录。可用目录和修复入口可在复现页的「工作区设置」查看。
 
 终端 B：
 

@@ -246,19 +246,22 @@ class AgentRepository:
         return [_conversation(row) for row in items], next_cursor
 
     def archive_conversation(self, conversation_id: str) -> Conversation:
-        row = self.session.get(ConversationTable, conversation_id)
-        if row is None:
-            raise AgentRecordNotFound(conversation_id)
-        if row.active_turn_id is not None:
-            raise ActiveTurnConflict(conversation_id)
         now = _utcnow()
-        row.status = ConversationStatus.ARCHIVED.value
-        row.archived_at = now
-        row.updated_at = now
-        self.session.add(row)
+        result = self.session.exec(
+            update(ConversationTable)
+            .where(ConversationTable.id == conversation_id)
+            .where(ConversationTable.active_turn_id.is_(None))
+            .where(ConversationTable.status != ConversationStatus.ARCHIVED.value)
+            .values(status=ConversationStatus.ARCHIVED.value, archived_at=now, updated_at=now)
+        )
+        if result.rowcount != 1:
+            self.session.rollback()
+            conversation = self.get_conversation(conversation_id)
+            if conversation.status == ConversationStatus.ARCHIVED:
+                return conversation
+            raise ActiveTurnConflict(conversation_id)
         self.session.commit()
-        self.session.refresh(row)
-        return _conversation(row)
+        return self.get_conversation(conversation_id)
 
     def accept_user_message(
         self,
@@ -336,6 +339,7 @@ class AgentRepository:
             update(ConversationTable)
             .where(ConversationTable.id == conversation_id)
             .where(ConversationTable.active_turn_id.is_(None))
+            .where(ConversationTable.status != ConversationStatus.ARCHIVED.value)
             .values(
                 active_turn_id=turn_id,
                 status=ConversationStatus.RESPONDING.value,

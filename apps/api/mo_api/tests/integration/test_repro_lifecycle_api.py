@@ -14,6 +14,67 @@ from mo_api.repro import routes, service
 
 
 @pytest.mark.asyncio
+async def test_minimum_validation_requires_review_before_execution(tmp_path, engine, monkeypatch):
+    from mo_api.repro import probe
+
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    original = tmp_path / "source"
+    original.mkdir()
+    readme = original / "README.md"
+    readme.write_text("# Demo\n```python\nfrom demo import score\nprint(score) # prints 42\n```\n", encoding="utf-8")
+    (original / "demo.py").write_text("score = 42\n", encoding="utf-8")
+    python = {"path": "python", "canonical_path": "python", "sha256": "a" * 64, "version": "3.13.9"}
+    monkeypatch.setattr(probe, "probe", lambda *_: {"python": [python], "os": {"system": "linux"}})
+    monkeypatch.setattr(service, "workspace_root", lambda: root)
+    monkeypatch.setattr("mo_api.storage.db.get_engine", lambda: engine)
+    svc = service.ReproService()
+    monkeypatch.setattr(routes, "get_repro_service", lambda: svc)
+    app = FastAPI()
+    app.include_router(routes.router)
+    calls = []
+
+    async def execute(run, **kwargs):
+        calls.append(run.id)
+
+    monkeypatch.setattr(svc, "_execute_approved", execute)
+
+    def import_snapshot():
+        preview = svc.sources().preview(original)
+        return svc.sources().import_source(preview["preview_id"], preview["manifest_hash"])["source_id"]
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        created = await client.post("/repro/runs", json={"source_id": import_snapshot(), "propose_minimum": True})
+        assert created.status_code == 200, created.text
+        run = created.json()
+        plan = run["plan"]
+        assert run["status"] == "awaiting_approval"
+        assert plan["minimum_validation"]["expected_output"] == ["42"]
+        assert set(plan["target_source_hashes"]) == {"README.md", "demo.py"}
+        assert plan["authorization"]["approved_command"]["argv"] == plan["target"]["argv"]
+        endpoint = f"/repro/runs/{run['id']}"
+        binding = {"plan_version": plan["version"], "plan_hash": plan["hash"]}
+        assert (await client.post(endpoint + "/execute", json=binding)).status_code == 409
+        assert (await client.post(endpoint + "/plan/approve", json=binding)).status_code == 200
+        assert not calls
+        assert (await client.post(endpoint + "/execute", json=binding)).status_code == 200
+        await asyncio.sleep(0)
+        assert calls == [run["id"]]
+
+        readme.write_text("# No documented result\n", encoding="utf-8")
+        created = await client.post("/repro/runs", json={"source_id": import_snapshot(), "propose_minimum": True})
+        assert created.status_code == 200, created.text
+        run = created.json()
+        assert run["plan"]["minimum_validation"]["status"] == "needs_input"
+        assert run["plan"]["target"] is None
+        assert "approve_plan" not in run["allowed_actions"]
+        response = await client.post(f"/repro/runs/{run['id']}/plan/approve", json={
+            "plan_version": run["plan"]["version"], "plan_hash": run["plan"]["hash"],
+        })
+        assert response.status_code == 409 and response.json()["error"] == "PLAN_BLOCKED"
+
+
+@pytest.mark.asyncio
 async def test_run_list_redacts_diagnostics_and_preserves_plan_bindings(tmp_path, monkeypatch):
     from mo_api.kernel import runs, workspace_root
 
@@ -160,10 +221,19 @@ async def test_approval_execute_and_history(tmp_path, engine, monkeypatch):
         imported = (await client.post("/repro/sources/import", json={
             "preview_id": preview["preview_id"], "manifest_hash": preview["manifest_hash"],
         })).json()
-        created = await client.post("/repro/runs", json={"source_id": imported["source_id"]})
+        missing_target = await client.post("/repro/runs", json={
+            "source_id": imported["source_id"], "approval_mode": "reviewed_plan",
+        })
+        assert missing_target.status_code == 400
+        assert missing_target.json()["error"] == "BAD_APPROVAL_MODE"
+        created = await client.post("/repro/runs", json={
+            "source_id": imported["source_id"], "approval_mode": "review_each",
+        })
         assert created.status_code == 200, created.text
         run = created.json()
         assert run["status"] == "awaiting_approval" and run["preflight"]["python"]
+        assert run["plan"]["authorization"]["approval_mode"] == "review_each"
+        assert run["plan"]["authorization"]["approved_command"] is None
         assert not calls
         prefix = f"/repro/runs/{run['id']}"
         binding = {"plan_version": run["plan"]["version"], "plan_hash": run["plan"]["hash"]}
@@ -272,13 +342,31 @@ async def test_reviewed_target_runs_through_agent_and_history_keeps_missing_evid
     svc = service.ReproService()
     preview = svc.sources().preview(original)
     imported = svc.sources().import_source(preview["preview_id"], preview["manifest_hash"])
-    run = await svc.create_planned(imported["source_id"], verification_target={
+    with pytest.raises(service.ReproError, match="固定验收目标"):
+        await svc.create_planned(imported["source_id"], approval_mode="reviewed_plan")
+    run = await svc.create_planned(imported["source_id"], approval_mode="reviewed_plan", verification_target={
         "kind": "readme_example", "description": "输出 42", "source_ref": "README.md:2",
         "source_files": ["README.md", "example.py"], "argv": ["python", "example.py"],
         "stdout_regex": "^42$",
         "metrics": [{"name": "recall", "value": 0.93}],
     })
     version, plan_hash = run.plan["version"], run.plan["hash"]
+    assert run.plan["authorization"]["approval_mode"] == "reviewed_plan"
+    assert run.plan["authorization"]["approved_command"]["argv"] == run.plan["target"]["argv"]
+    from mo_api.kernel.permissions.tiers import PermissionTable
+    from mo_api.repro.lifecycle import ReviewPermissionTable
+
+    arguments = {"argv": run.plan["target"]["argv"], "cwd": ".", "timeout_s": 15}
+    run.flow.stage = "smoke"
+    gate = ReviewPermissionTable(run, PermissionTable())
+    assert gate.decide("run_and_verify", "exec", {**arguments, "argv": ["python", "other.py"]})[0] == "ask"
+    assert gate.decide("run_and_verify", "exec", {**arguments, "long_run": True})[0] == "ask"
+    assert gate.decide("run_and_verify", "exec", arguments)[0] == "allow"
+    assert gate.decide("run_and_verify", "exec", arguments)[0] == "ask"
+    run.plan["authorization"]["approval_mode"] = "review_each"
+    assert ReviewPermissionTable(run, PermissionTable()).decide("run_and_verify", "exec", arguments)[0] == "ask"
+    run.plan["authorization"]["approval_mode"] = "reviewed_plan"
+    run.flow.stage = "plan"
     assert not run.workspace.exists()
     svc.approve(run.id, version, plan_hash)
     provider = ScriptedProvider([

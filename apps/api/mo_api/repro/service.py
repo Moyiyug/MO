@@ -33,7 +33,7 @@ from . import persistence
 from .experiment_design import bind_experiment_design
 from .flow import STAGE_ZH, VERDICT_ZH, Evidence, Flow
 from .tools import repro_tools
-from .contracts import VerificationTarget
+from .contracts import ApprovalMode, VerificationTarget
 from .verification import command_matches, digest, inside, save_logs, snapshot_sources, target_of
 
 log = logging.getLogger(__name__)
@@ -82,10 +82,11 @@ def _short(v: Any, n: int = 600) -> str:
     return s if len(s) <= n else s[:n] + f"…（共 {len(s)} 字）"
 
 
-def _reviewed_command(target: dict | None, mode: str, pinned: dict | None) -> dict | None:
+def _reviewed_command(target: dict | None, mode: str, pinned: dict | None,
+                      approval_mode: ApprovalMode | None) -> dict | None:
     from ..kernel.permissions.tiers import PermissionTable
 
-    if (target and pinned and mode == "reproduce" and not target.get("env_refs")
+    if (approval_mode != "review_each" and target and pinned and mode == "reproduce" and not target.get("env_refs")
             and PermissionTable().decide("run_and_verify", "exec", target)[0] == "allow"):
         return {"argv": target["argv"], "cwd": target["cwd"]}
     return None
@@ -312,6 +313,7 @@ class ReproRun:
     plan: dict | None = None
     preflight: dict | None = None
     lease_owner: str | None = None
+    _legacy_persisted: bool = False
     checkpoint: str = "created"
     approved_source_intact: Callable[[], bool] | None = None
     approved_environment_intact: Callable[[], bool] | None = None
@@ -581,7 +583,7 @@ class ReproRun:
         return d
 
     # ---- persistence (best effort; never breaks the run) ------------------------------
-    def _db(self, fn) -> None:
+    def _db(self, fn) -> bool:
         try:
             from sqlmodel import Session
 
@@ -590,8 +592,10 @@ class ReproRun:
             with Session(get_engine()) as s:
                 fn(s)
                 s.commit()
+            return True
         except Exception:  # noqa: BLE001
             log.debug("repro persist failed", exc_info=True)
+            return False
 
     def _db_memory(self, item: dict) -> None:
         """Remembered answer → long-term memory (project fact / user preference), deduped + audited."""
@@ -672,26 +676,33 @@ class ReproService:
     async def create_planned(self, source_id: str, *, paper_ref: str | None = None, notes: str = "",
                              mode: str = "reproduce", notebook_id: str | None = None,
                              verification_target: dict | None = None,
-                             experiment_design: ExperimentDesign | None = None) -> ReproRun:
+                             experiment_design: ExperimentDesign | None = None,
+                             approval_mode: ApprovalMode | None = None, propose_minimum: bool = False) -> ReproRun:
         root = workspace_root()
         source_store = self.sources()
         project_id, run_id = uuid.uuid4().hex[:12], uuid.uuid4().hex[:12]
         if mode not in ("reproduce", "diagnose"):
             raise ReproError("BAD_MODE", "请选择复现或诊断")
+        if approval_mode == "reviewed_plan" and (mode != "reproduce" or verification_target is None):
+            raise ReproError("BAD_APPROVAL_MODE", "随计划审批需要复现模式和固定验收目标。")
+        if propose_minimum and (mode != "reproduce" or verification_target is not None or approval_mode is not None):
+            raise ReproError("BAD_APPROVAL_MODE", "自动提议适用于尚未指定验收目标和审批方式的复现。")
         source = await asyncio.to_thread(source_store.get, source_id)
         assert root is not None
         title = persistence.clean_text(source.get("display_name") or "已导入源快照")
         run = ReproRun(run_id, project_id, title, source.get("repo_url") or f"source:{source_id}",
                        persistence.scrub(paper_ref), persistence.clean_text(notes), root / f"repro-{project_id}",
                        mode=mode, notebook_id=notebook_id, status="awaiting_approval")
-        await asyncio.to_thread(self._prepare_plan, run, source_store, source, verification_target, experiment_design)
+        await asyncio.to_thread(self._prepare_plan, run, source_store, source, verification_target,
+                                experiment_design, approval_mode, propose_minimum=propose_minimum)
         self._db_create(run)
         self.runs[run.id] = run
         return run
 
     @staticmethod
     def _prepare_plan(run: ReproRun, source_store, source: dict, target_value: dict | None,
-                      experiment_design: ExperimentDesign | None = None) -> None:
+                      experiment_design: ExperimentDesign | None = None,
+                      approval_mode: ApprovalMode | None = None, *, propose_minimum: bool = False) -> None:
         from .planner import plan, resolve
         from .probe import probe
 
@@ -705,6 +716,17 @@ class ReproService:
             dependencies = resolve(checkout, python=None, os_name=os_name, has_gpu=bool(facts.get("gpu")),
                                    python_candidates=candidates)
             static = plan(checkout)
+            proposal = None
+            if propose_minimum:
+                from .minimum_validation import propose
+
+                proposal, target_value = propose(checkout, static["project_dir"])
+                if target_value is not None:
+                    if persistence.scrub(target_value) != target_value:
+                        proposal = {"status": "needs_input", "inputs": [], "reason": "示例包含疑似敏感参数，请提供可公开审阅的验证条件。"}
+                        target_value = None
+                    else:
+                        approval_mode = "reviewed_plan"
             selected = dependencies.get("selected_python")
             pinned = None
             if selected and selected.get("sha256") and selected.get("canonical_path"):
@@ -744,6 +766,9 @@ class ReproService:
             run.flow.enter("plan")
             run.verification_target = target
             run.target_source_hashes = source_hashes
+            blockers = [] if pinned or run.mode == "diagnose" else ["当前没有符合要求且可执行的 Python 解释器"]
+            if proposal and proposal["status"] == "needs_input":
+                blockers.append(proposal["reason"])
             plan_body = persistence.scrub({
                 "version": 1, "source_id": source_id, "source_manifest_hash": source["manifest_hash"],
                 "source_commit": source.get("commit"), "mode": run.mode, "notes": run.notes,
@@ -757,13 +782,15 @@ class ReproService:
                                "gpu_support": dependencies.get("gpu_support", "unknown")},
                 "target": target, "target_source_hashes": source_hashes,
                 "authorization": {
-                    "approved_command": _reviewed_command(target, run.mode, pinned),
+                    **({"approval_mode": approval_mode} if approval_mode else {}),
+                    "approved_command": _reviewed_command(target, run.mode, pinned, approval_mode),
                     "additional_commands_require_approval": True, "installation_requires_approval": True,
                     "download_requires_approval": True, "agent_scope": "workspace-write" if run.mode == "reproduce" else "read-only",
                     "credentials_require_approval": True,
                     "model_cost_limit_usd_per_round": 0.12 if run.mode == "diagnose" else 0.40,
                 },
-                "blockers": [] if pinned or run.mode == "diagnose" else ["当前没有符合要求且可执行的 Python 解释器"],
+                **({"minimum_validation": proposal} if proposal else {}),
+                "blockers": blockers,
             })
             if experiment_design is not None:
                 design_body = experiment_design.model_dump(mode="json")
@@ -910,7 +937,7 @@ class ReproService:
                 draft.verification_target = {**target, "argv": [pinned["executable"], *target["argv"][1:]]}
                 body["target"] = draft.verification_target
             body["authorization"] = {**plan["authorization"], "approved_command": _reviewed_command(
-                draft.verification_target, draft.mode, pinned)}
+                draft.verification_target, draft.mode, pinned, plan["authorization"].get("approval_mode"))}
             reuse = True
             recovery_reason = "已静态核对原工作区解释器；批准后仍需显式执行并验证依赖。"
         else:
@@ -918,8 +945,13 @@ class ReproService:
             draft.dependency_verification = None
             if target:
                 target = {**target, "argv": ["python", *target["argv"][1:]]}
-            self._prepare_plan(draft, source_store, source, target)
+            self._prepare_plan(draft, source_store, source, target,
+                               approval_mode=plan["authorization"].get("approval_mode"))
             body = dict(draft.plan)
+            if proposal := plan.get("minimum_validation"):
+                body["minimum_validation"] = proposal
+                if proposal["status"] == "needs_input":
+                    body["blockers"].append(proposal["reason"])
             reuse = False
             recovery_reason = "新尝试使用独立工作区和原始源快照。"
             if unknown:
@@ -981,7 +1013,8 @@ class ReproService:
         if isinstance(prior_env.get("dependencies"), dict):
             revised_env["dependencies"] = {**prior_env["dependencies"], "python": pinned}
         authorization = dict(previous.plan["authorization"])
-        authorization["approved_command"] = _reviewed_command(target, previous.mode, pinned)
+        authorization["approved_command"] = _reviewed_command(target, previous.mode, pinned,
+                                                              authorization.get("approval_mode"))
         body = {key: value for key, value in previous.plan.items() if key != "hash"}
         body.update(version=version + 1, previous_run_id=previous.id, previous_plan_hash=plan_hash,
                     environment=revised_env, target=target, authorization=authorization, blockers=[],
@@ -1827,33 +1860,51 @@ class ReproService:
             run.control.token.cancel("user")
         return True
 
+    def delete_history(self, run_id: str) -> list[str]:
+        active_run_ids = {run.id for run in self.runs.values()
+                          if run.status in persistence.ACTIVE or (run.task and not run.task.done())}
+        try:
+            deleted_ids = persistence.delete_history(run_id, active_run_ids)
+        except persistence.HistoryInUse as exc:
+            raise ReproError("RUN_BUSY", "同一复现还有尝试正在执行，请结束后再删除历史。") from exc
+        if not deleted_ids:
+            raise ReproError("RUN_NOT_FOUND", "没有这个复现运行")
+        for deleted_id in deleted_ids:
+            self.runs.pop(deleted_id, None)
+        return deleted_ids
+
     def get(self, run_id: str) -> ReproRun | persistence.HistoricalRun:
         run = self.runs.get(run_id)
-        if run is not None and not run.plan:
+        if run is not None and not run.plan and not run._legacy_persisted:
             return run
         historical = persistence.get(run_id)
-        if historical is not None and (historical.checkpoint in persistence.RETIRED_CHECKPOINTS
-                                       or historical.snapshot["status"] == "interrupted"
-                                       or historical.snapshot.get("error_code") == persistence.EXECUTION_POLICY_UNSUPPORTED):
+        if historical is None:
+            raise ReproError("RUN_NOT_FOUND", "没有这个复现运行")
+        if run is not None and not run.plan:
+            return run
+        if (historical.checkpoint in persistence.RETIRED_CHECKPOINTS or historical.snapshot["status"] == "interrupted"
+                or historical.snapshot.get("error_code") == persistence.EXECUTION_POLICY_UNSUPPORTED):
             return historical
         if run is not None and (run.task is not None or run.session is not None):
             return run
-        if historical is not None:
-            if run is not None and historical.snapshot["status"] in {"awaiting_approval", "approved"}:
-                run.status, run.checkpoint = historical.snapshot["status"], historical.checkpoint
-                return run
-            return historical
-        raise ReproError("RUN_NOT_FOUND", "没有这个复现运行")
+        if run is not None and historical.snapshot["status"] in {"awaiting_approval", "approved"}:
+            run.status, run.checkpoint = historical.snapshot["status"], historical.checkpoint
+            return run
+        return historical
 
     def list(self) -> list[dict]:
         items = {row["id"]: row for row in self._db_list()}
         for run in self.runs.values():
             # A different process may have acted on a plan with no live session here.
-            saved = items.get(run.id, {})
+            saved = items.get(run.id)
+            if saved is None:
+                if not run.plan and not run._legacy_persisted:
+                    items[run.id] = run.to_dict()
+                continue
             if (saved.get("recovery_candidate_id") or saved.get('revision_candidate_id') or saved.get("superseded_by") or saved.get("status") == "interrupted"
                     or saved.get("error_code") == persistence.EXECUTION_POLICY_UNSUPPORTED):
                 continue
-            if not run.plan or run.session is not None or run.task is not None or run.id not in items:
+            if not run.plan or run.session is not None or run.task is not None:
                 items[run.id] = run.to_dict()
         return sorted(items.values(), key=lambda row: (row["started"], row['id']), reverse=True)
 
@@ -1880,7 +1931,7 @@ class ReproService:
                 fn(session)
                 session.commit()
         else:
-            run._db(fn)
+            run._legacy_persisted = bool(run._db(fn))
 
     def _db_list(self) -> list[dict]:
         return persistence.list_runs()

@@ -11,7 +11,10 @@ refused. Until a repair succeeds the %LOCALAPPDATA% fallback in ``workspace_root
 
 from __future__ import annotations
 
+import csv
 import os
+import re
+import stat
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field
@@ -55,13 +58,30 @@ def reparse_on_path(root: str, check=is_reparse) -> str | None:
     return None
 
 
+def repair_target_identity(root: str) -> tuple[int, int] | None:
+    """An existing ordinary local directory whose ACL may be changed with exact consent."""
+    path = Path(root)
+    if (not path.is_absolute() or path == Path(path.anchor) or ".." in path.parts
+            or str(path).startswith(("\\\\", "//")) or reparse_on_path(root)):
+        return None
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
+        return None
+    return info.st_dev, info.st_ino
+
+
 def current_user_sid(run=subprocess.run) -> str | None:
-    r = run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, timeout=15)
-    text = _decode(r.stdout)
-    for part in text.replace('"', " ").replace(",", " ").split():
-        if part.startswith("S-1-"):
-            return part
-    return None
+    try:
+        r = run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    row = next(csv.reader([_decode(r.stdout)]), [])
+    return row[1] if len(row) == 2 and re.fullmatch(r"S-1-(?:[0-9]+-)*[0-9]+", row[1]) else None
 
 
 def backup_dir(env: dict | None = None) -> Path:
@@ -79,7 +99,8 @@ def plan(root: str, sid: str = "<当前用户 SID>", backup: str = "<备份文�
 
 
 def repair(root: str, *, run=subprocess.run, labelable=None, check_reparse=is_reparse,
-           env: dict | None = None, sid: str | None = None) -> RepairResult:
+           env: dict | None = None, sid: str | None = None,
+           expected_identity: tuple[int, int] | None = None) -> RepairResult:
     from . import windows
 
     labelable = labelable or windows.root_labelable
@@ -102,10 +123,14 @@ def repair(root: str, *, run=subprocess.run, labelable=None, check_reparse=is_re
     if bad:
         res.message = f"拒绝：路径上有重解析点（联接/符号链接）{bad}，不修改它的权限"
         return res
-    try:
-        os.makedirs(root, exist_ok=True)
-    except OSError as exc:
-        res.message = f"无法创建 {root}：{exc}"
+    if expected_identity is None:
+        try:
+            os.makedirs(root, exist_ok=True)
+        except OSError as exc:
+            res.message = f"无法创建 {root}：{exc}"
+            return res
+    elif repair_target_identity(root) != expected_identity:
+        res.message = "工作区已变化，请重新确认。"
         return res
     sid = sid or current_user_sid(run)
     if not sid:
@@ -118,10 +143,16 @@ def repair(root: str, *, run=subprocess.run, labelable=None, check_reparse=is_re
     if not step("backup", ["icacls", root, "/save", backup]):
         res.message = "备份 ACL 失败，未做任何修改"
         return res
+    if expected_identity is not None and repair_target_identity(root) != expected_identity:
+        res.message = "工作区已变化，请重新确认。"
+        return res
     granted = step("grant", ["icacls", root, "/grant", f"*{sid}:(OI)(CI)F"])
     ok = False
     detail = ""
     if granted:
+        if expected_identity is not None and repair_target_identity(root) != expected_identity:
+            res.message = "工作区已变化，请管理员核对原目录权限和备份。"
+            return res
         windows.reset_probe()
         ok, detail = labelable(root)
         res.steps.append({"step": "verify", "cmd": "label probe", "exit": 0 if ok else 1, "output": detail})

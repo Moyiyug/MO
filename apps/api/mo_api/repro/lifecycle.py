@@ -19,9 +19,15 @@ class ReviewPermissionTable:
             return "deny", "此计划只批准诊断和读取"
         if decision != "allow" or effect != "exec":
             return decision, reason
+        authorization = (getattr(self.run, "plan", None) or {}).get("authorization", {})
+        mode = authorization.get("approval_mode")
+        if mode is not None and (mode != "reviewed_plan" or not authorization.get("approved_command")):
+            return "ask", "此命令需要单独确认"
         target = target_of(self.run)
         if (tool == "run_and_verify" and self.run.flow.stage in {"setup", "smoke", "experiment"} and not self.used
                 and target is not None and not target.env_refs and not arguments.get("env_refs")
+                and not arguments.get("long_run")
+                and (mode is None or authorization["approved_command"] == {"argv": target.argv, "cwd": target.cwd})
                 and scale_reason(estimated_s=arguments.get("estimated_s"), timeout_s=arguments["timeout_s"],
                                  previous_timeout=bool(self.run.execution_policy.get("previous_timeout")),
                                  long_run_s=LONG_RUN_S) is None

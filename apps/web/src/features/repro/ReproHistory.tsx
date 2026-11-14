@@ -1,12 +1,14 @@
-import { ArrowUpRight, Folder, GitBranch } from 'lucide-react'
+import { ArrowUpRight, Folder, GitBranch, Trash2 } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
-import { type ReproRun, type ReproStatus, useReproRuns } from '@/api/repro'
+import { type ReproRun, type ReproStatus, useDeleteReproHistory, useReproRuns } from '@/api/repro'
 import { MOError } from '@/api/client'
 import { routePaths } from '@/app/routePaths'
 import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { QueryState } from '@/components/common/QueryState'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 
 import { reproHistoryHref, useReproHistoryPosition } from './reproHistoryNavigation'
@@ -62,6 +64,9 @@ export function ReproHistory() {
   const cursor = params.get('cursor') || undefined
   const href = reproHistoryHref({ q, status, cursor })
   const [draft, setDraft] = useState(q)
+  const [deleteTarget, setDeleteTarget] = useState<ReproRun | null>(null)
+  const deleteHistory = useDeleteReproHistory()
+  const deleteButton = useRef<HTMLButtonElement>(null)
   const [reconciling] = useState(() => Boolean(state?.reproReconcile))
   const previous = (state?.reproHistoryPrevious as string[] | undefined)
     ?? (useReproHistoryPosition.getState()?.href === href ? useReproHistoryPosition.getState()?.previous : undefined)
@@ -69,6 +74,8 @@ export function ReproHistory() {
   const unknown = useReproPreparation((value) => value.phase === 'unknown')
   const runs = useReproRuns({ limit: 25, q, status, cursor }, { forceRefresh: reconciling })
   const page = runs.data
+  const activeProjects = new Set(page?.items.filter((run) => run.status === 'preparing' || run.status === 'running')
+    .map((run) => run.project_id))
   const modern = page != null && 'next_cursor' in page
   const invalidCursor = cursor && runs.error instanceof MOError && runs.error.errorCode === 'INVALID_CURSOR'
   const region = useRef<HTMLElement>(null)
@@ -109,6 +116,20 @@ export function ReproHistory() {
 
   const canReopen = unknown && reconciling && !cursor && !q && !status
     && runs.isFetchedAfterMount && runs.isSuccess && !runs.isFetching
+
+  async function confirmDelete() {
+    if (!deleteTarget) return
+    try {
+      const result = await deleteHistory.mutateAsync(deleteTarget.id)
+      const lastCreated = useReproPreparation.getState().createdId
+      if (lastCreated && result.deleted_run_ids.includes(lastCreated)) useReproPreparation.setState({ createdId: undefined })
+      setDeleteTarget(null)
+      region.current?.querySelector<HTMLInputElement>('#repro-history-search')?.focus({ preventScroll: true })
+    } catch {
+      // The confirmation dialog displays the failure and remains open.
+    }
+  }
+
   return (
     <section ref={region} aria-labelledby="repro-history-heading" className="repro-history">
       <h2 className="m3-section-title" id="repro-history-heading">历史记录</h2>
@@ -150,12 +171,18 @@ export function ReproHistory() {
           emptyDescription={q || status || cursor ? '没有匹配的记录。' : '还没有记录。'}
         >
           <ul className="repro-history-list">
-            {page?.items.map((run) => <li key={run.id}>
+            {page?.items.map((run) => <li key={run.id} className="repro-history-item">
               <Link to={routePaths.repro.run(run.id)} state={{ reproHistoryHref: href }} onClick={() => savePosition(run.id)}
                 className="repro-history-row" data-verdict={run.verdict} data-testid="repro-run-link" data-run-id={run.id}>
                 <RunHistoryDetails run={run} />
                 <span className="repro-history-open">{!run.readonly && canResume.has(run.status) ? '继续' : '查看'}<ArrowUpRight size={16} aria-hidden="true" /></span>
               </Link>
+              {!activeProjects.has(run.project_id) ? <button type="button" className="m3-btn m3-btn--text repro-history-delete"
+                aria-label={`删除复现历史：${run.title}`} onClick={(event) => {
+                  deleteButton.current = event.currentTarget
+                  deleteHistory.reset()
+                  setDeleteTarget(run)
+                }}><Trash2 size={16} aria-hidden="true" />删除</button> : null}
             </li>)}
           </ul>
         </QueryState>
@@ -168,6 +195,24 @@ export function ReproHistory() {
         <button type="button" className="m3-btn m3-btn--outlined" disabled={!page.next_cursor}
           onClick={() => changePage(reproHistoryHref({ q, status, cursor: page.next_cursor ?? undefined }), [...previous, cursor ?? ''])}>下一页</button>
       </nav> : null}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => {
+        if (!open && !deleteHistory.isPending) setDeleteTarget(null)
+      }}>
+        <DialogContent returnFocusRef={deleteButton}>
+          <DialogHeader>
+            <DialogTitle>删除复现历史？</DialogTitle>
+            <DialogDescription>将删除「{deleteTarget?.title}」的全部尝试及报告记录。仓库来源、工作区文件和关联笔记本会保留。</DialogDescription>
+          </DialogHeader>
+          {deleteHistory.isError ? <ActionFeedback state="submit-error" description={deleteHistory.error instanceof MOError && deleteHistory.error.errorCode === 'RUN_BUSY'
+            ? '同一复现还有尝试正在执行，请结束后再删除。' : '无法确认删除结果，请重新读取历史记录。'} /> : null}
+          <DialogFooter>
+            <Button variant="outline" disabled={deleteHistory.isPending} onClick={() => setDeleteTarget(null)}>取消</Button>
+            <Button variant="destructive" disabled={deleteHistory.isPending} onClick={() => void confirmDelete()}>
+              {deleteHistory.isPending ? '正在删除…' : '确认删除'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   )
 }

@@ -7,6 +7,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+ApprovalMode = Literal["review_each", "reviewed_plan"]
+
+
 def checked_env_refs(refs: dict[str, str]) -> dict[str, str]:
     if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
            or not re.fullmatch(r"cred:[A-Za-z0-9_.-]{1,64}", ref) for name, ref in refs.items()):

@@ -2,10 +2,98 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from sqlmodel import Session
 
 from mo_api.services.agent_research_facade import AgentDomainServiceFacade
+
+
+@pytest.mark.asyncio
+async def test_delete_proposal_archives_history_and_preserves_derived_task(client, engine):
+    from mo_api.services.task_service import TaskService
+    from mo_api.models.task import TaskCreateRequest
+
+    proposal = (await client.post("/api/proposals", json={"seed": "验证归档后来源可查"})).json()
+    cid = proposal["conversation_id"]
+    endpoint = f"/api/proposals/{cid}"
+    with Session(engine) as session:
+        task = TaskService(session).create_task(TaskCreateRequest(
+            goal="检查归档来源的任务", repo_urls=["https://github.com/karpathy/micrograd"],
+            proposal_id=proposal["id"], research_contract={"research_question": "归档后来源可查吗？"},
+        ))
+
+    archived = await client.delete(endpoint)
+    assert archived.status_code == 204, archived.text
+    assert (await client.delete(endpoint)).status_code == 204
+    assert cid not in {item["conversation_id"] for item in (await client.get("/api/proposals")).json()}
+    assert (await client.get(endpoint)).json()["id"] == proposal["id"]
+    assert (await client.get(f"/api/proposals/by-project/{proposal['id']}")).json() == {"conversation_id": cid}
+    assert (await client.get(f"/api/conversations/{cid}")).json()["status"] == "archived"
+    task_detail = (await client.get(f"/api/tasks/{task.task_id}")).json()
+    assert task_detail["proposal_id"] == proposal["id"]
+    assert task_detail["research_contract"]["research_question"] == "归档后来源可查吗？"
+    read_only = await client.post(endpoint + "/depth", json={"depth": "deep"})
+    assert read_only.status_code == 409
+    assert read_only.json()["error"] == "PROPOSAL_ARCHIVED"
+
+
+@pytest.mark.asyncio
+async def test_delete_proposal_rejects_active_turn_and_non_proposal(client, engine):
+    from mo_api.models.agent import TurnStatus
+    from mo_api.storage.agent_repository import AgentRepository
+
+    proposal = (await client.post("/api/proposals", json={"seed": "保留正在运行的开题"})).json()
+    cid = proposal["conversation_id"]
+    with Session(engine) as session:
+        repo = AgentRepository(session)
+        notebook = repo.create_conversation(title="普通笔记本")
+        turn = repo.accept_user_message(cid, content="继续讨论", idempotency_key="pending").turn
+
+    assert (await client.delete(f"/api/proposals/{notebook.id}")).status_code == 404
+    assert (await client.get(f"/api/conversations/{notebook.id}")).json()["status"] == "idle"
+    refused = await client.delete(f"/api/proposals/{cid}")
+    assert refused.status_code == 409
+    assert refused.json()["error"] == "PROPOSAL_BUSY"
+    assert cid in {item["conversation_id"] for item in (await client.get("/api/proposals")).json()}
+    with Session(engine) as session:
+        AgentRepository(session).finish_turn(turn.id, status=TurnStatus.COMPLETED)
+    assert (await client.delete(f"/api/proposals/{cid}")).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_archiving_proposal_during_discovery_prevents_stale_derivation(client, engine, monkeypatch):
+    from mo_api.routers import proposals
+    from mo_api.services.proposal_service import ProposalService
+
+    cid = (await client.post("/api/proposals", json={"seed": "等待检索期间归档"})).json()["conversation_id"]
+    endpoint = f"/api/proposals/{cid}"
+    with Session(engine) as session:
+        row = ProposalService(session).require(cid)
+        row.stage = "contract"
+        session.add(row)
+        session.commit()
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_discovery(session, _cid, _ids):
+        session.rollback()
+        entered.set()
+        await release.wait()
+        return {}
+
+    monkeypatch.setattr(proposals, "_discover_for_unseeded", delayed_discovery)
+    deriving = asyncio.create_task(client.post(endpoint + "/derive", json={"proposal_ids": ["T1"]}))
+    try:
+        await asyncio.wait_for(entered.wait(), 3)
+        assert (await client.delete(endpoint)).status_code == 204
+    finally:
+        release.set()
+    result = await deriving
+    assert result.status_code == 409, result.text
+    assert result.json()["error"] == "PROPOSAL_ARCHIVED"
 
 
 @pytest.mark.asyncio

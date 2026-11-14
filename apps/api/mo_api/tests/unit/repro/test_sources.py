@@ -1,9 +1,11 @@
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from mo_api.repro import sources
+from mo_api.services import network_config
 
 
 def test_snapshot_is_independent_and_excludes_private_files(tmp_path):
@@ -328,6 +330,63 @@ def test_clone_refuses_untrusted_address_without_running_git(tmp_path, monkeypat
     monkeypatch.setattr(sources.subprocess, "run", unexpected)
     with pytest.raises(sources.SourceError):
         sources.clone_https(url, tmp_path / "checkout")
+
+
+@pytest.mark.parametrize(
+    ("url", "addresses", "trusted", "proxy", "allowed"),
+    [
+        ("https://github.com/owner/repo", ["198.18.1.47"], True, None, True),
+        ("https://github.com/owner/repo", ["198.18.1.47"], True, "http://127.0.0.1:7897", True),
+        ("https://github.com/owner/repo", ["198.18.1.47"], False, None, False),
+        ("https://github.com/owner/repo", ["198.18.1.47", "127.0.0.1"], True, None, False),
+        ("https://github.com/owner/repo", ["10.0.0.1"], True, "http://127.0.0.1:7897", False),
+        ("https://github.com/owner/repo", ["fdfe:dcba:9876::1"], True, None, False),
+        ("https://github.com:8443/owner/repo", ["198.18.1.47"], True, None, False),
+        ("https://github.com/owner/repo/info/refs", ["198.18.1.47"], True, None, False),
+        ("https://github.com.example.org/owner/repo", ["198.18.1.47"], True, None, False),
+        ("https://example.org/owner/repo", ["8.8.8.8"], True, "http://127.0.0.1:7897", True),
+    ],
+)
+def test_clone_proxy_is_scoped_to_github(
+    tmp_path, monkeypatch, url, addresses, trusted, proxy, allowed,
+):
+    calls = []
+    monkeypatch.setattr(network_config, "current", lambda: network_config.NetworkPrefs(
+        mode="custom" if proxy else "auto", proxy_url=proxy or "",
+        trust_fake_ip=trusted, fake_ip_ranges="10.0.0.0/8",
+    ))
+    monkeypatch.setattr(sources.socket, "getaddrinfo", lambda *args, **kwargs: [
+        (0, 0, 0, "", (address, 443)) for address in addresses
+    ])
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setattr(sources.shutil, "which", lambda _: "git")
+
+    def run(args, **kwargs):
+        calls.append((args, kwargs["env"]))
+        return SimpleNamespace(stdout=b"http.curloptResolve\n" if args[1] == "help" else b"a" * 40)
+
+    monkeypatch.setattr(sources.subprocess, "run", run)
+    if not allowed:
+        with pytest.raises(sources.SourceError):
+            sources.clone_https(url, tmp_path / "checkout")
+        assert not calls
+        return
+
+    assert sources.clone_https(url, tmp_path / "checkout") == "a" * 40
+    command, env = next((args, env) for args, env in calls if "clone" in args)
+    assert "http.followRedirects=false" in command
+    assert "http.sslVerify=true" in command
+    assert "credential.helper=" in command
+    assert "--no-recurse-submodules" in command
+    assert "NO_PROXY" not in env
+    if proxy and url.startswith("https://github.com/"):
+        assert env["GIT_CONFIG_KEY_0"] == "http.proxy"
+        assert env["GIT_CONFIG_VALUE_0"] == proxy
+    else:
+        assert "GIT_CONFIG_COUNT" not in env
+        assert any(part.startswith("http.curloptResolve=") and part.endswith(addresses[0]) for part in command)
+
+
 def test_workspace_hash_ignores_runtime_but_detects_source_change(tmp_path):
     from mo_api.repro.sources import SourceStore
     source = tmp_path / "source"

@@ -7,15 +7,16 @@ import hashlib
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Request, Query
+from fastapi import APIRouter, Depends, Request, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..models.experiment_design import ExperimentDesign, ExperimentReview
+from ..routers.settings import require_local
 from .bundle import build_bundle
-from .contracts import VerificationTarget
+from .contracts import ApprovalMode, VerificationTarget
 from .capabilities import Action, RequiredInput, capabilities
 from .persistence import read_verified_log
 from .public_view import public_log_text, public_run_summary, public_run_view
@@ -71,6 +72,8 @@ class CreateRunBody(BaseModel):
     paper_ref: str | None = Field(None, max_length=2000)
     notes: str = Field("", max_length=10000)
     mode: Literal["reproduce", "diagnose"] = "reproduce"
+    approval_mode: ApprovalMode | None = None
+    propose_minimum: bool = False
     notebook_id: str | None = None
     verification_target: VerificationTarget | None = None
     experiment_design: ExperimentDesign | None = None
@@ -161,27 +164,36 @@ def list_runs(limit: int = Query(25, ge=1, le=100), cursor: str | None = Query(N
               q: str = Query('', max_length=500), status: Literal['pending', 'preparing', 'running', 'needs_user',
                   'blocked', 'done', 'failed', 'cancelled', 'stale', 'awaiting_approval', 'approved', 'interrupted'] | None = None):
     from ..kernel.runs import workspace_root
-    from ..kernel.workspace_root import resolve
+    from ..kernel.workspace_root import auto_repair_enabled, resolve
 
     from .history import page, InvalidCursor
     try:
         result = page(get_repro_service().list(), limit=limit, cursor=cursor, q=q, status=status)
     except InvalidCursor as exc:
         return _err(ReproError('INVALID_CURSOR', str(exc)))
-    return {"workspace_root_configured": workspace_root() is not None, "workspace_root": resolve().to_dict(),
+    return {"workspace_root_configured": workspace_root() is not None,
+            "workspace_root": {**resolve().to_dict(), "auto_repair": auto_repair_enabled()},
             **result, "items": [public_run_summary(item) for item in result['items']]}
 
 
-@router.post("/workspace-root/repair")
+@router.post("/workspace-root/repair", dependencies=[Depends(require_local)])
 def repair_workspace_root(body: dict):
     """dsh-style ACL repair of the configured root. Requires ``confirm: true`` and the exact
     configured path (so a stale page cannot repair something else); dry_run returns the plan."""
     import sys
 
     from ..kernel.sandbox import win_acl_repair
-    from ..kernel.workspace_root import resolve
+    from ..kernel.workspace_root import AutoRepairError, auto_repair_enabled, resolve, set_auto_repair
 
     info = resolve()
+    if "auto_repair" in body:
+        if body.get("confirm") is not True or type(body["auto_repair"]) is not bool or body.get("dry_run"):
+            return _err(ReproError("CONFIRM_REQUIRED", "请确认是否允许服务启动时自动修复配置目录。"))
+        try:
+            set_auto_repair(body["auto_repair"], str(body.get("path") or ""))
+        except AutoRepairError:
+            return _err(ReproError("WORKSPACE_AUTO_REPAIR_UNAVAILABLE", "无法保存自动修复设置，请核对配置目录和服务账号。"))
+        return {"ok": True, "workspace_root": {**info.to_dict(), "auto_repair": auto_repair_enabled()}}
     if not info.fallback or not info.configured:
         return JSONResponse(status_code=409, content={"error": "NOT_NEEDED", "message": "当前工作区根无需修复"})
     root = str(Path(info.configured).resolve())
@@ -218,14 +230,19 @@ async def import_source(body: SourceImportBody):
 
 @router.post("/runs", response_model=RunResponse)
 async def create_run(body: CreateRunBody):
-    options = body.model_dump(exclude={"source_id", "repo_url", "experiment_design"})
+    options = body.model_dump(exclude={"source_id", "repo_url", "experiment_design", "approval_mode"})
     try:
         svc = get_repro_service()
         if body.source_id:
             if body.repo_url:
                 return _err(ReproError("AMBIGUOUS_SOURCE", "请只提供一种复现来源"))
-            run = await svc.create_planned(body.source_id, experiment_design=body.experiment_design, **options)
+            run = await svc.create_planned(body.source_id, experiment_design=body.experiment_design,
+                                           approval_mode=body.approval_mode, **options)
         else:
+            if options.pop("propose_minimum"):
+                return _err(ReproError("AMBIGUOUS_SOURCE", "请先导入来源快照再生成最小验证方案。"))
+            if body.approval_mode is not None:
+                return _err(ReproError("BAD_APPROVAL_MODE", "请先导入来源快照再设置命令审批方式。"))
             if body.experiment_design is not None:
                 return _err(ReproError("BAD_EXPERIMENT_DESIGN", "请先导入来源快照以核对实验设计。"))
             run = await svc.create(body.repo_url or "", **options)
@@ -294,6 +311,15 @@ async def recover_run(run_id: str, body: PlanBinding):
 def get_run(run_id: str):
     try:
         return _view(get_repro_service().get(run_id), verify_live_evidence=True)
+    except ReproError as exc:
+        return _err(exc)
+
+
+@router.delete("/runs/{run_id}")
+async def delete_run_history(run_id: str):
+    try:
+        # Serialize the brief transaction and in-process eviction with coroutine execution starts.
+        return {"deleted_run_ids": get_repro_service().delete_history(run_id)}
     except ReproError as exc:
         return _err(exc)
 

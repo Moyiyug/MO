@@ -3,11 +3,13 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import type { ProposalContractPatch, ProposalDepth, ProposalStage, ProposalSummary, ProposalView, LandscapeLabel } from '@/types/proposal'
 
 import { MOError, api } from './client'
+import { conversationKeys } from './conversations'
 
 export const proposalKeys = {
   all: ['proposals'] as const,
   list: () => ['proposals', 'list'] as const,
   detail: (cid: string) => ['proposals', cid] as const,
+  source: (projectId: string) => ['proposals', 'source', projectId] as const,
   action: (cid: string) => ['proposal-action', cid] as const,
 }
 
@@ -22,6 +24,14 @@ async function readProposal(cid: string, signal?: AbortSignal) {
 
 export function useProposals() {
   return useQuery({ queryKey: proposalKeys.list(), queryFn: () => api<ProposalSummary[]>('/api/proposals') })
+}
+
+export function useProposalSource(projectId: string) {
+  return useQuery({
+    queryKey: proposalKeys.source(projectId),
+    queryFn: ({ signal }) => api<{ conversation_id: string }>(`/api/proposals/by-project/${encodeURIComponent(projectId)}`, { signal }),
+    retry: false,
+  })
 }
 
 export function useProposal(cid: string | undefined, enabled = true, poll = false) {
@@ -49,6 +59,22 @@ export function useCreateProposal() {
     retry: false,
     mutationFn: (body: { seed: string; depth: ProposalDepth; title?: string }) => api<ProposalView>('/api/proposals', post(body), 201),
     onSuccess: () => qc.invalidateQueries({ queryKey: proposalKeys.all }),
+  })
+}
+
+export function useDeleteProposal() {
+  const qc = useQueryClient()
+  return useMutation({
+    retry: false,
+    mutationFn: (cid: string) => api<void>(`/api/proposals/${encodeURIComponent(cid)}`, { method: 'DELETE' }, 204),
+    onSuccess: async (_data, cid) => {
+      const queryKey = proposalKeys.list()
+      await qc.cancelQueries({ queryKey, exact: true })
+      qc.setQueryData<ProposalSummary[]>(queryKey, (rows) => rows?.filter((row) => row.conversation_id !== cid))
+      void qc.invalidateQueries({ queryKey, exact: true })
+      void qc.invalidateQueries({ queryKey: conversationKeys.lists })
+      void qc.invalidateQueries({ queryKey: conversationKeys.detail(cid), exact: true })
+    },
   })
 }
 

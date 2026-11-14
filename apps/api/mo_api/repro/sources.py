@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import os
+import re
 import socket
 import shutil
 import stat
@@ -26,6 +28,8 @@ _EXCLUDED_NAMES = {
 _EXCLUDED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".pt", ".pth", ".onnx", ".ckpt", ".safetensors"}
 _PUBLISH_RETRY_DELAYS = (0.05, 0.1, 0.2)
 _PUBLISH_ERROR = "无法保存源快照。请检查存储权限，等待文件解除占用后重试。"
+_GITHUB_REPO_PATH = re.compile(r"/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+/?")
+_GITHUB_FAKE_IP_V6 = ipaddress.ip_network("2001:2::/48")
 
 
 class SourceError(ValueError):
@@ -531,27 +535,48 @@ def _https_url(url: str) -> tuple[str, str, int]:
         raise SourceError("REPO_URL_INVALID", "HTTPS 仓库地址格式无效。") from exc
 
 
-async def _pinned_addresses(host: str, port: int) -> list[str]:
-    from ..services.notebook_ingest import _is_public_ip, _resolve_public
+async def _pinned_addresses(host: str, port: int, *, allow_fake_ip: bool) -> list[str]:
+    from ..services import network_config
+    from ..services.notebook_ingest import _is_public_ip
 
-    await _resolve_public(host, port)
     loop = asyncio.get_running_loop()
     rows = await asyncio.wait_for(loop.getaddrinfo(host, port, type=socket.SOCK_STREAM), timeout=5)
     addresses = sorted({row[4][0] for row in rows})
-    if not addresses or not all(_is_public_ip(address) for address in addresses):
-        raise SourceError("URL_BLOCKED", "HTTPS 仓库必须解析到公网地址。")
-    return addresses
+    if addresses and all(_is_public_ip(address) for address in addresses):
+        return addresses
+    # Do not treat private IPv4 or IPv6 ULA networks as Git destinations.
+    if allow_fake_ip and addresses and all(
+        _is_public_ip(address)
+        or (
+            not network_config.is_always_blocked(address)
+            and (ipaddress.ip_address(address) in network_config.FAKE_IP_NET
+                 or ipaddress.ip_address(address) in _GITHUB_FAKE_IP_V6)
+        )
+        for address in addresses
+    ):
+        return addresses
+    raise SourceError("URL_BLOCKED", "HTTPS 仓库必须解析到公网地址。若使用代理，请核对 MO 的网络设置或改用本机目录。")
 
 
 def clone_https(url: str, destination: Path) -> str:
     """Checkout a public HTTPS repository without redirects or recursive submodules."""
-    from ..services.notebook_ingest import SourceIngestError
+    from ..services import network_config
 
     url, host, port = _https_url(url)
+    parts = urlsplit(url)
+    github_repo = (
+        host == "github.com" and port == 443
+        and parts.netloc.lower() in {"github.com", "github.com:443"}
+        and _GITHUB_REPO_PATH.fullmatch(parts.path) is not None
+        and parts.path.rstrip("/").rsplit("/", 1)[-1] not in {".", ".."}
+    )
+    prefs = network_config.current()
+    proxy = network_config.effective_proxy(prefs) if github_repo else None
     try:
-        addresses = asyncio.run(_pinned_addresses(host, port))
-    except SourceIngestError as exc:
-        raise SourceError(exc.code, "无法安全访问指定的 HTTPS 仓库地址。") from exc
+        addresses = asyncio.run(_pinned_addresses(
+            host, port,
+            allow_fake_ip=github_repo and prefs.mode != "direct" and network_config.trust_fake_ip(prefs),
+        ))
     except (OSError, TimeoutError) as exc:
         raise SourceError("URL_UNREACHABLE", "无法解析 HTTPS 仓库地址。") from exc
     git = shutil.which("git")
@@ -563,17 +588,26 @@ def clone_https(url: str, destination: Path) -> str:
                GIT_ALLOW_PROTOCOL="https", GIT_LFS_SKIP_SMUDGE="1",
                GIT_CEILING_DIRECTORIES=str(destination.parent.absolute()))
     pinned = ",".join(f"[{address}]" if ":" in address else address for address in addresses)
-    command = [git, "-c", "http.followRedirects=false", "-c", "credential.helper=",
-               "-c", f"http.curloptResolve={host}:{port}:{pinned}",
-               "-c", "core.hooksPath=" + os.devnull]
+    command = [git, "-c", "http.followRedirects=false", "-c", "http.sslVerify=true",
+               "-c", "credential.helper=", "-c", "core.hooksPath=" + os.devnull]
+    if proxy:
+        # The configured proxy may resolve the destination itself. Only the
+        # canonical GitHub origin can use it, with TLS verification and no redirects.
+        env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.proxy", GIT_CONFIG_VALUE_0=proxy)
+    else:
+        command += ["-c", f"http.curloptResolve={host}:{port}:{pinned}"]
+    git_options = {"cwd": destination.parent, "capture_output": True, "check": True, "env": env}
     try:
-        config = subprocess.run([git, "help", "-c"], capture_output=True, timeout=5, check=True, env=env)
-        if b"http.curloptResolve" not in config.stdout.splitlines():
-            raise SourceError("GIT_TOO_OLD", "当前 Git 版本缺少安全 HTTPS 传输能力。")
+        if not proxy:
+            config = subprocess.run([git, "help", "-c"], timeout=5, **git_options)
+            if b"http.curloptResolve" not in config.stdout.splitlines():
+                raise SourceError("GIT_TOO_OLD", "当前 Git 版本缺少安全 HTTPS 传输能力。")
         subprocess.run([*command, "clone", "--depth", "1", "--no-recurse-submodules", "--",
-                        url, str(destination)], capture_output=True, timeout=300, check=True, env=env)
-        head = subprocess.run([*command, "-C", str(destination), "rev-parse", "HEAD"],
-                              capture_output=True, timeout=10, check=True, env=env)
+                        url, str(destination.absolute())], timeout=110, **git_options)
+        head = subprocess.run([*command, "-C", str(destination.absolute()), "rev-parse", "HEAD"],
+                              timeout=5, **git_options)
+    except subprocess.TimeoutExpired as exc:
+        raise SourceError("CLONE_TIMEOUT", "获取 HTTPS 仓库超时，请检查代理连接后重试。") from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise SourceError("CLONE_FAILED", "HTTPS 仓库克隆失败，请核对地址和网络。") from exc
     return head.stdout.decode("ascii").strip()

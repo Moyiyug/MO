@@ -10,7 +10,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useTask } from '@/api/tasks'
-import { useProposals } from '@/api/proposals'
+import { useProposalSource } from '@/api/proposals'
 import type { TaskResponse } from '@/types/task'
 
 import { AgentLayout } from './AgentLayout'
@@ -24,7 +24,7 @@ vi.mock('@/api/tasks', () => ({
   useTask: vi.fn(),
 }))
 
-vi.mock('@/api/proposals', () => ({ useProposals: vi.fn() }))
+vi.mock('@/api/proposals', () => ({ useProposalSource: vi.fn() }))
 
 const scrollIntoView = vi.fn()
 Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
@@ -133,9 +133,9 @@ describe('TaskLayout', () => {
 
   it.each([true, false])('returns to the task only when the source was opened from it (%s)', async (fromTask) => {
     vi.mocked(useTask).mockReturnValue({ data: { ...TASK, proposal_id: 'p1' } } as ReturnType<typeof useTask>)
-    vi.mocked(useProposals).mockReturnValue({
-      data: [{ id: 'p1', conversation_id: 'c1' }],
-    } as ReturnType<typeof useProposals>)
+    vi.mocked(useProposalSource).mockReturnValue({
+      data: { conversation_id: 'c1' },
+    } as ReturnType<typeof useProposalSource>)
     function ProposalHeaderProbe() {
       const { state } = useLocation()
       const navigate = useNavigate()
@@ -152,7 +152,10 @@ describe('TaskLayout', () => {
       { path: '/proposals', element: <p>开题首页</p> },
     ], { initialEntries: [fromTask ? taskPath : '/proposals/c1'] })
     render(<RouterProvider router={router} />)
-    if (fromTask) fireEvent.click(screen.getByRole('link', { name: '返回来源开题' }))
+    if (fromTask) {
+      expect(useProposalSource).toHaveBeenCalledWith('p1')
+      fireEvent.click(screen.getByRole('link', { name: '返回来源开题' }))
+    }
     fireEvent.click(await screen.findByRole('link', { name: '返回开题' }))
     expect(await screen.findByText(fromTask ? '任务阶段' : '开题首页')).toBeInTheDocument()
     if (fromTask) expect(router.state.location).toMatchObject({ search: '?mode=read', hash: '#stage' })

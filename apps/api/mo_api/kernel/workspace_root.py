@@ -20,8 +20,12 @@ Elsewhere the configured value is used unchanged (unset → None, as before).
 
 from __future__ import annotations
 
+import json
+import logging
 import os
+import stat
 import sys
+import tempfile
 import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -40,6 +44,13 @@ class RootInfo:
 
 _lock = threading.Lock()
 _cache: dict[tuple[str | None, str], RootInfo] = {}
+_auto_repair_lock = threading.Lock()
+_auto_repair_attempts: set[tuple[str, str]] = set()
+_logger = logging.getLogger(__name__)
+
+
+class AutoRepairError(ValueError):
+    """The configured Windows workspace cannot be authorized for automatic repair."""
 
 
 def _is_windows() -> bool:
@@ -69,15 +80,20 @@ def dotenv_root(path: Path = REPO_ENV) -> str | None:
     return None
 
 
+def _configured_value(env, *, read_dotenv: bool) -> str | None:
+    raw = (env.get("MO_KERNEL_WORKSPACE_ROOT") or "").strip() or None
+    if raw is None and read_dotenv and "MO_KERNEL_WORKSPACE_ROOT" not in env:
+        raw = dotenv_root()
+    return raw
+
+
 def resolve(*, windows: bool | None = None, labelable=None, env: dict | None = None) -> RootInfo:
     """Cached per (configured value, platform). ``labelable(path) -> (ok, detail)`` is injectable for tests.
     Process env wins; with no value there (and env not injected) the repo .env is consulted."""
     injected = env is not None
     env = os.environ if env is None else env
     windows = _is_windows() if windows is None else windows
-    raw = (env.get("MO_KERNEL_WORKSPACE_ROOT") or "").strip() or None
-    if raw is None and not injected and "MO_KERNEL_WORKSPACE_ROOT" not in env:
-        raw = dotenv_root()
+    raw = _configured_value(env, read_dotenv=not injected)
     ck = (raw, "win" if windows else "posix")
     with _lock:
         if ck in _cache:
@@ -113,6 +129,126 @@ def _resolve(raw: str | None, windows: bool, labelable, env) -> RootInfo:
 def effective_root() -> Path | None:
     eff = resolve().effective
     return Path(eff) if eff else None
+
+
+def _consent_path(root: Path) -> Path:
+    from ..config import get_settings
+    from .sandbox.win_acl_repair import reparse_on_path
+
+    override = os.environ.get("MO_SECRETS_DIR", "").strip()
+    directory = Path(override) if override else Path(get_settings().runtime_dir) / "secrets"
+    path = directory.absolute() / "repro-workspace-auto-repair.json"
+    if reparse_on_path(str(path)):
+        raise AutoRepairError("自动修复设置目录不可用。")
+    canonical = path.resolve()
+    if any(canonical.is_relative_to(workspace.resolve()) for workspace in (root, default_windows_root())):
+        raise AutoRepairError("自动修复设置必须存放在复现工作区之外。")
+    return path
+
+
+def _configured_repair_root() -> Path:
+    raw = _configured_value(os.environ, read_dotenv=True)
+    root = Path(raw or "")
+    if (not _is_windows() or not root.is_absolute() or root == Path(root.anchor)
+            or ".." in root.parts or str(root).startswith(("\\\\", "//"))):
+        raise AutoRepairError("当前配置没有可授权自动修复的 Windows 工作区。")
+    return root
+
+
+def _repair_consent(root: Path) -> dict:
+    from .sandbox import win_acl_repair
+
+    identity = win_acl_repair.repair_target_identity(str(root))
+    if identity is None:
+        raise AutoRepairError("自动修复需要现有的本地目录，目录及上级不能是链接。")
+    canonical = root.resolve(strict=True)
+    if win_acl_repair.repair_target_identity(str(canonical)) != identity:
+        raise AutoRepairError("工作区已变化，请重新确认。")
+    sid = win_acl_repair.current_user_sid()
+    if not sid:
+        raise AutoRepairError("无法确认服务的 Windows 账号。")
+    return {"version": 1, "root": str(canonical), "sid": sid, "identity": list(identity)}
+
+
+def _active_consent() -> dict | None:
+    try:
+        root = _configured_repair_root()
+        path = _consent_path(root)
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 4096:
+            return None
+        with path.open(encoding="utf-8") as stream:
+            if not os.path.samestat(info, os.fstat(stream.fileno())):
+                return None
+            stored = json.loads(stream.read(4097))
+        if not isinstance(stored, dict) or stored.get("version") != 1:
+            return None
+        current = _repair_consent(root)
+        return current if stored == current else None
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def auto_repair_enabled() -> bool:
+    """Read the exact consent for this configured workspace and Windows account."""
+    return _active_consent() is not None
+
+
+def set_auto_repair(enabled: bool, path: str) -> bool:
+    """Save or revoke consent for the currently configured root. Never edit its ACL here."""
+    from .sandbox.win_acl_repair import reparse_on_path
+
+    with _auto_repair_lock:
+        try:
+            root = _configured_repair_root()
+            supplied = Path(path)
+            if supplied != root and supplied != root.resolve():
+                raise AutoRepairError("只能设置当前配置的工作区。")
+            consent_path = _consent_path(root)
+            if not enabled:
+                consent_path.unlink(missing_ok=True)
+                return False
+            consent = _repair_consent(root)
+            consent_path.parent.mkdir(parents=True, exist_ok=True)
+            if reparse_on_path(str(consent_path.parent)):
+                raise AutoRepairError("自动修复设置目录不可用。")
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=consent_path.parent,
+                                                 prefix=".auto-repair-", delete=False) as stream:
+                    temporary = Path(stream.name)
+                    json.dump(consent, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, consent_path)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+        except (OSError, RuntimeError) as exc:
+            raise AutoRepairError("无法保存工作区自动修复设置。") from exc
+        return True
+
+
+def initialize_auto_repair() -> None:
+    """Repair a previously approved Windows workspace once at service startup if needed."""
+    from .sandbox import win_acl_repair, windows
+
+    with _auto_repair_lock:
+        consent = _active_consent()
+        if consent is None:
+            return
+        root, sid = consent["root"], consent["sid"]
+        key = (os.path.normcase(root), sid)
+        if key in _auto_repair_attempts:
+            return
+        _auto_repair_attempts.add(key)
+        try:
+            if not windows.root_labelable(root)[0]:
+                result = win_acl_repair.repair(root, sid=sid, expected_identity=tuple(consent["identity"]))
+                if not result.ok:
+                    _logger.warning("Windows workspace auto-repair did not pass verification")
+        except Exception:  # the normal resolver retains the protected fallback on startup failure
+            _logger.warning("Windows workspace auto-repair could not finish")
 
 
 def reset_cache() -> None:

@@ -4,6 +4,8 @@ import { useKernelSandbox } from '@/api/kernel'
 import { QueryState } from '@/components/common/QueryState'
 import { KernelRunsPanel } from '@/features/kernel/KernelRunsPanel'
 
+import { ReproWorkspaceSettings } from './ReproWorkspaceSettings'
+
 const MODE_LABEL: Record<string, string> = {
   'read-only': '只读',
   'workspace-write': '工作区可写',
@@ -87,6 +89,7 @@ export function SandboxStatus() {
         ) : null}
         {data ? <KernelRunsPanel /> : null}
       </QueryState>
+      {data?.os === 'windows' && !query.isError ? <ReproWorkspaceSettings /> : null}
     </section>
   )
 }

@@ -61,6 +61,69 @@ it('groups review details and folds the approved plan without hiding execution',
   expect(screen.getByRole('button', { name: '开始执行' })).toBeVisible()
 })
 
+it('shows repository candidates and unknown conditions when the plan has no fixed target', () => {
+  const repository = {
+    readme_commands: ['python demo.py --data samples.csv'],
+    entrypoints: ['demo.py'],
+    open_questions: ['请确认运行所需数据集及其来源。'],
+  }
+  render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!, repository } }} />)
+  expect(screen.getByText('README 候选命令')).toBeVisible()
+  expect(screen.getByText('python demo.py --data samples.csv')).toBeVisible()
+  expect(screen.getByText('候选入口文件')).toBeVisible()
+  expect(screen.getByText('demo.py')).toBeVisible()
+  expect(screen.getByText('请确认运行所需数据集及其来源。')).toBeVisible()
+  expect(screen.getByText(/尚未运行/)).toBeVisible()
+  expect(approve).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it('shows the exact command, inputs and passing condition before confirming a proposed minimum validation', () => {
+  render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!,
+    minimum_validation: { status: 'proposed', inputs: ['使用仓库中的 tiny.txt，无需外部数据'], expected_output: ['result=42', 'complete'] },
+    target: { kind: 'readme_example', description: '验证 CPU 示例', argv: ['python', 'check.py'],
+      cwd: 'examples', source_ref: 'README.md:12', source_files: ['README.md', 'examples/check.py'],
+      expected_exit_code: 0, stdout_regex: 'result=42' },
+  } }} />)
+  expect(screen.getByRole('heading', { name: 'MO 提议的最小验证' })).toBeVisible()
+  expect(screen.getByText('运行命令')).toBeVisible()
+  expect(screen.getByText('python check.py')).toBeVisible()
+  expect(screen.getByText('使用仓库中的 tiny.txt，无需外部数据')).toBeVisible()
+  expect(screen.getByText('通过条件')).toBeVisible()
+  expect(screen.getByText('result=42')).toBeVisible()
+  expect(screen.getByText('result=42 complete')).toBeVisible()
+  expect(screen.getByText('README.md:12')).toBeVisible()
+  expect(screen.getByText('examples/check.py')).toBeVisible()
+  expect(screen.getByText(/尚未运行/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '批准此计划' }))
+  expect(approve).toHaveBeenCalledWith({ id: 'r1', input: { plan_version: 1, plan_hash: 'reviewed-hash' } })
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it('explains missing evidence before a proposed minimum validation can be reviewed', () => {
+  render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!,
+    minimum_validation: { status: 'needs_input', inputs: ['样本文件'], reason: 'README 中缺少可核对的预期输出。' },
+  } }} />)
+  expect(screen.getByRole('heading', { name: '最小验证方案待补充' })).toBeVisible()
+  expect(screen.getByText('README 中缺少可核对的预期输出。')).toBeVisible()
+  expect(screen.getByText('样本文件')).toBeVisible()
+  expect(screen.getByRole('button', { name: '批准此计划' })).toBeDisabled()
+})
+
+it('shows the Python snippet as readable code for an inline minimum validation command', () => {
+  const snippet = 'from engine import Value\nprint(Value(42).data)'
+  render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!,
+    minimum_validation: { status: 'proposed', inputs: [] },
+    target: { kind: 'readme_example', description: '运行文档示例', argv: ['python', '-B', '-c', snippet],
+      source_ref: 'README.md:12', source_files: ['README.md', 'engine.py'], stdout_regex: '42' },
+  } }} />)
+  expect(screen.getByText('python -B -c')).toBeVisible()
+  const code = screen.getByText(snippet, { normalizer: (value) => value })
+  expect(code.parentElement).toHaveProperty('tagName', 'PRE')
+  expect(code).toBeVisible()
+  expect(screen.getByText('查看完整命令参数')).toBeVisible()
+})
+
 it('keeps blockers before approval and shows the explicit environment capability', () => {
   render(<ReproPlanPanel run={{ ...run, allowed_actions: ['revise_environment'], plan: { ...run.plan!, blockers: ['缺少兼容环境'] } }} />)
   expect(screen.getByText('缺少兼容环境')).toBeVisible()
@@ -105,6 +168,15 @@ it('binds approval to the displayed plan without starting execution', () => {
   expect(screen.queryByRole('button', { name: '开始执行' })).toBeNull()
 })
 
+it('describes the plan-bound command and keeps installation and execution explicit', () => {
+  render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!, authorization: {
+    approval_mode: 'reviewed_plan', approved_command: { argv: ['python', 'check.py'], cwd: '.' },
+  } } }} />)
+  expect(screen.getByText(/只涵盖计划中这条固定验证命令/)).toBeVisible()
+  expect(screen.getByText(/额外命令、依赖安装和资源下载.*单独/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: '开始执行' })).not.toBeInTheDocument()
+})
+
 it('offers explicit execution only after server approval', () => {
   render(<ReproPlanPanel run={{ ...run, status: 'approved' }} />)
   fireEvent.click(screen.getByRole('button', { name: '开始执行' }))
@@ -134,11 +206,13 @@ it('keeps historical and blocked plans read only', () => {
 it('shows the directory, expected exit and environment before approval', () => {
   render(<ReproPlanPanel run={{ ...run, plan: {
     ...run.plan!, environment: { python: { executable: 'python', version: '3.13' } },
+    repository: { readme_commands: ['python demo.py'] },
     target: { kind: 'test_suite', description: 'negative test', argv: ['python', 'check.py'], cwd: 'tests',
       source_ref: 'README.md', source_files: ['README.md'], expected_exit_code: 3, stdout_regex: 'expected' },
   } }} />)
   expect(screen.getByText(/工作目录：tests · 预期退出码：3/)).toBeTruthy()
   expect(screen.getByText(/Python 3.13/)).toBeTruthy()
+  expect(screen.queryByText('README 候选命令')).not.toBeInTheDocument()
 })
 
 it('requests a reviewed environment revision without approving or executing it', () => {

@@ -4,7 +4,7 @@ import { Link, Outlet, useLocation, useParams } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
 
-import { useProposals } from '@/api/proposals'
+import { useProposalSource } from '@/api/proposals'
 import { useTask } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
 import { TaskStatusBadge } from '@/components/common/StatusBadge'
@@ -100,8 +100,7 @@ export function TaskLayout({ availability, primaryAction }: TaskLayoutProps) {
 }
 
 function SourceProposalLink({ proposalId }: { proposalId: string }) {
-  const proposals = useProposals()
-  const source = proposals.data?.find((proposal) => proposal.id === proposalId)
+  const { data: source } = useProposalSource(proposalId)
   if (!source) return null
   return (
     <Link className="m3-btn m3-btn--text" to={routePaths.proposal(source.conversation_id)} state={{ returnToPreviousEntry: true }}>

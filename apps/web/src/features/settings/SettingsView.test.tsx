@@ -1,8 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useModelCapabilities } from '@/api/models'
+import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { SettingsView } from './SettingsView'
 
@@ -140,5 +141,84 @@ describe('SettingsView', () => {
     expect(screen.getByRole('heading', { name: '数据与存储' })).toBeInTheDocument()
     expect(screen.getByText(/服务端数据库/)).toBeInTheDocument()
     expect(screen.queryByText('权限默认值指南')).not.toBeInTheDocument()
+  })
+
+  describe('Windows workspace permission repair', () => {
+    const path = 'D:\\MO\\workspaces'
+    let autoRepair: boolean | undefined
+    let responseLost: boolean
+    let os: string
+    const writes: unknown[] = []
+
+    beforeEach(() => {
+      autoRepair = false
+      responseLost = false
+      os = 'windows'
+      writes.length = 0
+      const workspace = () => ({ configured: path, effective: 'D:\\MO\\fallback', fallback: true, note: null, auto_repair: autoRepair })
+      vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+        const route = new URL(url, 'http://127.0.0.1:8000').pathname
+        if (route === '/kernel/sandbox') return Response.json({ os, backend: 'sandbox', available: true, enforcement: 'full', shell: 'pwsh', notes: [] })
+        if (route === '/kernel/runs') return Response.json({ items: [], workspaces: [] })
+        if (route === '/repro/runs') return Response.json({ workspace_root_configured: true, workspace_root: workspace(), items: [] })
+        if (route === '/repro/workspace-root/repair' && options?.method === 'POST') {
+          const input = JSON.parse(String(options.body))
+          writes.push(input)
+          autoRepair = input.auto_repair
+          if (responseLost) return Response.json({ detail: 'private data' }, { status: 503 })
+          return Response.json({ ok: true, workspace_root: workspace() })
+        }
+        return new Response(null, { status: 404 })
+      }))
+    })
+
+    afterEach(() => vi.unstubAllGlobals())
+
+    function renderSandbox() {
+      renderWithProviders(<MemoryRouter initialEntries={['/settings/sandbox']}><SettingsView section="sandbox" /></MemoryRouter>)
+    }
+
+    it('requires confirmation before saving opt-in for the exact configured root and can revoke it', async () => {
+      renderSandbox()
+      fireEvent.click(await screen.findByRole('button', { name: '开启启动时权限修复' }))
+      expect(writes).toEqual([])
+      expect(screen.getByText(/下次启动/)).toBeVisible()
+      expect(screen.getByText(path)).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: '确认开启' }))
+      const disable = await screen.findByRole('button', { name: '关闭启动时权限修复' })
+      expect(writes).toEqual([{ path, confirm: true, auto_repair: true }])
+      fireEvent.click(disable)
+      await screen.findByRole('button', { name: '开启启动时权限修复' })
+      expect(writes).toEqual([{ path, confirm: true, auto_repair: true }, { path, confirm: true, auto_repair: false }])
+    })
+
+    it('reconciles an uncertain opt-in without sending a second write', async () => {
+      responseLost = true
+      renderSandbox()
+      fireEvent.click(await screen.findByRole('button', { name: '开启启动时权限修复' }))
+      fireEvent.click(screen.getByRole('button', { name: '确认开启' }))
+      const reload = await screen.findByRole('button', { name: '重新读取工作区设置' })
+      expect(screen.getByRole('button', { name: '开启启动时权限修复' })).toBeDisabled()
+      expect(screen.queryByText(/private data/)).not.toBeInTheDocument()
+      fireEvent.click(reload)
+      expect(await screen.findByRole('button', { name: '关闭启动时权限修复' })).toBeEnabled()
+      expect(writes).toHaveLength(1)
+    })
+
+    it('hides permission repair controls for other platforms', async () => {
+      os = 'linux'
+      renderSandbox()
+      await screen.findByText('linux · sandbox')
+      expect(screen.queryByRole('button', { name: '开启启动时权限修复' })).not.toBeInTheDocument()
+      expect(writes).toHaveLength(0)
+    })
+
+    it('keeps older servers read only to avoid treating consent as a manual repair', async () => {
+      autoRepair = undefined
+      renderSandbox()
+      expect(await screen.findByText('服务未提供启动时权限修复设置。')).toBeVisible()
+      expect(screen.queryByRole('button', { name: '开启启动时权限修复' })).not.toBeInTheDocument()
+      expect(writes).toHaveLength(0)
+    })
   })
 })
