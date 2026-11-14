@@ -1,8 +1,14 @@
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { WelcomeChapters } from './WelcomeChapters'
+
+// JSDOM has no viewport observer; visibility and motion are checked in the browser.
+vi.mock('motion/react', async (importOriginal) => ({
+  ...await importOriginal<typeof import('motion/react')>(),
+  useInView: () => true,
+}))
 
 describe('WelcomeChapters', () => {
   it('renders four semantic chapters and marks the active one without Canvas', () => {

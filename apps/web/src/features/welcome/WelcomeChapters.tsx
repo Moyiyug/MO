@@ -1,8 +1,5 @@
 import { type RefObject } from 'react'
-import { Link } from 'react-router-dom'
-
-import { routePaths } from '@/app/routePaths'
-import closingSculpture from '@/assets/welcome/closing-sculpture.png'
+import { WelcomeClosing } from './WelcomeClosing'
 
 import type { WelcomeChapterIndex } from './useWelcomeProgress'
 
@@ -86,27 +83,7 @@ export function WelcomeChapters({
         })}
       </div>
 
-      <section className="mo-welcome-final mo-grain" aria-labelledby="welcome-final-title">
-        <div className="mo-welcome-final-art" aria-hidden="true">
-          <div className="mo-welcome-final-orbit" />
-          <img src={closingSculpture} alt="" width="1024" height="1024" loading="lazy" decoding="async" />
-          <span className="mo-welcome-final-art-caption">从问题出发，让探索留下依据。</span>
-        </div>
-        <p className="mo-welcome-coordinate" aria-hidden="true">
-          ROUTE / READY
-        </p>
-        <h2 id="welcome-final-title">
-          <span>探索可以开放，</span><span>执行必须有边界。</span>
-        </h2>
-        <div className="mo-welcome-actions">
-          <Link className="mo-welcome-action-primary" to={routePaths.agent.new()}>
-            打开 Agent 工作台
-          </Link>
-          <Link className="mo-welcome-action-secondary" to={routePaths.tasks.new()}>
-            创建固定研究任务
-          </Link>
-        </div>
-      </section>
+      <WelcomeClosing />
     </>
   )
 }

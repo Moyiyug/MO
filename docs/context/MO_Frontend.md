@@ -248,3 +248,7 @@ S3 学习：引导学习显示当前目标、步骤、反馈和合法下一步�
 按用户最新要求，本次只验收 Windows 桌面窗口：1920×1080、1440×900、1280×680、1024×650。首屏按钮、章节锚点、滚动到底、入口地址和页面异常检查通过，截图与检查记录见 `output/welcome-desktop-check.json`、`output/welcome-*-after.png`、`output/welcome-*-bottom.png`；`npm.cmd run build`通过，保留既有分包大小提示。旧 `s5-welcome` 检查在无关的任务列表夹具预置阶段超时，未进入欢迎页；本次直接检查欢迎页，无需修改任务业务来适配该旧脚本。未运行手机窄屏、后端或真实模型验收。
 
 欢迎页结尾美术补充：右侧新增透明底折纸与圆环雕塑，配合浅色圆形细线；左侧保留标题和操作入口。素材使用内置图像生成工具生成，保存为 `apps/web/src/assets/welcome/closing-sculpture.png`（约918KB），仅欢迎页引用并延迟加载，不新增功能或请求逻辑。提示词方向：高品质编辑式3D雕塑，象牙白折纸穿过倾斜钴蓝圆环，浅紫几何体与薄荷半透明圆片，陶瓷与纸张质感、柔和阴影、透明背景、无文字。四种Windows桌面尺寸的首屏/结尾/锚点/入口检查及 `npm.cmd run build` 通过；截图见 `output/welcome-*-bottom.png`。按用户要求不做手机窄屏验收。
+
+欢迎页结尾动效补充：拆分展示组件 `WelcomeClosing`，复用已有 motion 依赖；加入进入视口时的分层展开、雕塑悬浮、双轨光点、淡色流光、鼠标弹簧视差、标题强调与按钮扫光。底部以提问/求证/推进组成静态流程装饰。通过可见性观察暂停离屏持续动画，系统减少动态效果时保留静态完整画面。文字与按钮不随鼠标位移，原有入口路径保持不变，无新增依赖、后端或业务状态修改。
+
+验证：Windows桌面四种尺寸布局检查通过；`output/welcome-motion-check.json`记录鼠标视差、离屏暂停、减少动态效果与真实入口点击通过；`npx.cmd --no-install vitest run src/features/welcome/WelcomeChapters.test.tsx --maxWorkers=2`两项通过，`npm.cmd run build`通过（既有分包提示保留）。组件测试初次因JSDOM缺少IntersectionObserver失败，已只在该测试中模拟可见性，真实观察器另由浏览器检查覆盖。未做手机窄屏或后端验收。
