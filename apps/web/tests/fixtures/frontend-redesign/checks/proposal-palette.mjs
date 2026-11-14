@@ -1,6 +1,6 @@
 export default async function proposalPalette(page, { output }) {
   const state = page.__frontendAcceptance
-  state.data.proposals = ['小模型的检索增强问答', '有限算力下的模型微调', '向量索引的效率比较'].map((title, index) => ({ ...state.data.proposals[0], id: 'palette-' + index, conversation_id: 'palette-' + index, title, stage: ['intake', 'converge', 'contract'][index] }))
+  state.data.proposals = ['小模型的检索增强问答', '有限算力下的模型微调', '向量索引的效率比较', '多模态模型的评估方法'].map((title, index) => ({ ...state.data.proposals[0], id: 'palette-' + index, conversation_id: 'palette-' + index, title, stage: ['intake', 'converge', 'contract', 'landscape'][index] }))
   for (const width of [390,1280,1440]) {
     await page.setViewportSize({width,height:width===390?844:680})
     await page.goto(`${state.baseURL}/proposals`)

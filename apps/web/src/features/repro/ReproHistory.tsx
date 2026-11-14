@@ -36,16 +36,16 @@ function RunHistoryDetails({ run }: { run: ReproRun }) {
       <span className="repro-history-source-icon">{run.repo_url && !run.repo_url.startsWith('source:')
         ? <GitBranch size={18} aria-hidden="true" /> : <Folder size={18} aria-hidden="true" />}</span>
       <strong className="repro-history-row-title">{run.title}</strong>
-      {run.repo_url && !run.repo_url.startsWith('source:') ? <span className="repro-history-detail">{run.repo_url}</span> : null}
-      <span className="repro-history-goal">{goal?.length && goal.length > 180 ? `${goal.slice(0, 180)}…` : goal || '未记录目标'}</span>
+      {run.repo_url && !run.repo_url.startsWith('source:') ? <span className="repro-history-detail" title={run.repo_url}>{run.repo_url}</span> : null}
+      <span className="repro-history-goal" title={goal || undefined}>{goal?.length && goal.length > 180 ? `${goal.slice(0, 180)}…` : goal || '未记录目标'}</span>
       </div>
       <span className="repro-history-metadata">
         <span>第 {run.attempt ?? 1} 次尝试</span>
         {Number.isFinite(timestamp.valueOf()) ? <span>{run.finished ? '结束' : '开始'} <time dateTime={timestamp.toISOString()}>{historyDate.format(timestamp)}</time></span> : null}
       </span>
       <span className="repro-history-outcome">
-        <span className="m3-badge">{STATUS_ZH[run.status] ?? '状态未知'}</span>
-        <span>{verification(run)}</span>
+        <span className="repro-history-status-line"><span className="repro-history-caption">运行</span><span className="m3-badge">{STATUS_ZH[run.status] ?? '状态未知'}</span></span>
+        <span className="repro-history-verdict-line"><span className="repro-history-caption">验收</span><strong>{verification(run)}</strong></span>
         <small>{target?.kind === 'test_suite' || run.verification?.kind === 'test_suite' ? '指定测试' : target || run.verification?.kind === 'readme_example' ? 'README 示例' : '探索性验证'}
           {run.verification?.target_verified ? ` · ${run.verification.kind === 'test_suite' ? '目标测试已验证' : '示例已验证'}` : ' · 固定目标未验证'}</small>
       </span>
@@ -152,7 +152,7 @@ export function ReproHistory() {
           <ul className="repro-history-list">
             {page?.items.map((run) => <li key={run.id}>
               <Link to={routePaths.repro.run(run.id)} state={{ reproHistoryHref: href }} onClick={() => savePosition(run.id)}
-                className="repro-history-row" data-testid="repro-run-link" data-run-id={run.id}>
+                className="repro-history-row" data-verdict={run.verdict} data-testid="repro-run-link" data-run-id={run.id}>
                 <RunHistoryDetails run={run} />
                 <span className="repro-history-open">{!run.readonly && canResume.has(run.status) ? '继续' : '查看'}<ArrowUpRight size={16} aria-hidden="true" /></span>
               </Link>
