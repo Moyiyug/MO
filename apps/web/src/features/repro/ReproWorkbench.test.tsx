@@ -43,20 +43,20 @@ it('keeps repeated cached deep-line jumps focused below sticky navigation after 
     target_metrics: [{ metric: 'recall', paper: 90, ours: 80, unit: 'percent', evidence: observation }] } as unknown as typeof original
   try {
     const view = render(<MemoryRouter><main><ReproWorkbench runId="r1" /></main></MemoryRouter>)
-    const main = view.container.querySelector('main')!
+    const main = view.container.querySelector<HTMLElement>('.repro-workbench-content')!
     const nav = view.container.querySelector('.repro-workbench-navigation')!
     vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
     vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue({ height: 140 } as DOMRect)
     fireEvent.click(screen.getByRole('link', { name: '日志第 40 行' }))
     const line = document.getElementById('repro-step-old-stdout-line-40')!
     vi.spyOn(line, 'getBoundingClientRect').mockImplementation(() => ({ top: 1400 - main.scrollTop } as DOMRect))
-    await waitFor(() => { expect(line).toHaveFocus(); expect(line.getBoundingClientRect().top).toBe(156) })
+    await waitFor(() => { expect(line).toHaveFocus(); expect(line.getBoundingClientRect().top).toBe(16) })
     fireEvent.click(screen.getByRole('tab', { name: '结果与证据' }))
     fireEvent.click(screen.getByRole('link', { name: '日志第 40 行' }))
-    await waitFor(() => { expect(line).toHaveFocus(); expect(line.getBoundingClientRect().top).toBe(156) })
+    await waitFor(() => { expect(line).toHaveFocus(); expect(line.getBoundingClientRect().top).toBe(16) })
     await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) })
     expect(line).toHaveFocus()
-    expect(line.getBoundingClientRect().top).toBe(156)
+    expect(line.getBoundingClientRect().top).toBe(16)
   } finally { state.run = original; state.logData = undefined; vi.restoreAllMocks() }
 })
 
@@ -66,7 +66,7 @@ it('opens an old repeated step from a direct hash below sticky navigation', asyn
   state.run = { ...original, steps: [step, { ...step, id: 'late', seq: 2 }] } as unknown as typeof original
   try {
     const view = render(<MemoryRouter initialEntries={['/repro/r1#repro-step-early']}><main><ReproWorkbench runId="r1" /></main></MemoryRouter>)
-    const main = view.container.querySelector('main')!
+    const main = view.container.querySelector<HTMLElement>('.repro-workbench-content')!
     const nav = view.container.querySelector('.repro-workbench-navigation')!
     const early = document.getElementById('repro-step-early')!
     vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
@@ -76,7 +76,7 @@ it('opens an old repeated step from a direct hash below sticky navigation', asyn
       expect(screen.getByRole('tab', { name: '运行记录' })).toHaveAttribute('aria-selected', 'true')
       expect(early).toBeVisible()
       expect(early).toHaveFocus()
-      expect(early.getBoundingClientRect().top).toBe(156)
+      expect(early.getBoundingClientRect().top).toBe(16)
     })
     expect(early.closest('details')).toHaveAttribute('open')
   } finally { state.run = original; vi.restoreAllMocks() }
@@ -88,7 +88,7 @@ it.each(['current', 'multi'])('reveals the safe %s decision below sticky navigat
   if (kind === 'multi') state.approvals.mockReturnValue({ data: [{ id: 'long-permission', tool: 'bash', kind: 'tool', detail: {} }] })
   try {
     const view = render(<MemoryRouter><main><ReproWorkbench runId="r1" /></main></MemoryRouter>)
-    const main = view.container.querySelector('main')!
+    const main = view.container.querySelector<HTMLElement>('.repro-workbench-content')!
     const nav = view.container.querySelector('.repro-workbench-navigation')!
     const question = document.getElementById('repro-pending-questions')!
     vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
@@ -107,7 +107,7 @@ it.each(['current', 'multi'])('reveals the safe %s decision below sticky navigat
     } else fireEvent.click(screen.getByRole('link', { name: '补充信息' }))
     await waitFor(() => {
       expect(question).toHaveFocus()
-      expect(question.getBoundingClientRect().top).toBeGreaterThanOrEqual(140)
+      expect(question.getBoundingClientRect().top).toBeGreaterThanOrEqual(16)
       expect(question.getBoundingClientRect().top).toBeLessThan(300)
     })
   } finally { state.run = original; state.approvals.mockReturnValue({}); vi.restoreAllMocks() }
@@ -436,4 +436,14 @@ it('updates the projected timer until the server snapshot is five seconds old', 
     state.run = original
     vi.useRealTimers()
   }
+})
+
+
+it('opens saved execution history when no conversation transcript was retained', () => {
+  render(<MemoryRouter><ReproWorkbench runId="r1" /></MemoryRouter>)
+  fireEvent.click(screen.getByRole('tab', { name: '运行记录' }))
+  const history = screen.getByRole('region', { name: '执行步骤' })
+  expect(history.querySelector('details')).toHaveAttribute('open')
+  expect(screen.getByText('这条记录没有保存对话文本，执行命令与输出可在「执行步骤」中查看。')).toBeVisible()
+  expect(screen.queryByText('尚无执行日志。')).toBeNull()
 })

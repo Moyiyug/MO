@@ -2295,7 +2295,7 @@ class AgentTurnRuntime:
                 if proposal_state and not research:
                     guidance += " " + PROPOSAL_EXPERIMENT_GUIDANCE
                 blocks.append(guidance)
-                if not research:
+                if not proposal_state:
                     blocks.append(
                         render_lens_instruction(
                             parse_lens_snapshot((turn.continuation or {}).get("preference_snapshot"))

@@ -1650,7 +1650,9 @@ class ReproService:
         budget = budget if budget is not None else LimitTracker(loop.limits)
         retry = False
         try:
-            result = await loop.run(text, budget=budget)
+            from ..services.experiment_expression import ANSWER_LAYOUT_GUIDANCE
+
+            result = await loop.run(text + "\n\n" + ANSWER_LAYOUT_GUIDANCE, budget=budget)
             if (result.stop == "final" and not run._cancel_requested and not run.verdict and not run.pending_questions()
                     and run.control.token.reason is None):
                 # The model ended the round without a verdict or a question: one nudge, same session/prefix.

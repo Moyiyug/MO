@@ -289,7 +289,7 @@ function NotebookWorkspace({
     if (trigger?.isConnected) trigger.focus({ preventScroll: true })
   }, [mainVisible, selection.active])
 
-  const { scroller, following, onScroll, jumpToLatest } = useChatFollow(!guidedOn && mainVisible)
+  const { scroller, following, onScroll, jumpToLatest } = useChatFollow((isProposal || !guidedOn) && mainVisible)
   useLayoutEffect(() => {
     const origin = restoreCitation.current
     if (!origin || readerOpen || selection.active !== origin.panel) return
@@ -524,7 +524,7 @@ function NotebookWorkspace({
     }
   }
 
-  const modeSwitch = settings.data && !archived ? (
+  const modeSwitch = !isProposal && settings.data && !archived ? (
     <Segmented
       ariaLabel="学习方式"
       size="sm"
@@ -556,6 +556,43 @@ function NotebookWorkspace({
     />
   )
 
+  const guidedLearning = (visitedGuided || guidedOn ? (
+            <GuidedLearningView
+              active={guidedOn}
+              notebookId={conversationId}
+              chunks={chunks}
+              enabledSources={enabled.length}
+              onOpenRef={openRef}
+              onExit={() => setGuided(false)}
+              initialGoal={
+                isProposal && proposal.data?.guided_offer?.status === 'accepted'
+                  ? proposal.data.guided_offer.topic
+                  : undefined
+              }
+              modeSwitch={modeSwitch}
+              lensSwitch={!isProposal ? <LensQuickSwitch notebookId={conversationId} archived={archived} /> : undefined}
+              onOpenSettings={() => openSettings()}
+              onReviewCards={() => {
+                if (runBlocked) return
+                const glossary = (notes.data ?? []).find((note) => note.kind === 'glossary' && note.status !== 'failed')
+                showSideFromMain('right')
+                if (glossary) {
+                  glossaryReviewRequest.noteId = glossary.id
+                  setOpenNoteId(glossary.id)
+                }
+                else generation.run('glossary', { onStarted: (note) => setOpenNoteId(note.id) })
+              }}
+              onWeakQuiz={() => {
+                if (runBlocked) return
+                showSideFromMain('right')
+                generation.run('quiz', {
+                  focus: '重点考我在引导学习里答错或跳过的概念',
+                  onStarted: (note) => setOpenNoteId(note.id),
+                })
+              }}
+            />
+          ) : null)
+
   return (
     <div className={`mo-nb-page${isProposal ? ' m3-proposal-workspace' : ' m3-notebook-workspace'}${discussion ? ' ir-workspace' : ''}`}>
       <div className="sr-only" role="status" aria-label="回复进度">
@@ -585,7 +622,7 @@ function NotebookWorkspace({
         action={<button type="button" className="m3-btn m3-btn--outlined" disabled={proposal.isFetching}
           onClick={() => void refetchProposal()}>重试</button>} /> : null}
       <ResponsiveWorkspace
-        labels={{ left: isProposal && !discussion ? '进度' : discussion ? '资料' : '来源', main: isProposal ? '讨论' : guidedOn ? '引导学习' : '对话', right: discussion ? '研究' : isProposal ? '契约' : 'Studio' }}
+        labels={{ left: isProposal && !discussion ? '进度' : discussion ? '资料' : '来源', main: isProposal ? '讨论' : guidedOn ? '引导学习' : '对话', right: discussion ? '研究' : isProposal ? guidedOn ? '学习' : '契约' : 'Studio' }}
         visiblePanels={layout.panels}
         gridRef={gridRef}
         gridStyle={{ gridTemplateColumns: columns, gap: WORKSPACE_GAP }}
@@ -649,43 +686,8 @@ function NotebookWorkspace({
           ),
           main: <>
           {guidedOn && sendError ? <ActionFeedback state="submit-error" description={sendError} /> : null}
-          {visitedGuided || guidedOn ? (
-            <GuidedLearningView
-              active={guidedOn}
-              notebookId={conversationId}
-              chunks={chunks}
-              enabledSources={enabled.length}
-              onOpenRef={openRef}
-              onExit={() => setGuided(false)}
-              initialGoal={
-                isProposal && proposal.data?.guided_offer?.status === 'accepted'
-                  ? proposal.data.guided_offer.topic
-                  : undefined
-              }
-              modeSwitch={modeSwitch}
-              lensSwitch={!discussion ? <LensQuickSwitch notebookId={conversationId} archived={archived} /> : undefined}
-              onOpenSettings={() => openSettings()}
-              onReviewCards={() => {
-                if (runBlocked) return
-                const glossary = (notes.data ?? []).find((note) => note.kind === 'glossary' && note.status !== 'failed')
-                showSideFromMain('right')
-                if (glossary) {
-                  glossaryReviewRequest.noteId = glossary.id
-                  setOpenNoteId(glossary.id)
-                }
-                else generation.run('glossary', { onStarted: (note) => setOpenNoteId(note.id) })
-              }}
-              onWeakQuiz={() => {
-                if (runBlocked) return
-                showSideFromMain('right')
-                generation.run('quiz', {
-                  focus: '重点考我在引导学习里答错或跳过的概念',
-                  onStarted: (note) => setOpenNoteId(note.id),
-                })
-              }}
-            />
-          ) : null}
-          {!guidedOn ? (
+          {!isProposal ? guidedLearning : null}
+          {isProposal || !guidedOn ? (
           <section className="mo-nb-chat" aria-label="对话">
             <header className="mo-nb-col-head mo-nb-chat-head">
               <h2>{discussion ? <><Telescope size={18} aria-hidden="true" /> 研究讨论</> : isProposal ? '讨论' : '对话'}</h2>
@@ -699,6 +701,7 @@ function NotebookWorkspace({
               <div className="mo-nb-thread">
               {timeline({
                 emptyState,
+                showPreferenceSnapshot: !isProposal,
                 ...(discussion ? {
                   afterMessage: (message: ConversationMessage) => experimentRows.filter(row => anchorByExperiment[row.id] === message.id).map(studyCard),
                   onEvidenceClick: openDiscussionEvidence,
@@ -747,7 +750,7 @@ function NotebookWorkspace({
               </button>
             ) : null}
             <div className="mo-nb-compose">
-              {!discussion ? <div className="mo-nb-compose-tools">
+              {!isProposal ? <div className="mo-nb-compose-tools">
                 <LensQuickSwitch notebookId={conversationId} archived={archived} />
                 {conversation.active_turn_preference_snapshot ? (
                   <p role="status">本次使用：{lensOption(conversation.active_turn_preference_snapshot.lens).label}</p>
@@ -818,6 +821,8 @@ function NotebookWorkspace({
                 busy={discussionBusy} archived={archived} revision={completedReplyId || String(proposalSeq)} onAsk={askFromResearch}
                 onOpenMessage={id => focusDiscussion(`conversation-message-${id}`)} /></div> : null}
             </aside>
+          ) : isProposal && guidedOn ? (
+            <aside className="mo-nb-col proposal-learning-pane"><button type="button" className="m3-btn m3-btn--text" onClick={() => setGuided(false)}>返回研究契约</button>{guidedLearning}</aside>
           ) : isProposal ? (
             proposal.data ? (
               <ProposalPanel key={conversationId} view={proposal.data} viewing={viewingStage ?? proposal.data.stage} busy={activeTurn || archived || runBlocked}
@@ -872,7 +877,7 @@ function NotebookWorkspace({
         }}
       />
       <DiscoverSourcesDialog notebookId={conversationId} />
-      <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} archived={archived} showLens={!discussion}
+      <NotebookSettingsDialog notebookId={conversationId} open={settingsOpen} archived={archived} showLens={!isProposal}
         onOpenChange={setSettingsOpen} returnFocusRef={settingsTrigger} />
       <ExportDialog notebookId={conversationId} open={exportOpen} onOpenChange={setExportOpen} sources={sourceList} titleById={titleById} />
       <CreateTaskDialog

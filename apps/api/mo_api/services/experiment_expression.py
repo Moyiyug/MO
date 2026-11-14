@@ -149,8 +149,16 @@ def experiment_needs_reasoning(question: str, *, has_sources: bool, source_conte
     ))
 
 
+ANSWER_LAYOUT_GUIDANCE = (
+    "回复排版：先直接给出结论。较长回答按内容分成 2–4 个简短 Markdown 小标题（###）；"
+    "并列要点使用项目列表，操作步骤使用编号列表，每段围绕一个意思。"
+    "短回答不强加标题，不把每句话都拆成列表，不用重复总结凑篇幅。用户指定格式优先。"
+)
+
+
 def experiment_answer_tail(*, shorter: bool, completed_actions: list[str]) -> str:
     rules = [
+        ANSWER_LAYOUT_GUIDANCE,
         "本轮涉及实验或结果解释时，只应用与本题相关的规则。用户指定格式时遵守，要求单段时不用标题或列表。",
         "先核对来源明确给出的量和条件，再推导答案。对外先回答用户这次的问题，再用本次来源中的条件或数字解释。",
         "区分已观察结果、解释性推断和仍需验证的假设。引用不能替代正确推理。",

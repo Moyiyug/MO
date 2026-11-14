@@ -18,6 +18,7 @@ import './styles/m3.css'
 import './styles/memory.css'
 import './styles/studio-pages.css'
 import './styles/workspace-polish.css'
+import './styles/research-refinement.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

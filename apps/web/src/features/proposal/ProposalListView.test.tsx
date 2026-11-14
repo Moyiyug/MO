@@ -68,26 +68,24 @@ describe('ProposalListView hub', () => {
 
   it('presents a blank research editor and history without example shortcuts', () => {
     renderHub()
-    expect(screen.getByRole('heading', { name: '开题工作台' })).toBeTruthy()
-    expect(screen.getByRole('textbox', { name: '研究想法' })).not.toHaveAttribute('placeholder')
+    expect(screen.getByRole('heading', { name: '把好奇心，变成下一步。' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: '研究想法' })).toHaveValue('')
     expect(screen.queryByRole('group', { name: '研究想法示例' })).toBeNull()
     expect(screen.queryByRole('heading', { name: '试跑实验样例' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^历史$/ })).toBeNull()
   })
 
-  it('submits a typed idea with the selected guided depth', async () => {
+  it('starts guided proposals at fast depth without expanding the entry card', async () => {
     createProposal.mockResolvedValue({ conversation_id: 'guided' })
     renderHub()
     const seed = screen.getByRole('textbox', { name: '研究想法' })
     fireEvent.change(seed, { target: { value: '比较两种策略的适应速度。' } })
     expect(createProposal).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '分步开题' }))
-    const deep = screen.getByRole('radio', { name: /深入/ })
-    expect(deep).toHaveAttribute('type', 'radio')
-    fireEvent.click(deep)
+    expect(screen.queryByRole('radio')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '开始开题' }))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/proposals/guided', { state: { returnToPreviousEntry: true } }))
-    expect(createProposal).toHaveBeenCalledWith({ seed: '比较两种策略的适应速度。', depth: 'deep', mode: 'guided' })
+    expect(createProposal).toHaveBeenCalledWith({ seed: '比较两种策略的适应速度。', depth: 'fast', mode: 'guided' })
   })
 
   it('requires a list read after a lost create response and offers the matching record without replaying the write', async () => {

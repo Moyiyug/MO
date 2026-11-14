@@ -86,7 +86,7 @@ describe('memory chips', () => {
       vi.unstubAllGlobals()
     }
   })
-  it.each([['proposed', '记住'], ['proposed', '不用'], ['active', /撤销/]] as const)('shows scoped failure for %s / %s', async (status, action) => {
+  it.each([['proposed', '记住'], ['proposed', '不用']] as const)('shows scoped failure for %s / %s', async (status, action) => {
     const events = { compactions: [], memories: [mem({ status })] }
     vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method === 'POST'
       ? new Response('{}', { status: 503 })

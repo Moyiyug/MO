@@ -94,7 +94,7 @@ export function useConversationMemoryLayer(conversationId: string, messages: Con
     return record ? <CompactionDivider record={record} /> : null
   }
   const afterMessage = (message: ConversationMessage): ReactNode => {
-    const items = placement.chips[message.id]
+    const items = placement.chips[message.id]?.filter(item => item.status === 'proposed' || feedback[item.id])
     return items?.length ? (
       <MemoryChipRow
         items={items}

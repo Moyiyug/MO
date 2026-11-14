@@ -67,6 +67,38 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
   }
   return (
     <section className="repro-plan-card" aria-label="复现计划" data-testid="repro-plan">
+      <div className="repro-plan-actions">
+      {allowed('approve_plan', !run.readonly && run.status === 'awaiting_approval') ? (
+        <button className="m3-btn m3-btn--filled" disabled={approve.isPending || !!plan.blockers?.length || designBlocksApproval || missingProposal || conflictPending}
+          onClick={() => approve.mutate(decision)}>批准此计划</button>
+      ) : null}
+      {allowed('execute', !run.readonly && run.status === 'approved') ? (
+        <button className="m3-btn m3-btn--filled" disabled={execute.isPending || conflictPending}
+          onClick={() => execute.mutate(decision)}>开始执行</button>
+      ) : null}
+      {allowed('revise_environment', !!run.can_revise_environment) ? (
+        <div className="space-y-2">
+          <p className="repro-muted">工作区已有虚拟环境。可以基于它生成新版计划，重新批准后再执行；本次记录会保留。</p>
+          <button className="m3-btn m3-btn--tonal" disabled={revise.isPending || conflictPending}
+            onClick={() => revise.mutate(decision, { onSuccess: onRevised })}>使用工作区环境生成新版计划</button>
+        </div>
+      ) : null}
+      {allowed('recover', !!run.can_recover) ? (
+        <button className="m3-btn m3-btn--tonal" disabled={recover.isPending || conflictPending}
+          onClick={() => recover.mutate(decision, { onSuccess: onRevised })}>生成恢复计划</button>
+      ) : null}
+      {canDesign && !editing ? <button type="button" className="m3-btn m3-btn--tonal" onClick={() => setEditing(true)}>修订实验条件</button> : null}
+      {editing ? <ReproDesignEditor run={run} onRefresh={onRefresh} /> : null}
+      {run.revision_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.revision_candidate_id)} state={{ reproHistoryHref }}>查看设计修订尝试</Link> : null}
+      {error ? <p role="alert" className="repro-err">
+        {(error instanceof MOError && REPRO_ACTION_ERROR[error.errorCode]) ||
+          (conflict ? '计划版本或运行状态已变化。请载入当前计划并重新核对。' : '操作未完成，请刷新计划核对状态后重试。')}
+      </p> : null}
+      {error && onRefresh ? <button type="button" className="m3-btn m3-btn--outlined" disabled={checking}
+        onClick={() => void checkPlan()}>{checking ? '正在读取…' : '载入当前计划'}</button> : null}
+      {error && checked ? <p role="status">已载入服务端计划。请重新核对当前版本和可用操作。</p> : null}
+      {error && refresh?.error === error && refresh.phase === 'failed' ? <p role="alert">计划读取失败，状态暂未同步。</p> : null}
+      </div>
       <details className="repro-plan-disclosure" open={!folded}>
       <summary>{run.status === 'approved' ? '已批准计划' : folded ? '查看本次计划' : '复现计划'} · 第 {plan.version} 版</summary>
       <div className="repro-plan-groups">
@@ -176,38 +208,7 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
       </section>
       </div>
       </details>
-      <div className="repro-plan-actions">
-      {allowed('approve_plan', !run.readonly && run.status === 'awaiting_approval') ? (
-        <button className="m3-btn m3-btn--filled" disabled={approve.isPending || !!plan.blockers?.length || designBlocksApproval || missingProposal || conflictPending}
-          onClick={() => approve.mutate(decision)}>批准此计划</button>
-      ) : null}
-      {allowed('execute', !run.readonly && run.status === 'approved') ? (
-        <button className="m3-btn m3-btn--filled" disabled={execute.isPending || conflictPending}
-          onClick={() => execute.mutate(decision)}>开始执行</button>
-      ) : null}
-      {allowed('revise_environment', !!run.can_revise_environment) ? (
-        <div className="space-y-2">
-          <p className="repro-muted">工作区已有虚拟环境。可以基于它生成新版计划，重新批准后再执行；本次记录会保留。</p>
-          <button className="m3-btn m3-btn--tonal" disabled={revise.isPending || conflictPending}
-            onClick={() => revise.mutate(decision, { onSuccess: onRevised })}>使用工作区环境生成新版计划</button>
-        </div>
-      ) : null}
-      {allowed('recover', !!run.can_recover) ? (
-        <button className="m3-btn m3-btn--tonal" disabled={recover.isPending || conflictPending}
-          onClick={() => recover.mutate(decision, { onSuccess: onRevised })}>生成恢复计划</button>
-      ) : null}
-      {canDesign && !editing ? <button type="button" className="m3-btn m3-btn--tonal" onClick={() => setEditing(true)}>修订实验条件</button> : null}
-      {editing ? <ReproDesignEditor run={run} onRefresh={onRefresh} /> : null}
-      {run.revision_candidate_id ? <Link className="text-m3-primary" to={routePaths.repro.run(run.revision_candidate_id)} state={{ reproHistoryHref }}>查看设计修订尝试</Link> : null}
-      {error ? <p role="alert" className="repro-err">
-        {(error instanceof MOError && REPRO_ACTION_ERROR[error.errorCode]) ||
-          (conflict ? '计划版本或运行状态已变化。请载入当前计划并重新核对。' : '操作未完成，请刷新计划核对状态后重试。')}
-      </p> : null}
-      {error && onRefresh ? <button type="button" className="m3-btn m3-btn--outlined" disabled={checking}
-        onClick={() => void checkPlan()}>{checking ? '正在读取…' : '载入当前计划'}</button> : null}
-      {error && checked ? <p role="status">已载入服务端计划。请重新核对当前版本和可用操作。</p> : null}
-      {error && refresh?.error === error && refresh.phase === 'failed' ? <p role="alert">计划读取失败，状态暂未同步。</p> : null}
-      </div>
+
     </section>
   )
 }

@@ -620,3 +620,8 @@ ReportV3CompatibilityMapper
 - 新建笔记本时由 `conversation_service.create` 复制四项全局偏好，已有笔记本不受影响。
 - 对话详情返回 `pending_approvals`（全部待审批），`pending_approval` 仍是最后一项，保持兼容。
 - GitHub、Semantic Scholar、OpenAlex Key 存在加密 key store 中，优先级高于 .env，调用时读取，提供连接测试。
+
+
+### 2026-11-14 开题视角与回答排版
+
+开题会话（`kind=proposal`）接受新消息时不冻结笔记本关注视角；Agent 的开题状态上下文也不附加 lens 指令。普通笔记本保留原冻结与重放行为。回答排版指导放在动态尾部：长回答按必要的小标题、并列要点与步骤组织，短回答及用户指定格式优先。复现同样在本轮输入末尾附加此指导；共享 system 前缀不变，历史回复不改写。

@@ -31,7 +31,7 @@ export function ProposalCard({
       onClick={() => onOpen(p)}
     >
       {variant === 'float' ? <span className="m3-proposal-card-top" aria-hidden="true"><span className="m3-proposal-card-icon"><FileText size={20} /></span><ArrowUpRight className="m3-proposal-card-arrow" size={18} /></span> : null}
-      <strong className="mo-pr-card-title">{title}</strong>
+      <strong className="mo-pr-card-title">{displayedTitle}</strong>
       <span className="mo-pr-card-meta">
         <span className={`mo-pr-tag is-stage-${stage}`}>{stageZh}</span>
         <time dateTime={String(p.updated_at)}>{relativeTime(p.updated_at)}</time>

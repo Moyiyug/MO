@@ -60,7 +60,7 @@ function LogPane({ run }: { run: ReproRun }) {
   const blocks = useMemo(() => buildLog(run.timeline), [run.timeline])
   return (
     <div className="repro-log" data-testid="repro-log">
-      {blocks.length === 0 ? <p className="repro-empty">{ACTIVE.includes(run.status) ? '正在准备会话…' : '尚无执行日志。'}</p> : null}
+      {blocks.length === 0 ? <p className="repro-empty">{ACTIVE.includes(run.status) ? '正在准备会话…' : run.steps?.length ? '这条记录没有保存对话文本，执行命令与输出可在「执行步骤」中查看。' : '尚无对话记录。'}</p> : null}
       {blocks.map((b, i) => {
         if (b.kind === 'stage') return (
           <div key={i} className="repro-log-stage"><ChevronRight aria-hidden />进入「{b.item.stage_zh}」{b.item.note ? <span>· {b.item.note}</span> : null}</div>
@@ -158,7 +158,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
   const selectTab = (next: ReproWorkbenchTab) => {
     if (tab === next) return
     revealIntent.current += 1
-    const scroll = workbench.current?.closest('main')
+    const scroll = workbench.current?.querySelector<HTMLElement>('.repro-workbench-content')
     if (scroll) readingPositions.current[tab] = scroll.scrollTop
     setSelection({ id: run.id, tab: next })
     if (scroll) requestAnimationFrame(() => {
@@ -285,10 +285,9 @@ export function ReproWorkbench({ runId }: { runId: string }) {
       const animations = panel?.getAnimations?.().filter((animation) => animation.effect?.getTiming().iterations !== Infinity) ?? []
       void Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))).then(() => {
         if (intent !== revealIntent.current || !target.isConnected || panel?.hidden) return
-        const scroll = workbench.current?.closest('main')
+        const scroll = workbench.current?.querySelector<HTMLElement>('.repro-workbench-content')
         if (!scroll) { target.scrollIntoView?.({ block: 'start', behavior: 'instant' }); return }
-        const navigation = workbench.current?.querySelector('.repro-workbench-navigation')
-        const safeTop = scroll.getBoundingClientRect().top + (navigation?.getBoundingClientRect().height ?? 0) + 16
+        const safeTop = scroll.getBoundingClientRect().top + 16
         // Immediate placement keeps explicit jumps predictable with reduced motion too.
         scroll.scrollTop = Math.max(0, scroll.scrollTop + target.getBoundingClientRect().top - safeTop)
       })
@@ -397,6 +396,7 @@ export function ReproWorkbench({ runId }: { runId: string }) {
         <section id="repro-panel-results" role="tabpanel" aria-labelledby="repro-tab-results" hidden={tab !== 'results'} className="repro-reading-panel">
           <ReproResultView run={run} />
         </section>
+        </div>
         <section className="repro-continuation-area" aria-label="继续本次尝试">
           {canContinue || text || continuationIssue ? (
             <form
@@ -439,7 +439,6 @@ export function ReproWorkbench({ runId }: { runId: string }) {
           </div> : null}
           {cancel.error ? <p className="repro-err" role="alert">停止请求未确认，请核对运行状态。</p> : null}
         </section>
-      </div>
     </div>
   )
 }

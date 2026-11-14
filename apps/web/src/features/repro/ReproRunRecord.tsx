@@ -124,8 +124,11 @@ export function ReproRunRecord({ run, target, onReveal, children }: { run: Repro
   }, [target, onReveal])
   const states = stageStates(run)
   const stages = stepsByStage(run.steps)
+  const hasConversation = Boolean(run.timeline?.some(event => ['assistant', 'note', 'stage'].includes(event.type)))
+  const conversation = <section className="repro-record-log" aria-label="对话记录"><h2>对话记录</h2>{children}</section>
   return <div className="repro-records-workspace">
-    <section className="repro-step-records" aria-label="执行步骤"><details className="repro-record-disclosure">
+    {hasConversation ? conversation : null}
+    <section className="repro-step-records" aria-label="执行步骤"><details className="repro-record-disclosure" open={!hasConversation}>
     <summary><TerminalSquare size={20} aria-hidden="true" /><h2>执行步骤</h2><span className="repro-record-count">{run.steps?.length ?? 0} 次记录</span><ChevronRight className="repro-record-chevron" size={18} aria-hidden="true" /></summary>
     <div className="repro-record-disclosure-body">
     <details className="repro-context-card repro-stage-index"><summary>阶段与步骤索引</summary>
@@ -149,6 +152,6 @@ export function ReproRunRecord({ run, target, onReveal, children }: { run: Repro
       })}
     </div></details></section>
     <ApprovalHistory run={run} />
-    <section className="repro-record-log" aria-label="运行日志"><h2>运行日志</h2>{children}</section>
+    {!hasConversation ? conversation : null}
   </div>
 }

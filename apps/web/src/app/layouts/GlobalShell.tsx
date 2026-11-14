@@ -24,7 +24,7 @@ export function GlobalShell() {
         <Link className="m3-rail-logo mo-brand-link" to={routePaths.welcome()} aria-label="MO">
           <MoMark className="mo-brand-mark" weight="bold" title="" />
         </Link>
-        {create && !create.inline && (
+        {create && (
           <Link to={create.to} className="m3-rail-fab" data-list-page="true" aria-label={create.label} data-tip={create.label} data-tip-side="right">
             <Plus aria-hidden="true" strokeWidth={2} />
           </Link>

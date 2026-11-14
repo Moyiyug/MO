@@ -320,7 +320,8 @@ class AgentRepository:
             created_at=now,
         )
         continuation: dict = {
-            "preference_snapshot": freeze_preference_snapshot(self.session, conversation_id),
+            "preference_snapshot": (None if conversation.kind == "proposal"
+                                    else freeze_preference_snapshot(self.session, conversation_id)),
         }
         if bound_task_id:
             continuation["bound_task_id"] = bound_task_id

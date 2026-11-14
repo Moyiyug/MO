@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, History, ListChecks, MessagesSquare, Rocket } from 'lucide-react'
+import { ArrowRight, History, ListChecks, MessagesSquare } from 'lucide-react'
 import researchArt from '@/assets/art/research-workspace.webp'
 import { useCreateProposal, useProposals } from '@/api/proposals'
 import { shouldSubmitOnEnter } from '@/lib/editorEnter'
@@ -16,10 +16,6 @@ import '@/styles/research-workspace.css'
 import { ProposalCard } from './ProposalCard'
 import { RECENT_N } from './proposalDisplay'
 
-const depthOptions = [
-  { value: 'fast', label: '快速', description: '先缩小范围，确定一个可研究的问题。' },
-  { value: 'deep', label: '深入', description: '多比较几种方向，逐项质询关键假设。' },
-] as const
 const entryDraft = 'proposal-entry'
 
 export function ProposalListView() {
@@ -32,7 +28,7 @@ export function ProposalListView() {
   const submitting = useRef(false)
   const seed = useAgentUiStore(state => state.drafts[entryDraft] ?? '')
   const setSeed = (text: string) => useAgentUiStore.getState().setDraft(entryDraft, text)
-  const [depth, setDepth] = useState<ProposalDepth>('fast')
+  const depth: ProposalDepth = 'fast'
   const [guided, setGuided] = useState(false)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -104,10 +100,12 @@ export function ProposalListView() {
   return (
     <div className="mo-pr-gemini m3-proposal-studio ir-entry">
       <section className="mo-pr-gemini-main">
-        <header className="ir-entry-hero" style={{ backgroundImage: `url(${researchArt})` }}>
+        <div className="proposal-launchpad"><header className="ir-entry-hero">
+          <img className="proposal-launch-art" src={researchArt} alt="" aria-hidden="true" />
           <div className="ir-entry-intro">
-            <h1 className="m3-page-title">开题工作台</h1>
-            <p>带着问题开始讨论，想清楚该验证什么，再动手做实验。</p>
+            <span className="proposal-entry-label">开题工作台</span>
+            <h1 className="m3-page-title">把好奇心，<br /><span>变成下一步。</span></h1>
+            <p>从一个想法出发，<br />和 AI 一起找到值得研究的问题。</p>
           </div>
         </header>
 
@@ -120,6 +118,7 @@ export function ProposalListView() {
             <div className="m3-proposal-writing-head"><label className="m3-proposal-input-label" htmlFor="proposal-seed">你想研究什么？</label><span>{seed.length ? `${seed.length} / 2000` : ''}</span></div>
             <textarea
               id="proposal-seed"
+              placeholder="一个现象、一个困惑，或一个还不成熟的想法……"
               rows={3}
               maxLength={2000}
               aria-label="研究想法"
@@ -136,17 +135,6 @@ export function ProposalListView() {
             />
           </div>
           <div className="mo-pr-gemini-prompt-bar">
-            {guided ? <fieldset className="mo-pr-depth-options">
-              <legend>开题深度</legend>
-              {depthOptions.map(option => (
-                <label key={option.value} className="mo-pr-radio">
-                  <input type="radio" name="proposal-depth" value={option.value} checked={depth === option.value}
-                    aria-label={option.label} aria-describedby={`proposal-depth-${option.value}`} onChange={() => setDepth(option.value)} />
-                  <span className="m3-proposal-mode-emblem">{option.value === 'fast' ? <Rocket className="m3-proposal-depth-icon" aria-hidden="true" /> : <BookOpen className="m3-proposal-depth-icon" aria-hidden="true" />}</span>
-                  <span><strong>{option.value === 'fast' ? '快速探索' : '深入讨论'}</strong><span id={`proposal-depth-${option.value}`}>{option.description}</span></span>
-                </label>
-              ))}
-            </fieldset> : null}
             <button
               type="button"
               className="m3-btn m3-btn--filled"
@@ -173,6 +161,7 @@ export function ProposalListView() {
             }}>{candidate.title}</button>)}
         </section>
 
+        </div>
         <section className="mo-pr-gemini-recent" aria-label="最近开题">
           <div className="mo-pr-gemini-recent-label">
             <h2>继续开题</h2>
