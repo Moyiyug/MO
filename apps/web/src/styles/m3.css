@@ -2143,3 +2143,39 @@
   .mo-welcome-actions { margin-top: 20px; }
 }
 @media (prefers-reduced-motion: reduce) { .m3-settings-nav-item { transition: none; } }
+
+/* The desktop shell has a side rail, not the former top bar. Keep the
+   artwork, opening spread and closing spread on the same viewport grid. */
+@media (min-width: 768px) {
+  .mo-welcome-scene { height: 100svh; margin-bottom: -100svh; }
+  .mo-welcome-hero {
+    min-height: 100svh;
+    max-width: min(42rem, 46%);
+    padding-block: clamp(24px, 6svh, 64px);
+  }
+  .mo-welcome-hero::before {
+    inset: clamp(16px, 4svh, 40px) -2rem clamp(16px, 4svh, 40px) 0;
+    height: auto;
+  }
+  .mo-welcome-next {
+    position: relative;
+    inset: auto;
+    align-self: flex-start;
+    margin-top: clamp(24px, 6svh, 64px);
+  }
+  .mo-welcome-final {
+    min-height: 100svh;
+    padding-block: clamp(32px, 8svh, 80px);
+    border-top: 1px solid var(--m3-outline-variant);
+    background: linear-gradient(135deg, var(--m3-surface), var(--m3-studio-lilac));
+  }
+  .mo-welcome-final::after { opacity: 0.04; }
+  .mo-welcome-final h2 {
+    max-width: none;
+    font-size: clamp(30px, 3.2vw, 48px);
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+  .mo-welcome-final h2 > span { display: block; }
+  .mo-welcome-action-primary, .mo-welcome-action-secondary { min-height: 44px; height: auto; }
+}

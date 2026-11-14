@@ -90,7 +90,7 @@ export function WelcomeChapters({
           ROUTE / READY
         </p>
         <h2 id="welcome-final-title">
-          探索可以开放，执行必须有边界。
+          <span>探索可以开放，</span><span>执行必须有边界。</span>
         </h2>
         <div className="mo-welcome-actions">
           <Link className="mo-welcome-action-primary" to={routePaths.agent.new()}>
