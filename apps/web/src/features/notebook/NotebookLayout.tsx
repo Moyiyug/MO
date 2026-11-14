@@ -427,7 +427,7 @@ function NotebookWorkspace({
   )
 
   return (
-    <div className={`mo-nb-page${isProposal ? '' : ' m3-notebook-workspace'}`}>
+    <div className={`mo-nb-page${isProposal ? ' m3-proposal-workspace' : ' m3-notebook-workspace'}`}>
       <div className="sr-only" role="status" aria-label="回复进度">
         {completedReplyId ? <span key={completedReplyId}>回复已完成。</span> : null}
       </div>

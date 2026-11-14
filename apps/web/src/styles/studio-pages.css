@@ -106,3 +106,38 @@
 @media (prefers-reduced-motion: reduce) {
   .m3-notebook-list .mo-nb-cards .mo-nb-card:hover { transform: none; }
 }
+
+/* Landing pages are working surfaces: reserve the first screen for input and action. */
+@media (min-width: 600px) {
+  .m3-notebook-list, .m3-fixed-task-index, .m3-studio-repro { padding-top: 16px; }
+  .m3-studio-page-header { min-height: 0; padding: 20px 28px; margin-bottom: 18px; }
+  .m3-studio-page-header h1 { font-size: 28px; }
+  .m3-studio-eyebrow { margin-bottom: 5px; }
+  .m3-studio-page-description { margin-top: 8px; }
+  .m3-studio-page-actions { margin-top: 12px; }
+  .m3-studio-page-art img { height: 140px; }
+  .m3-studio-page-emblem { width: 76px; height: 76px; border-radius: 23px; }
+  .m3-studio-page-emblem svg { width: 34px; height: 34px; }
+  .m3-notebook-list .mo-nb-cards .mo-nb-card { min-height: 180px; padding: 20px; gap: 12px; }
+  .m3-fixed-task-index .m3-fixed-task-record { padding: 16px 20px; }
+  .m3-studio-repro .m3-studio-page-header { min-height: 0; padding: 16px 24px; margin-bottom: 12px; }
+  .m3-studio-repro .repro-home-nav { margin-block: 8px 16px; }
+  .m3-studio-repro .repro-preparation { gap: 16px; }
+  .m3-studio-repro .repro-steps { padding: 6px 8px 10px; }
+  .m3-studio-repro .repro-prepare { padding: 16px 24px; }
+  .m3-studio-repro .repro-form-section { gap: 12px; }
+  .m3-studio-repro .repro-form-fields { gap: 12px; }
+  .m3-studio-repro .repro-step-heading { gap: 4px; }
+  .m3-studio-repro .repro-step-heading h2 { font-size: 22px; line-height: 30px; }
+  .m3-studio-repro .repro-source-options .repro-choice-card { grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; }
+  .m3-studio-repro .repro-source-options .repro-choice-icon { grid-column: 1; grid-row: 1; width: 36px; height: 36px; }
+  .m3-studio-repro .repro-source-options .repro-choice-copy { grid-column: 2; grid-row: 1; }
+  .m3-studio-repro .repro-source-options input { grid-column: 3; grid-row: 1; align-self: center; margin: 0; }
+  .m3-studio-repro .repro-step-footer { padding: 10px 14px; }
+  .m3-studio-repro .repro-summary { padding: 20px; gap: 12px; }
+}
+@media (max-height: 780px) and (min-width: 1000px) {
+  .m3-studio-repro .m3-studio-page-header { padding-block: 12px; }
+  .m3-studio-repro .m3-studio-eyebrow { display: none; }
+  .m3-studio-repro .repro-home-nav { margin-block: 4px 12px; }
+}
