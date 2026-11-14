@@ -23,11 +23,12 @@ function ResultDetails({ run }: { run: ReproRun }) {
     : evidenceLost ? '历史验证证据不可用' : run.verdict === 'partially_reproduced' ? '部分验证' : '未验证'
   const env = run.env as { os?: { name?: string; system?: string }; gpu_summary?: string; python?: { version: string }[]; disk_free_gb?: number; memory_gb?: number } | undefined
   return (
-    <aside className="repro-side" aria-label="验证与诊断">
+    <aside className="repro-side repro-result-layout" aria-label="验证与诊断">
+      <div className="repro-result-primary">
         <section className="repro-panel repro-result-summary" aria-label="验证结论与范围" data-testid="repro-verdict" data-verdict={run.verdict}>
           <h3>验收结论</h3>
           <p className="repro-verdict">{run.readonly && verified ? `历史结论：${conclusion}` : conclusion}</p>
-          {run.verdict === 'partially_reproduced' ? <p>整体结论：部分验证</p> : null}
+          {run.verdict === 'partially_reproduced' && conclusion !== '部分验证' ? <p>整体结论：部分验证</p> : null}
           {run.verdict === 'not_reproduced' ? <p>整体结论：未复现</p> : null}
           {run.verdict === 'diagnosed' ? <p>整体结论：已诊断，未代表复现通过</p> : null}
           {historicalBoundary ? <section className="repro-evidence-boundary" aria-label="历史与证据边界">
@@ -45,7 +46,6 @@ function ResultDetails({ run }: { run: ReproRun }) {
           {target?.setting ? <p>验证条件：{target.setting}</p> : null}
           {target ? <details className="repro-command-disclosure"><summary>验收命令与来源</summary><pre className="repro-term">{target.argv ? JSON.stringify(target.argv) : target.cmd}</pre><p>{target.source_ref}</p></details> : null}
           {verifiedStep ? <a className="m3-btn m3-btn--tonal repro-verification-link" href={`#repro-step-${verifiedStep}`}>查看验收步骤<ArrowRight size={18} aria-hidden="true" /></a> : null}
-          {run.summary ? <p className="repro-muted">{run.summary}</p> : null}
           {metrics.length ? (
             <div className="repro-metric-scroll" role="region" aria-label="指标与证据" tabIndex={0}>
             <table className="repro-cmp">
@@ -64,6 +64,12 @@ function ResultDetails({ run }: { run: ReproRun }) {
             </div>
           ) : null}
         </section>
+        {run.summary ? <section className="repro-result-narrative" aria-label="本次验证说明"><h3>本次验证说明</h3><p>{run.summary}</p></section> : null}
+        {run.report_md ? <section className="repro-report mo-markdown" data-testid="repro-report"><h2><FileText aria-hidden />复现报告</h2>
+          <SafeMarkdown markdown={run.report_md} /></section> : null}
+        {run.report_md ? <a className="m3-btn m3-btn--outlined repro-bundle-link" href={reproBundleUrl(run.id)} download>下载复现资料包</a> : null}
+      </div>
+      <div className="repro-result-context">
       {diag.length ? (
         <section className="repro-panel">
           <h3><Stethoscope aria-hidden />诊断</h3>
@@ -101,6 +107,7 @@ function ResultDetails({ run }: { run: ReproRun }) {
           </dl>
         </section>
       ) : null}
+      </div>
     </aside>
   )
 }
@@ -109,9 +116,6 @@ export function ReproResultView({ run }: { run: ReproRun }) {
   return <div className="repro-result-view">
     {!run.verdict && !run.report_md ? <p className="repro-result-notice">尚无验证结论。可在运行记录中查看已发生的步骤。</p> : null}
     <ResultDetails run={run} />
-    {run.report_md ? <section className="repro-report mo-markdown" data-testid="repro-report"><h2><FileText aria-hidden />复现报告</h2>
-      <SafeMarkdown markdown={run.report_md} /></section> : null}
-    {run.report_md ? <a className="m3-btn m3-btn--outlined repro-bundle-link" href={reproBundleUrl(run.id)} download>下载复现资料包</a> : null}
   </div>
 }
 
