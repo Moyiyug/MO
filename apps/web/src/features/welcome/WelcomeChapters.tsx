@@ -2,6 +2,7 @@ import { type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 
 import { routePaths } from '@/app/routePaths'
+import closingSculpture from '@/assets/welcome/closing-sculpture.png'
 
 import type { WelcomeChapterIndex } from './useWelcomeProgress'
 
@@ -86,6 +87,11 @@ export function WelcomeChapters({
       </div>
 
       <section className="mo-welcome-final mo-grain" aria-labelledby="welcome-final-title">
+        <div className="mo-welcome-final-art" aria-hidden="true">
+          <div className="mo-welcome-final-orbit" />
+          <img src={closingSculpture} alt="" width="1024" height="1024" loading="lazy" decoding="async" />
+          <span className="mo-welcome-final-art-caption">从问题出发，让探索留下依据。</span>
+        </div>
         <p className="mo-welcome-coordinate" aria-hidden="true">
           ROUTE / READY
         </p>

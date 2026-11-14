@@ -2179,3 +2179,31 @@
   .mo-welcome-final h2 > span { display: block; }
   .mo-welcome-action-primary, .mo-welcome-action-secondary { min-height: 44px; height: auto; }
 }
+
+.mo-welcome-final-art { display: none; }
+@media (min-width: 768px) {
+  .mo-welcome-final { position: relative; isolation: isolate; overflow: hidden; }
+  .mo-welcome-final > .mo-welcome-final-art {
+    position: absolute;
+    inset: 50% 2% auto auto;
+    width: 46%;
+    max-width: 700px;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .mo-welcome-final-art img { position: relative; width: 100%; height: auto; filter: drop-shadow(0 24px 24px color-mix(in srgb, var(--m3-primary) 8%, transparent)); }
+  .mo-welcome-final-orbit {
+    position: absolute;
+    width: 92%;
+    aspect-ratio: 1;
+    border: 1px solid color-mix(in srgb, var(--m3-primary) 12%, transparent);
+    border-radius: 50%;
+    background: radial-gradient(circle, color-mix(in srgb, var(--m3-surface) 75%, transparent), transparent 68%);
+  }
+  .mo-welcome-final-orbit::after { content: ''; position: absolute; inset: 8%; border: 1px solid color-mix(in srgb, var(--m3-primary) 7%, transparent); border-radius: 50%; }
+  .mo-welcome-final-art-caption { color: var(--m3-on-surface-variant); font-size: 12px; letter-spacing: .1em; margin-top: -12px; }
+  .mo-welcome-final > :is(h2, .mo-welcome-coordinate, .mo-welcome-actions) { max-width: 52%; }
+}
