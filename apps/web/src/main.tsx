@@ -17,6 +17,7 @@ import './assets/fonts/noto-sans-sc/noto-sans-sc.css'
 import './styles/m3.css'
 import './styles/memory.css'
 import './styles/studio-pages.css'
+import './styles/workspace-polish.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

@@ -212,3 +212,11 @@ S3 学习：引导学习显示当前目标、步骤、反馈和合法下一步�
 这是现有笔记本入口、F-001任务入口、F-013历史列表及复现/设置页面的视觉改进，不增加后端能力，也不改变R-001至R-004的流程。参考：[NotebookLM设计案例](https://jasonspielman.com/notebooklm)的来源/工作区组织，以及[Linear界面更新](https://linear.app/now/behind-the-latest-design-refresh)的主次层级。新增插画为本项目生成，未使用参考产品的美术资源。
 
 验证：`npx.cmd --no-install vitest run src/features/notebook/NotebookListView.test.tsx src/features/repro/ReproHome.test.tsx src/features/settings/SettingsView.test.tsx --maxWorkers=2`，3个文件26项通过；`npm.cmd run build`通过，仍有既有分包大小提示。离线浏览器`studio-pages-gallery`覆盖四页1440px/390px截图和横向溢出检查；`s4-home-cards-motion`、`s5-task-reading`、`s45-visual-smoke`均通过，未发现页面运行异常。最终预览位于`output/playwright/frontend-s4-s5/studio-pages-final/`，操作检查位于`studio-pages-v1/`。未运行后端、真实模型或真实手机输入法验收。
+
+### 笔记本工作区、复现详情与设置滚动精修（2026-11-14）
+
+新增`workspace-polish.css`，笔记本通过展示类`m3-notebook-workspace`限定范围，开题共享会话不受影响。对话正文保留原阅读宽度与引用，用户消息使用浅紫纸感气泡；输入框、来源和Studio面板增加轻量边框与色调标题。Studio工具改为自适应双列薄荷/浅紫/暖白卡片，窄容器可降为单列；已有笔记继续使用列表。复现详情的标题、当前操作、计划分组和运行记录统一卡片层次，所有审批、执行、状态与标签仍由原组件提供。本轮没有改事件处理、请求、存储或工作区宽度计算。
+
+针对设置页导航中间出现粗滚动条的问题，取消导航和正文的独立纵向滚动，改由设置容器统一滚动，滚动条位于最右侧；使用可见的细滚动条，不隐藏滚动能力。记忆页开关、添加表单与筛选区之间增加明确间距。设置导航会随页面正常滚动，窄屏保留已有分区选择框。
+
+验证：`npm.cmd run build`通过（仍有既有分包大小提示）；离线`workspace-polish-gallery`检查1440px/390px对话、Studio、复现详情和记忆页，并断言设置只有外层负责纵向滚动。`s4-workbench-motion`、`s4-record-reading`、`studio-operations`通过，覆盖面板切换、减少动态效果、记录可读性及Studio原有操作。截图/记录位于`output/playwright/frontend-s4-s5/workspace-polish-v2/`。首轮截图脚本因在移动端查找已被选择框替代的导航链接而超时，修正脚本后通过，未改产品行为来适配测试。本轮仅样式调整，未运行全量单元测试、后端或真实模型测试。

@@ -1,0 +1,84 @@
+/* Reading workspaces: quiet paper surfaces, tonal tools, no changes to panel sizing. */
+.m3-notebook-workspace :is(.mo-nb-col, .mo-nb-chat) { border: 1px solid var(--m3-studio-edge); border-radius: 22px; box-shadow: 0 3px 12px -8px color-mix(in srgb, var(--m3-studio-lilac-ink) 24%, transparent); }
+.m3-notebook-workspace .mo-nb-col-head { min-height: 60px; padding: 12px 18px; border-bottom: 1px solid var(--m3-studio-edge); background: linear-gradient(120deg, color-mix(in srgb, var(--m3-studio-lilac) 35%, var(--m3-surface)), var(--m3-surface)); border-radius: 21px 21px 0 0; }
+.m3-notebook-workspace .mo-nb-col-head h2 { font-size: 15px; font-weight: 600; }
+.m3-notebook-workspace .mo-nb-studio > .mo-nb-col-head { background: linear-gradient(120deg, var(--m3-studio-mint), var(--m3-surface)); }
+.m3-notebook-workspace .mo-nb-chat { background: var(--m3-surface); }
+.m3-notebook-workspace .mo-nb-chat-scroll { padding-top: 28px; }
+.m3-notebook-workspace .mo-agent-thread { gap: 30px; }
+.m3-notebook-workspace .mo-agent-message-user { padding: 14px 18px; border: 1px solid var(--m3-studio-edge); background: linear-gradient(135deg, var(--m3-studio-lilac), color-mix(in srgb, var(--m3-studio-lilac) 30%, var(--m3-surface))); border-radius: 20px 20px 6px 20px; }
+.m3-notebook-workspace .mo-agent-message-user-meta { color: var(--m3-studio-lilac-ink); margin-bottom: 6px; font-size: 12px; }
+.m3-notebook-workspace .mo-agent-message-assistant { padding: 4px 0 16px; }
+.m3-notebook-workspace .mo-msg-prose :is(h2, h3) { letter-spacing: -.015em; }
+.m3-notebook-workspace .mo-msg-actions { padding-top: 10px; margin-top: 18px; border-top: 1px solid color-mix(in srgb, var(--m3-outline-variant) 60%, transparent); gap: 6px; }
+.m3-notebook-workspace .mo-process { border-radius: 14px; background: color-mix(in srgb, var(--m3-studio-mint) 25%, var(--m3-surface)); border-color: var(--m3-studio-edge); }
+.m3-notebook-workspace .mo-nb-compose { background: linear-gradient(180deg, var(--m3-surface), color-mix(in srgb, var(--m3-studio-lilac) 18%, var(--m3-surface))); border-radius: 0 0 21px 21px; }
+.m3-notebook-workspace .mo-composer--card .mo-composer-box.m3-pill-composer { border: 1px solid var(--m3-studio-edge); background: var(--m3-surface); border-radius: 20px; box-shadow: var(--m3-studio-shadow); }
+.m3-notebook-workspace .mo-composer--card .mo-composer-box.m3-pill-composer:focus-within { border-color: color-mix(in srgb, var(--m3-primary) 50%, var(--m3-surface)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--m3-studio-lilac) 50%, transparent); }
+.m3-notebook-workspace .mo-nb-guide { padding: 20px; border-radius: 20px; background: linear-gradient(140deg, color-mix(in srgb, var(--m3-studio-mint) 40%, var(--m3-surface)), var(--m3-surface)); }
+.m3-notebook-workspace .mo-nb-followups button { background: color-mix(in srgb, var(--m3-studio-mint) 30%, var(--m3-surface)); border-color: var(--m3-studio-edge); border-radius: 14px; }
+
+/* Studio tiles read as a small collection of creative tools. */
+.m3-notebook-workspace .mo-studio-body { padding: 20px 14px; background: color-mix(in srgb, var(--m3-studio-background) 40%, var(--m3-surface)); }
+.m3-notebook-workspace .m3-studio-group { margin-bottom: 24px; }
+.m3-notebook-workspace .m3-studio-group .m3-section-heading { font-size: 13px; line-height: 22px; color: var(--m3-on-surface-variant); margin-bottom: 12px; }
+.m3-notebook-workspace .mo-studio-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 10px; }
+.m3-notebook-workspace .mo-studio-tile { position: relative; min-height: 106px; border: 1px solid var(--m3-studio-edge); border-radius: 18px; background: linear-gradient(145deg, var(--m3-studio-lilac), var(--m3-surface) 90%); color: var(--m3-on-surface); box-shadow: var(--m3-studio-shadow); }
+.m3-notebook-workspace .mo-studio-tile:nth-child(3n + 2) { background: linear-gradient(145deg, var(--m3-studio-mint), var(--m3-surface) 90%); }
+.m3-notebook-workspace .mo-studio-tile:nth-child(3n) { background: linear-gradient(145deg, var(--m3-studio-peach), var(--m3-surface) 90%); }
+.m3-notebook-workspace .mo-studio-tile-main { flex-direction: column; flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; padding: 16px 12px; gap: 12px; }
+.m3-notebook-workspace .mo-studio-tile-main b { font-size: 13px; line-height: 21px; font-weight: 600; }
+.m3-notebook-workspace .mo-studio-tile-icon { width: 24px; height: 24px; color: var(--m3-studio-lilac-ink); }
+.m3-notebook-workspace .mo-studio-tile-more { position: absolute; top: 8px; right: 6px; margin: 0; background: color-mix(in srgb, var(--m3-surface) 75%, transparent); color: var(--m3-studio-lilac-ink); }
+.m3-notebook-workspace .mo-studio-list { display: grid; gap: 10px; }
+.m3-notebook-workspace .mo-studio-list > li { border: 1px solid var(--m3-studio-edge); border-radius: 16px; background: var(--m3-surface); box-shadow: 0 2px 5px color-mix(in srgb, var(--m3-studio-lilac-ink) 4%, transparent); }
+.m3-notebook-workspace .mo-studio-row { padding: 14px 12px; }
+.m3-notebook-workspace .mo-studio-list-icon { background: var(--m3-studio-mint); color: var(--m3-studio-mint-ink); border-radius: 12px; }
+.m3-notebook-workspace .mo-studio-foot { padding: 14px; background: var(--m3-surface); border-top: 1px solid var(--m3-studio-edge); }
+.m3-notebook-workspace .mo-studio-foot .ui-btn { height: 48px; border-radius: 14px; background: var(--m3-studio-lilac); color: var(--m3-studio-lilac-ink); box-shadow: none; }
+.m3-notebook-workspace .mo-note-toolbar { background: color-mix(in srgb, var(--m3-studio-mint) 20%, var(--m3-surface)); }
+
+/* Reproduction detail: compact identity, differentiated current work and records. */
+.repro-stage-workbench .repro-wb-bar { padding: 24px 28px; margin-bottom: 16px; border: 1px solid var(--m3-studio-edge); border-radius: 24px; background: linear-gradient(120deg, var(--m3-studio-background), color-mix(in srgb, var(--m3-studio-mint) 45%, var(--m3-surface))); }
+.repro-stage-workbench .repro-title { font-weight: 600; letter-spacing: -.025em; }
+.repro-stage-workbench .repro-status-strip { background: var(--m3-surface); border: 1px solid var(--m3-studio-edge); box-shadow: var(--m3-studio-shadow); }
+.repro-stage-workbench .repro-status-stage { border-radius: 10px; padding: 6px 10px; background: var(--m3-studio-mint); color: var(--m3-studio-mint-ink); }
+.repro-stage-workbench .repro-workbench-tabs { margin-block: 18px 24px; }
+.repro-stage-workbench .repro-workbench-tabs [aria-selected='true'] { background: color-mix(in srgb, var(--m3-studio-lilac) 70%, var(--m3-surface)); color: var(--m3-studio-lilac-ink); }
+.repro-stage-workbench :is(.repro-current-card, .repro-plan-card, .repro-step-card, .repro-record-disclosure, .repro-result-summary) { border-color: var(--m3-studio-edge); box-shadow: var(--m3-studio-shadow); }
+.repro-stage-workbench .repro-current-card { border-radius: 24px; background: linear-gradient(135deg, color-mix(in srgb, var(--m3-studio-lilac) 20%, var(--m3-surface)), var(--m3-surface) 65%); }
+.repro-stage-workbench .repro-current-icon { background: var(--m3-studio-lilac); color: var(--m3-studio-lilac-ink); border-radius: 16px; }
+.repro-stage-workbench .repro-plan-group { padding: 20px; background: var(--m3-surface); border: 1px solid var(--m3-studio-edge); border-radius: 18px; }
+.repro-stage-workbench .repro-context-card { background: color-mix(in srgb, var(--m3-studio-mint) 30%, var(--m3-surface)); border-color: var(--m3-studio-edge); }
+.repro-stage-workbench .repro-record-disclosure { background: color-mix(in srgb, var(--m3-studio-lilac) 25%, var(--m3-surface)); }
+.repro-stage-workbench .repro-step-card { border-radius: 18px; }
+.repro-stage-workbench .repro-step-card:not([data-status='failed']) .repro-step-number { background: var(--m3-studio-lilac); color: var(--m3-studio-lilac-ink); }
+.repro-stage-workbench .repro-record-log { border-color: var(--m3-studio-edge); border-radius: 20px; background: var(--m3-surface); }
+.repro-stage-workbench .repro-result-summary { background: linear-gradient(145deg, color-mix(in srgb, var(--m3-studio-mint) 40%, var(--m3-surface)), var(--m3-surface) 75%); }
+.repro-stage-workbench .repro-continue { background: var(--m3-surface); border-color: var(--m3-studio-edge); padding: 18px; box-shadow: var(--m3-studio-shadow); }
+
+/* Settings have one vertical scroll owner, at the outer right edge. */
+.m3-settings { overflow: auto; grid-template-rows: auto; align-content: start; align-items: start; scrollbar-gutter: stable; }
+.m3-settings-nav, .m3-settings-body { overflow: visible; }
+.m3-settings-groups { gap: 14px; }
+.m3-settings-group-label { margin-bottom: 4px; }
+.m3-settings-body { padding-bottom: 40px; }
+.m3-settings .m3-mem-add { margin-top: 24px; padding: 20px; background: linear-gradient(130deg, color-mix(in srgb, var(--m3-studio-mint) 28%, var(--m3-surface)), var(--m3-surface)); }
+.m3-settings .m3-mem-toolbar { margin-block: 24px 16px; gap: 16px; }
+.m3-settings .m3-mem-empty { padding: 28px 24px; box-shadow: none; border: 1px dashed var(--m3-studio-edge); background: color-mix(in srgb, var(--m3-surface) 60%, transparent); }
+:is(.m3-settings, .m3-notebook-workspace .mo-nb-col-body, .m3-notebook-workspace .mo-nb-chat-scroll) { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--m3-studio-lilac-ink) 30%, transparent) transparent; }
+@media (max-width: 599px) {
+  .m3-notebook-workspace :is(.mo-nb-col, .mo-nb-chat) { border-radius: 18px; }
+  .m3-notebook-workspace .mo-nb-col-head { padding: 10px 14px; min-height: 52px; }
+  .m3-notebook-workspace .mo-nb-chat-scroll { padding-top: 18px; }
+  .m3-notebook-workspace .mo-agent-message-user { max-width: 92%; padding: 12px 14px; }
+  .m3-notebook-workspace .mo-studio-body { padding: 16px 12px; }
+  .repro-stage-workbench .repro-wb-bar { padding: 18px; border-radius: 20px; }
+  .repro-stage-workbench .repro-plan-group { padding: 14px; }
+  .repro-stage-workbench .repro-status-strip { padding: 10px; }
+  .repro-stage-workbench .repro-continue { padding: 12px; }
+  .m3-settings .m3-mem-add { padding: 16px; }
+}
+@media (forced-colors: active) {
+  :is(.m3-settings, .m3-notebook-workspace .mo-nb-col-body, .m3-notebook-workspace .mo-nb-chat-scroll) { scrollbar-color: auto; }
+}
