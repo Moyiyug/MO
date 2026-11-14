@@ -77,13 +77,13 @@ describe('ProposalListView hub', () => {
     const suggestion = within(screen.getByRole('group', { name: '研究想法示例' })).getAllByRole('button')[0]
     fireEvent.click(suggestion)
     const seed = screen.getByRole('textbox', { name: '研究想法' })
-    expect(seed).toHaveValue(suggestion.textContent)
+    expect(seed).toHaveValue('小模型靠检索能否追上大模型的问答效果？')
     expect(createProposal).not.toHaveBeenCalled()
     const deep = screen.getByRole('radio', { name: /深入/ })
     expect(deep).toHaveAttribute('type', 'radio')
     fireEvent.click(deep)
     fireEvent.click(screen.getByRole('button', { name: '开始开题' }))
-    await waitFor(() => expect(createProposal).toHaveBeenCalledWith({ seed: suggestion.textContent, depth: 'deep' }))
+    await waitFor(() => expect(createProposal).toHaveBeenCalledWith({ seed: '小模型靠检索能否追上大模型的问答效果？', depth: 'deep' }))
   })
 
   it('requires a list read after a lost create response and offers the matching record without replaying the write', async () => {

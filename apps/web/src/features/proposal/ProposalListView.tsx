@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, Rocket, BookOpen } from 'lucide-react'
-import proposalRibbons from '@/assets/art/proposal-ribbons.png'
+import { ArrowRight, ArrowUpRight, Rocket, BookOpen, Sparkles } from 'lucide-react'
+import proposalOrbit from '@/assets/art/proposal-orbit.png'
 import { useCreateProposal, useProposals } from '@/api/proposals'
 import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 import { useFocusNewEntry } from '@/app/navigationContext'
@@ -14,8 +14,8 @@ import { ProposalCard } from './ProposalCard'
 import { RECENT_N } from './proposalDisplay'
 
 const examples = [
-  '小模型靠检索能否追上大模型的问答效果？',
-  '有限算力下，如何比较不同的向量索引？',
+  { label: '小模型 × 检索增强', prompt: '小模型靠检索能否追上大模型的问答效果？' },
+  { label: '有限算力 × 向量索引', prompt: '有限算力下，如何比较不同的向量索引？' },
 ]
 
 const depthOptions = [
@@ -95,15 +95,16 @@ export function ProposalListView() {
       <section className="mo-pr-gemini-main">
         <header className="mo-pr-gemini-hero">
           <div className="m3-proposal-intro">
-            <span className="m3-proposal-eyebrow">灵感，从一个问题开始</span>
-            <h1 className="m3-page-title">把一个想法，变成研究方向</h1>
-            <p>不必一开始就想清楚。写下你的问题，和导师一起梳理。</p>
+            <span className="m3-proposal-eyebrow"><Sparkles size={15} aria-hidden="true" /> 研究灵感工作室</span>
+            <h1 className="m3-page-title" aria-label="把一个想法，变成研究方向">把一个想法，<br /><span>变成研究方向</span></h1>
+            <p>从一个还不确定的问题，开始一场有方向的探索。</p>
           </div>
-          <img className="m3-proposal-art" src={proposalRibbons} alt="" width={320} height={160} />
+          <div className="m3-proposal-art-stage" aria-hidden="true"><img className="m3-proposal-art" src={proposalOrbit} alt="" width={360} height={270} /><span className="m3-proposal-art-caption">好奇 · 探索 · 发现</span></div>
         </header>
 
         <section className="mo-pr-gemini-prompt" aria-label="新建开题">
-          <label className="m3-proposal-input-label" htmlFor="proposal-seed">研究想法</label>
+          <div className="m3-proposal-writing">
+          <div className="m3-proposal-writing-head"><label className="m3-proposal-input-label" htmlFor="proposal-seed">写下你的研究想法</label><span>{seed.length > 0 ? `${seed.length} / 2000` : '不必完整，一句话也可以'}</span></div>
           <textarea
             ref={editor}
             id="proposal-seed"
@@ -113,7 +114,7 @@ export function ProposalListView() {
             onCompositionStart={() => { composing.current = true }}
             onCompositionEnd={() => { composing.current = false }}
             value={seed}
-            placeholder="写下你的研究想法"
+            placeholder="我想研究……"
             onChange={(e) => setSeed(e.target.value)}
             onKeyDown={(e) => {
               if (shouldSubmitOnEnter(e, composing.current)) {
@@ -124,11 +125,12 @@ export function ProposalListView() {
           />
           <div className="mo-pr-examples" role="group" aria-label="研究想法示例">
             {examples.map(example => (
-              <button key={example} type="button" className="m3-btn m3-btn--outlined" onClick={() => {
-                setSeed(example)
+              <button key={example.prompt} type="button" className="m3-btn m3-btn--outlined" onClick={() => {
+                setSeed(example.prompt)
                 editor.current?.focus()
-              }}>{example}</button>
+              }}>{example.label}<ArrowUpRight size={14} aria-hidden="true" /></button>
             ))}
+          </div>
           </div>
           <div className="mo-pr-gemini-prompt-bar">
             <fieldset className="mo-pr-depth-options">
@@ -137,7 +139,7 @@ export function ProposalListView() {
                 <label key={option.value} className="mo-pr-radio">
                   <input type="radio" name="proposal-depth" value={option.value} checked={depth === option.value}
                     aria-label={option.label} aria-describedby={`proposal-depth-${option.value}`} onChange={() => setDepth(option.value)} />
-                  {option.value === 'fast' ? <Rocket className="m3-proposal-depth-icon" aria-hidden="true" /> : <BookOpen className="m3-proposal-depth-icon" aria-hidden="true" />}
+                  <span className="m3-proposal-mode-emblem">{option.value === 'fast' ? <Rocket className="m3-proposal-depth-icon" aria-hidden="true" /> : <BookOpen className="m3-proposal-depth-icon" aria-hidden="true" />}</span>
                   <span><strong>{option.value === 'fast' ? '快速探索' : '深入讨论'}</strong><span id={`proposal-depth-${option.value}`}>{option.description}</span></span>
                 </label>
               ))}

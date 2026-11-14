@@ -1,4 +1,4 @@
-import { ArrowRight, FileText } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, FileText } from 'lucide-react'
 
 import { relativeTime } from '@/features/notebook/notebookText'
 import type { ProposalStage, ProposalSummary } from '@/types/proposal'
@@ -30,13 +30,13 @@ export function ProposalCard({
       title={displayedTitle}
       onClick={() => onOpen(p)}
     >
-      {variant === 'float' ? <span className="m3-proposal-card-icon" aria-hidden="true"><FileText size={19} /></span> : null}
+      {variant === 'float' ? <span className="m3-proposal-card-top" aria-hidden="true"><span className="m3-proposal-card-icon"><FileText size={20} /></span><ArrowUpRight className="m3-proposal-card-arrow" size={18} /></span> : null}
       <strong className="mo-pr-card-title">{title}</strong>
       <span className="mo-pr-card-meta">
         <span className={`mo-pr-tag is-stage-${stage}`}>{stageZh}</span>
         <time dateTime={String(p.updated_at)}>{relativeTime(p.updated_at)}</time>
       </span>
-      <span className="mo-pr-card-go" aria-hidden="true">{continueHint}<ArrowRight /></span>
+      {variant !== 'float' ? <span className="mo-pr-card-go" aria-hidden="true">{continueHint}<ArrowRight /></span> : null}
     </button>
   )
 }
