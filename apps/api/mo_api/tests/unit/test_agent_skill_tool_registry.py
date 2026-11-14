@@ -56,6 +56,15 @@ def test_initial_skill_versions_and_allowlists() -> None:
             "report_manage.get_quality@1",
         }
     )
+    assert catalog.get("research-discussion", "1").allowed_tools == frozenset(
+        {
+            "proposal.sync_research@1",
+            "proposal.suggest_experiment@1",
+            "proposal.research_results@1",
+            "proposal.record_learning@1",
+            "source_read.search_sources@1",
+        }
+    )
     assert "research_read.scout_papers@1" in catalog.get("literature-scout", "1").allowed_tools
     assert "report_manage.request_regeneration@1" in catalog.get("report-critic", "1").allowed_tools
     assert {skill.id for skill in catalog.all()} == {
@@ -67,6 +76,7 @@ def test_initial_skill_versions_and_allowlists() -> None:
         "notebook-qa",
         "guided-tutor",
         "proposal-mentor",
+        "research-discussion",
     }
     assert {skill.version for skill in catalog.all()} == {"1"}
 

@@ -1890,12 +1890,9 @@ class AgentTurnRuntime:
             )
         guide_refs = {ref for claim in reply.claims for ref in claim.evidence_ids
                       if ref.startswith(GUIDE_PREFIX) and ref.removeprefix(GUIDE_PREFIX) in GUIDES}
-        if guide_refs:
-            from ..memory.research import is_research_discussion
-
-            if is_research_discussion(turn.conversation_id):
-                for ref in guide_refs:
-                    evidence[ref] = EvidenceDescriptor(id=ref, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="document")
+        if self._frozen.get(turn.id, {}).get("research_draft"):
+            for ref in guide_refs:
+                evidence[ref] = EvidenceDescriptor(id=ref, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="document")
         if self.notebook is not None and any(ref.startswith("research-run:") for claim in reply.claims for ref in claim.evidence_ids):
             from ..services.research_experiments import ResearchExperiments
 

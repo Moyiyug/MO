@@ -19,13 +19,18 @@ def test_agent_registry_is_complete_and_mutations_are_idempotent() -> None:
             raise AssertionError("architecture audit must not execute handlers")
 
     tools = build_agent_tool_registry(_Facade()).all()
-    assert len(tools) == 48
-    assert len({tool.qualified_name for tool in tools}) == 48
-    assert all(
-        "idempotency_key" in tool.args_model.model_fields
+    assert len(tools) == 52
+    assert len({tool.qualified_name for tool in tools}) == len(tools)
+    # Research-discussion writes deduplicate with trusted call and user-turn context.
+    assert {
+        tool.qualified_name
         for tool in tools
-        if tool.mutating
-    )
+        if tool.mutating and "idempotency_key" not in tool.args_model.model_fields
+    } == {
+        "proposal.sync_research@1",
+        "proposal.suggest_experiment@1",
+        "proposal.record_learning@1",
+    }
 
 
 def test_agent_layer_has_no_repository_adapter_or_shell_imports() -> None:

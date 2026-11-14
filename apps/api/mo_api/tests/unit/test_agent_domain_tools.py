@@ -49,10 +49,14 @@ class _FakeDomainFacade:
         )
 
 
-def test_registry_contains_all_initial_domain_actions() -> None:
+@pytest.mark.asyncio
+async def test_registry_contains_all_initial_domain_actions() -> None:
+    from mo_api.agents.skills.catalog import build_skill_catalog
+    from mo_api.agents.tools.contracts import AgentToolContext
     from mo_api.agents.tools.domain_tools import build_agent_tool_registry
 
-    registry = build_agent_tool_registry(_FakeDomainFacade())
+    facade = _FakeDomainFacade()
+    registry = build_agent_tool_registry(facade)
 
     assert {tool.qualified_name for tool in registry.all()} == {
         "task_manage.create_task@1",
@@ -86,6 +90,10 @@ def test_registry_contains_all_initial_domain_actions() -> None:
         "proposal.teach_concept@1",
         "proposal.give_analogy@1",
         "proposal.label_landscape@1",
+        "proposal.sync_research@1",
+        "proposal.suggest_experiment@1",
+        "proposal.research_results@1",
+        "proposal.record_learning@1",
         "plan_manage.get_plan@1",
         "plan_manage.submit_clarifications@1",
         "plan_manage.approve_plan@1",
@@ -105,11 +113,29 @@ def test_registry_contains_all_initial_domain_actions() -> None:
         "report_manage.rewrite_sentence@1",
         "report_manage.confirm_report@1",
     }
-    assert all(
-        "idempotency_key" in tool.args_model.model_fields
-        for tool in registry.all()
-        if tool.mutating
-    )
+    skill = build_skill_catalog().get("research-discussion", "1")
+    context = AgentToolContext("conversation-1", "turn-1", "call-1")
+    for action, arguments in (
+        ("proposal.sync_research", {"values": {"constraints": "只用 CPU"}}),
+        ("proposal.suggest_experiment", {"domain": "bandit", "title": "比较窗口", "question": "突变后窗口是否有用？"}),
+        ("proposal.record_learning", {"kind": "preference", "quote": "请先用例子讲"}),
+    ):
+        result = await registry.invoke(
+            skill_id=skill.id,
+            skill_version=skill.version,
+            allowed_tools=skill.allowed_tools,
+            tool_name=action,
+            tool_version="1",
+            context=context,
+            arguments=arguments,
+        )
+        assert result.ok is True
+        called, payload = facade.calls[-1]
+        assert called == action
+        assert payload["notebook_id"] == context.conversation_id
+        assert payload["research_turn_id"] == context.turn_id
+        assert payload["_mutation_id"] == context.call_id
+        assert "idempotency_key" not in payload
 
 
 @pytest.mark.asyncio

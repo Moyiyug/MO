@@ -50,6 +50,9 @@ async def test_discussion_agent_saves_decisions_and_an_unapproved_proposal(clien
     from mo_api.adapters.model_gateway import gateway
     from mo_api.models.model import ModelAssistantTurn, ModelToolCall
 
+    # Guide validation should use this turn's research context, even if the process-wide
+    # memory service belongs to a different database in the test worker.
+    monkeypatch.setattr('mo_api.memory.research.is_research_discussion', lambda *_args, **_kwargs: False)
     observed = []
 
     async def respond(recipe_id, messages, *, tools, **kwargs):
