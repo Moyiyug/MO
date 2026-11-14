@@ -1,4 +1,4 @@
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, FileText } from 'lucide-react'
 
 import { relativeTime } from '@/features/notebook/notebookText'
 import type { ProposalStage, ProposalSummary } from '@/types/proposal'
@@ -30,6 +30,7 @@ export function ProposalCard({
       title={displayedTitle}
       onClick={() => onOpen(p)}
     >
+      {variant === 'float' ? <span className="m3-proposal-card-icon" aria-hidden="true"><FileText size={19} /></span> : null}
       <strong className="mo-pr-card-title">{title}</strong>
       <span className="mo-pr-card-meta">
         <span className={`mo-pr-tag is-stage-${stage}`}>{stageZh}</span>

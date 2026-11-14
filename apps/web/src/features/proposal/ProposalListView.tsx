@@ -1,11 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Rocket, BookOpen } from 'lucide-react'
+import proposalRibbons from '@/assets/art/proposal-ribbons.png'
 import { useCreateProposal, useProposals } from '@/api/proposals'
 import { shouldSubmitOnEnter } from '@/lib/editorEnter'
 import { useFocusNewEntry } from '@/app/navigationContext'
 import { routePaths } from '@/app/routePaths'
-import { MoMark } from '@/components/brand/MoLogo'
 import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { notebookWriteUnconfirmed } from '@/features/notebook/notebookWrites'
 import type { ProposalDepth, ProposalSummary } from '@/types/proposal'
@@ -91,17 +91,19 @@ export function ProposalListView() {
   const awaitingRead = unconfirmed && unconfirmed.state !== 'checked'
 
   return (
-    <div className="mo-pr-gemini">
+    <div className="mo-pr-gemini m3-proposal-studio">
       <section className="mo-pr-gemini-main">
         <header className="mo-pr-gemini-hero">
-          <span className="mo-pr-gemini-mark">
-            <MoMark title="MO" />
-          </span>
-          <h1 className="m3-page-title">你想研究什么？</h1>
-          <p>一句话就行，可以很模糊。导师会带你从想法走到可执行的研究任务。</p>
+          <div className="m3-proposal-intro">
+            <span className="m3-proposal-eyebrow">灵感，从一个问题开始</span>
+            <h1 className="m3-page-title">把一个想法，变成研究方向</h1>
+            <p>不必一开始就想清楚。写下你的问题，和导师一起梳理。</p>
+          </div>
+          <img className="m3-proposal-art" src={proposalRibbons} alt="" width={320} height={160} />
         </header>
 
         <section className="mo-pr-gemini-prompt" aria-label="新建开题">
+          <label className="m3-proposal-input-label" htmlFor="proposal-seed">研究想法</label>
           <textarea
             ref={editor}
             id="proposal-seed"
@@ -135,7 +137,8 @@ export function ProposalListView() {
                 <label key={option.value} className="mo-pr-radio">
                   <input type="radio" name="proposal-depth" value={option.value} checked={depth === option.value}
                     aria-label={option.label} aria-describedby={`proposal-depth-${option.value}`} onChange={() => setDepth(option.value)} />
-                  <span><strong>{option.label}</strong><span id={`proposal-depth-${option.value}`}>{option.description}</span></span>
+                  {option.value === 'fast' ? <Rocket className="m3-proposal-depth-icon" aria-hidden="true" /> : <BookOpen className="m3-proposal-depth-icon" aria-hidden="true" />}
+                  <span><strong>{option.value === 'fast' ? '快速探索' : '深入讨论'}</strong><span id={`proposal-depth-${option.value}`}>{option.description}</span></span>
                 </label>
               ))}
             </fieldset>
@@ -174,7 +177,7 @@ export function ProposalListView() {
           {recent.length > 0 ? (
             <>
               <div className="mo-pr-gemini-recent-label">
-                <span>最近</span>
+                <h2>继续开题</h2>
                 <button type="button" onClick={() => navigate(routePaths.proposalsHistory())}>
                   {sorted.length > RECENT_N ? `展开全部（${sorted.length}）` : '全部历史'}
                 </button>

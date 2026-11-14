@@ -65,9 +65,9 @@ describe('ProposalListView hub', () => {
     refetch.mockReset()
   })
 
-  it('uses MoMark and has no 历史 popover button', () => {
+  it('presents the research entry heading without a history popover', () => {
     renderHub()
-    expect(screen.getByRole('img', { name: 'MO' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '把一个想法，变成研究方向' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^历史$/ })).toBeNull()
   })
 
