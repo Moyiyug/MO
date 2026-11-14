@@ -439,12 +439,12 @@
 .m3-proposal-studio .mo-pr-gemini-prompt-bar { padding: 20px 28px; gap: 18px; }
 .m3-proposal-studio .mo-pr-depth-options { gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .m3-proposal-studio .mo-pr-depth-options legend { color: var(--m3-on-surface-variant); font-size: 12px; line-height: 20px; font-weight: 500; margin-bottom: 10px; }
-.m3-proposal-studio .mo-pr-radio { position: relative; min-height: 84px; gap: 14px; padding: 16px 40px 16px 16px; border-radius: var(--m3-r-lg); border-color: color-mix(in srgb, var(--m3-studio-lilac-ink) 16%, var(--m3-surface)); background: color-mix(in srgb, var(--m3-studio-lilac) 55%, var(--m3-surface)); }
+.m3-proposal-studio .mo-pr-radio { position: relative; min-height: 84px; gap: 14px; padding: 16px 40px 16px 16px; border-radius: var(--m3-r-lg); border-color: color-mix(in srgb, var(--m3-studio-lilac-ink) 16%, var(--m3-surface)); background: linear-gradient(160deg, color-mix(in srgb, var(--m3-studio-lilac) 65%, var(--m3-surface)), var(--m3-surface)); box-shadow: inset 0 1px 0 var(--m3-surface), 0 2px 3px color-mix(in srgb, var(--m3-studio-lilac-ink) 5%, transparent), 0 8px 18px -12px color-mix(in srgb, var(--m3-studio-lilac-ink) 28%, transparent); }
 .m3-proposal-studio .mo-pr-radio input { position: absolute; right: 14px; top: 18px; width: 16px; height: 16px; accent-color: var(--m3-studio-mint-ink); }
 .m3-proposal-studio .mo-pr-radio > span { gap: 4px; }
 .m3-proposal-studio .mo-pr-radio > span > span { color: var(--m3-on-surface-variant); font-size: 12px; line-height: 20px; }
 .m3-proposal-studio .mo-pr-radio strong { font-size: 14px; line-height: 22px; }
-.m3-proposal-studio .mo-pr-radio:has(:checked) { background: var(--m3-studio-mint); color: var(--m3-on-surface); border-color: color-mix(in srgb, var(--m3-studio-mint-ink) 60%, var(--m3-studio-mint)); box-shadow: 0 2px 6px color-mix(in srgb, var(--m3-studio-mint-ink) 7%, transparent); }
+.m3-proposal-studio .mo-pr-radio:has(:checked) { background: linear-gradient(160deg, var(--m3-studio-mint), color-mix(in srgb, var(--m3-studio-mint) 35%, var(--m3-surface))); color: var(--m3-on-surface); border-color: color-mix(in srgb, var(--m3-studio-mint-ink) 60%, var(--m3-studio-mint)); box-shadow: inset 0 1px 0 var(--m3-surface), 0 2px 3px color-mix(in srgb, var(--m3-studio-mint-ink) 7%, transparent), 0 10px 20px -14px color-mix(in srgb, var(--m3-studio-mint-ink) 38%, transparent); }
 .m3-proposal-studio .m3-proposal-mode-emblem { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 13px; background: color-mix(in srgb, var(--m3-surface) 64%, transparent); color: var(--m3-studio-lilac-ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--m3-studio-lilac-ink) 8%, transparent); }
 .m3-proposal-studio .mo-pr-radio:has(:checked) .m3-proposal-mode-emblem { color: var(--m3-studio-mint-ink); }
 .m3-proposal-depth-icon { width: 22px; height: 22px; }
@@ -455,9 +455,9 @@
 .m3-proposal-studio .mo-pr-gemini-recent-label h2 { font-size: 18px; line-height: 28px; font-weight: 600; }
 .m3-proposal-studio .mo-pr-gemini-recent-label button { font-size: 12px; }
 .m3-proposal-studio .mo-pr-gemini-recent-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 16px; }
-.m3-proposal-studio .mo-pr-float-card { position: relative; padding: 20px; gap: 14px; min-height: 182px; border-radius: var(--m3-r-xl); border: 1px solid color-mix(in srgb, var(--m3-studio-lilac-ink) 12%, var(--m3-surface)); background: linear-gradient(140deg, var(--m3-studio-lilac), color-mix(in srgb, var(--m3-studio-lilac) 36%, var(--m3-surface))); transition: transform var(--m3-t-fast) var(--m3-ease), box-shadow var(--m3-t-fast) var(--m3-ease); }
-.m3-proposal-studio .mo-pr-gemini-recent-list li:nth-child(3n + 2) .mo-pr-float-card { background: linear-gradient(140deg, var(--m3-studio-mint), color-mix(in srgb, var(--m3-studio-mint) 40%, var(--m3-surface))); }
-.m3-proposal-studio .mo-pr-gemini-recent-list li:nth-child(3n) .mo-pr-float-card { background: linear-gradient(140deg, var(--m3-studio-peach), color-mix(in srgb, var(--m3-studio-peach) 40%, var(--m3-surface))); }
+.m3-proposal-studio .mo-pr-float-card { position: relative; padding: 20px; gap: 14px; min-height: 182px; border-radius: var(--m3-r-xl); border: 1px solid color-mix(in srgb, var(--m3-studio-lilac-ink) 12%, var(--m3-surface)); background: linear-gradient(160deg, var(--m3-studio-lilac), var(--m3-surface) 85%); box-shadow: inset 0 1px 0 var(--m3-surface), 0 2px 4px color-mix(in srgb, var(--m3-studio-lilac-ink) 6%, transparent), 0 12px 24px -14px color-mix(in srgb, var(--m3-studio-lilac-ink) 30%, transparent); transition: transform var(--m3-t-fast) var(--m3-ease), box-shadow var(--m3-t-fast) var(--m3-ease); }
+.m3-proposal-studio .mo-pr-gemini-recent-list li:nth-child(3n + 2) .mo-pr-float-card { background: linear-gradient(160deg, var(--m3-studio-mint), var(--m3-surface) 85%); }
+.m3-proposal-studio .mo-pr-gemini-recent-list li:nth-child(3n) .mo-pr-float-card { background: linear-gradient(160deg, var(--m3-studio-peach), var(--m3-surface) 85%); }
 .m3-proposal-card-top { display: flex; align-items: center; justify-content: space-between; }
 .m3-proposal-card-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: color-mix(in srgb, var(--m3-surface) 75%, transparent); color: var(--m3-studio-lilac-ink); }
 .m3-proposal-card-arrow { color: var(--m3-studio-lilac-ink); opacity: .7; }
@@ -465,7 +465,7 @@
 .m3-proposal-studio .mo-pr-card-title { font-size: 16px; line-height: 26px; }
 .m3-proposal-studio .mo-pr-card-meta { justify-content: space-between; margin-top: auto; }
 .m3-proposal-studio .mo-pr-card-meta time { font-size: 11px; }
-@media (hover: hover) { .m3-proposal-studio .mo-pr-float-card:hover { transform: translateY(-3px); box-shadow: 0 8px 18px color-mix(in srgb, var(--m3-studio-lilac-ink) 10%, transparent); } }
+@media (hover: hover) { .m3-proposal-studio .mo-pr-float-card:hover { transform: translateY(-3px); box-shadow: inset 0 1px 0 var(--m3-surface), 0 3px 6px color-mix(in srgb, var(--m3-studio-lilac-ink) 8%, transparent), 0 18px 30px -14px color-mix(in srgb, var(--m3-studio-lilac-ink) 40%, transparent); } }
 @media (max-width: 850px) {
   .m3-proposal-studio .mo-pr-gemini-hero { grid-template-columns: minmax(0, 1fr) 240px; min-height: 210px; }
   .m3-proposal-art-stage { height: 210px; }
