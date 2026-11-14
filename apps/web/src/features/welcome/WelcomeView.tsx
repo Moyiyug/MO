@@ -25,7 +25,7 @@ export function WelcomeView({ Scene }: { Scene?: WelcomeSceneComponent }) {
     <WelcomeChapterNav active={page.active} onNavigate={goTo} moving={page.previous !== null} />
     {Scene && <WelcomeSceneBoundary Scene={Scene} activeChapter={activeChapter} chapterProgress={activeChapter / 3} staticOnly={!!prefersReducedMotion} />}
     <section id="welcome-opening" className="film-hero" data-visible={visible} {...welcomeScreenProps(page, 0)} aria-labelledby="welcome-title">
-      <header className="film-masthead"><MoLockup title="MO" /><span>CURIOSITY / WITH EVIDENCE</span><span>好奇 / 有据 / 向前</span></header>
+      <div className="film-masthead"><MoLockup title="MO" /><span>CURIOSITY / WITH EVIDENCE</span><span>好奇 / 有据 / 向前</span></div>
       <div className="poster-hero-field" aria-hidden="true"><span>RE:<br />SEARCH</span><i /></div>
       <div className="poster-hero-coordinate" aria-hidden="true">MO / 00 — A NEW PERSPECTIVE</div>
       <div className="film-hero-lines" aria-hidden="true"><i /><i /><i /></div>

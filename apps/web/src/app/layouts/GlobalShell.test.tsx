@@ -97,6 +97,30 @@ describe('GlobalShell', () => {
     })
   })
 
+  it('keeps the current page and its state mounted during query and anchor navigation', async () => {
+    const user = userEvent.setup()
+    const router = createMemoryRouter([
+      { element: <GlobalShell />, children: [{ path: '/repro', element: <>
+        <input aria-label="Draft" />
+        <Link to="?view=history">History</Link>
+        <Link to="?view=history#details">Details</Link>
+      </> }] },
+    ], { initialEntries: ['/repro'] })
+    render(<RouterProvider router={router} />)
+    const transition = screen.getByTestId('route-transition')
+    const draft = screen.getByRole('textbox', { name: 'Draft' })
+    await user.type(draft, 'research notes')
+
+    await user.click(screen.getByRole('link', { name: 'History' }))
+    expect(router.state.location.search).toBe('?view=history')
+    expect(screen.getByTestId('route-transition')).toBe(transition)
+    await user.click(screen.getByRole('link', { name: 'Details' }))
+    expect(router.state.location.hash).toBe('#details')
+    expect(screen.getByTestId('route-transition')).toBe(transition)
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(draft)
+    expect(draft).toHaveValue('research notes')
+  })
+
   it('publishes the shared readable-workbench token contract', () => {
     expect(styles).toContain('--mo-ink:')
     expect(styles).toContain('--mo-paper:')

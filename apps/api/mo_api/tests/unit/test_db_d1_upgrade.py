@@ -88,12 +88,18 @@ def test_release_ends_read_transaction_but_keeps_pending_writes(tmp_path):
     assert db.release_sessions_for_await() == 0  # outside the context: nothing marked
 
 
-def test_legacy_patches_migration_is_noop_on_head_schema(tmp_path):
+def test_legacy_patches_migration_is_noop_when_already_applied(tmp_path):
     engine = _file_engine(tmp_path)
     cfg = alembic_config(engine)
     command.upgrade(cfg, "head")
-    before = {t: [c["name"] for c in inspect(engine).get_columns(t)] for t in inspect(engine).get_table_names()}
     command.downgrade(cfg, "0015_proposal_projects")
+    # Revision 0016's downgrade leaves its columns in place. Later revisions can remove
+    # their own columns while downgrading from head, so take the baseline after that step.
+    inspector = inspect(engine)
+    before = {table: [column["name"] for column in inspector.get_columns(table)]
+              for table in inspector.get_table_names()}
     command.upgrade(cfg, "0016_legacy_sqlite_patches")
-    after = {t: [c["name"] for c in inspect(engine).get_columns(t)] for t in inspect(engine).get_table_names()}
-    assert {t: v for t, v in before.items() if t in after} == after
+    inspector = inspect(engine)
+    after = {table: [column["name"] for column in inspector.get_columns(table)]
+             for table in inspector.get_table_names()}
+    assert before == after

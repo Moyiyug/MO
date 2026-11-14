@@ -11,6 +11,12 @@ import type { ApprovalCardModel } from '@/features/agent/presentationModels'
 import { WelcomeView } from '@/features/welcome/WelcomeView'
 import styles from '@/index.css?raw'
 
+// JSDOM has no viewport observer. Exercise the accessible page without visual effects.
+vi.mock('motion/react', async (importOriginal) => ({
+  ...await importOriginal<typeof import('motion/react')>(),
+  useInView: () => false,
+}))
+
 vi.mock('@/api/conversations', () => ({
   useDecideConversationApproval: () => ({
     isPending: false,
@@ -94,7 +100,7 @@ describe('application accessibility contract', () => {
     expect(screen.getByRole('navigation', { name: '全局导航' })).toBeInTheDocument()
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main-content')
     expect(screen.getByRole('main')).toHaveAttribute('tabindex', '-1')
-    expect(screen.getByRole('heading', { level: 1, name: 'MO' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: /把好奇，\s*变成发现。/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '开始 Agent 对话' })).toHaveAttribute(
       'href',
       '/agent/new',

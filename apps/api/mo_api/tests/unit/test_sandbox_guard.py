@@ -25,6 +25,7 @@ from mo_api.models.enums import (
 )
 from mo_api.models.evidence import EvidenceItem
 from mo_api.models.repo import RepoCard
+from mo_api.models.step_approval import capture_step_scope
 from mo_api.services.evidence_service import EvidenceService
 from mo_api.services.event_bus import EventBus
 from mo_api.storage.repositories import EvidenceRepository, RepoCardRepository
@@ -41,6 +42,19 @@ def _settings(tmp_path: Path) -> Settings:
         sandbox_command_whitelist="python --version,pytest",
         sandbox_timeout_seconds=5,
     )
+
+
+def _approve_smoke_test(monkeypatch, command: str) -> None:
+    def approve(payload: dict) -> dict:
+        assert payload == {
+            "action": "smoke_test", "requires_approval": True, "node": "sandbox_runner",
+            "targets": [{"repo_url": "https://github.com/o/r", "command": command}],
+        }
+        scope = capture_step_scope(payload)
+        assert scope is not None
+        return {"approved": True, "approval_fingerprint": scope.fingerprint}
+
+    monkeypatch.setattr("mo_api.workflows.step_approval.interrupt", approve)
 
 
 def test_guard_rejects_shell_metachar(tmp_path: Path) -> None:
@@ -225,11 +239,7 @@ async def test_sandbox_node_writes_run_log_on_approval(
             import mo_api.workflows.nodes.sandbox_runner as mod
 
             monkeypatch.setattr(mod, "get_settings", lambda: settings)
-            monkeypatch.setattr(
-                mod,
-                "interrupt",
-                lambda payload: {"approved": True},
-            )
+            _approve_smoke_test(monkeypatch, "python --version")
             state: MOState = {
                 "task_id": task_id,
                 "permissions": {"allow_smoke_test": True},
@@ -239,7 +249,8 @@ async def test_sandbox_node_writes_run_log_on_approval(
             assert result.get("sandbox_completed") is True
             logs = EvidenceRepository(session).list_by_task(task_id)
             run_logs = [e for e in logs if e.source_type is SourceType.RUN_LOG]
-            assert len(run_logs) >= 1
+            assert len(run_logs) == 1
+            assert "stdout_tail=Python 3.13" in run_logs[0].quote_or_summary
         finally:
             clear_context(task_id)
 
@@ -337,7 +348,12 @@ async def test_sandbox_node_all_guard_rejected_sets_false(engine, tmp_path, monk
         try:
             import mo_api.workflows.nodes.sandbox_runner as mod
             monkeypatch.setattr(mod, "get_settings", lambda: settings)
-            monkeypatch.setattr(mod, "interrupt", lambda payload: {"approved": True})
+            _approve_smoke_test(monkeypatch, "curl evil.com")
+
+            def unexpected_process(*_args, **_kwargs):
+                pytest.fail("The guard rejected the approved command, so no process may start")
+
+            monkeypatch.setattr(subprocess, "Popen", unexpected_process)
             state: MOState = {
                 "task_id": task_id,
                 "permissions": {"allow_smoke_test": True},

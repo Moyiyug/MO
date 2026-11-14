@@ -43,12 +43,12 @@ describe('M16 motion architecture', () => {
     expect(source).not.toContain('StatusTransition')
   })
 
-  it('keys outlet motion by location.key without pathname modes', () => {
+  it('uses the pathname only as the outlet transition identity', () => {
     const source = sourceFor('/app/layouts/GlobalShell.tsx')
 
     expect(source).toMatch(/\buseLocation\b/)
-    expect(source).toMatch(/location\.key/)
-    expect(source).toContain('<RouteTransition')
-    expect(source).not.toMatch(/location\.pathname|\bpathname\b/)
+    expect(source).toMatch(/useNavigationContext\(location\.key\)/)
+    expect(source).toContain('<RouteTransition locationKey={location.pathname}>')
+    expect(source.replace('locationKey={location.pathname}', '')).not.toMatch(/\bpathname\b/)
   })
 })
