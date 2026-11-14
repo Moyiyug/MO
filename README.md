@@ -169,7 +169,7 @@ npm.cmd run build
 
 前端本地也只跑与改动相关的那一个脚本：改 `src/types/` 或 API 契约跑 `test:contracts`；改组件/逻辑跑 `test:unit -- <相关测试文件>`；只改样式或文案跑 `lint`；改路由、构建配置或类型导出跑 `build`。四项全跑交给 CI `frontend` 作业。
 
-CI 在 PR 和 `master` 推送时运行，也可在 Actions 中对已推送分支手动运行。`backend-full` 执行一次包含慢用例的后端离线回归，排除 `live_model`。`backend-fast` 转发全量结果。`hygiene` 检查运行时产物，`frontend` 执行前端四项检查。[CI 工作流](.github/workflows/ci.yml)
+CI 由 PR 自动触发，也可在 Actions 中对已推送分支手动运行。直接推送 `master` 不触发 CI。`backend-full` 执行一次包含慢用例的后端离线回归，排除 `live_model`。`backend-fast` 转发全量结果。`hygiene` 检查运行时产物，`frontend` 执行前端四项检查。[CI 工作流](.github/workflows/ci.yml)
 
 `npm.cmd test` 串行执行 contract 与 Vitest 两套测试；build 包含 TypeScript 检查。Windows 上限制 Vitest worker 可减少资源争用。真实测试的三个 `MO_RUN_*` 开关默认关闭，命令与授权边界见[测试上下文](docs/context/MO_Backend_Testing.md)。图像框架烟测脚本是 `scripts/smoke_live_image_framework.py`。生成授权：`python scripts/smoke_live_image_framework.py authorize --issued-by <name>`，逐项输入 `yes` 后把签名文件写到 `<root>/authorizations/<nonce>.json`。签名密钥只来自环境变量 `MO_SMOKE_AUTH_KEY`，不写入仓库、授权文件或输出。`run --authorization <file>` 校验签名、过期和一次性 nonce 后才调用 `run_smoke_driver`；失败退出码 2 且不发请求。已用 nonce 记在 `<root>/used-nonces.txt`。`task_scope` 不是 `new` 时拒绝，因为驱动入口不接收指定任务。没有授权文件，或 `--authorize-live` 只是普通非空字符串时，它仍拒绝真实运行，也不发请求。第一次真实运行需要用户另行批准。`--evaluate` 只读本地观察 JSON，`--status --session-id` 只读本地会话。结构化 `SmokeAuthorization` 交给 `run_smoke_driver` 后，离线驱动才走任务 API：没有已有 `task_id` 才创建，然后计划、候选确认、批准，批准成功后才 execute，并跟随到任务停下。一次断线不立刻失败。事件游标读 `GET /events?since=`，不读 SQLite。根 pytest 不收集 `scripts/`。不要用旧测试总数代替本次运行结果，也不要把这次离线驱动写成真实模型已跑。RPT-016 仍是 open。
 
