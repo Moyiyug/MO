@@ -1,89 +1,36 @@
-import { type RefObject } from 'react'
+import { useRef, type RefObject } from 'react'
+import { useInView } from 'motion/react'
 import { WelcomeClosing } from './WelcomeClosing'
-
+import { WelcomeFilmArt } from './WelcomeFilmArt'
 import type { WelcomeChapterIndex } from './useWelcomeProgress'
 
 interface WelcomeChaptersProps {
   activeChapter: WelcomeChapterIndex
   containerRef?: RefObject<HTMLDivElement | null>
 }
-
 const chapters = [
-  {
-    id: 'problem',
-    index: '01',
-    support: 'PROBLEM / BOUNDARY',
-    title: '定义问题',
-    description:
-      '先把目标、范围、资源与未知项摆在同一张图上。边界不清时，MO 停下来提问，而不是用一个看似完整的答案掩盖缺口。',
-  },
-  {
-    id: 'evidence',
-    index: '02',
-    support: 'EVIDENCE / TRACE',
-    title: '追溯证据',
-    description:
-      '事实、推断、建议与待确认结论使用不同形状。每条关键关系都保留来源，矛盾和弱证据不会被安静地抹平。',
-  },
-  {
-    id: 'control',
-    index: '03',
-    support: 'EXECUTION / GATE',
-    title: '受控执行',
-    description:
-      '高风险动作在边界前暂停，等待明确审批。检查点让任务可以恢复，幂等约束避免重启后重复执行同一副作用。',
-  },
-  {
-    id: 'version',
-    index: '04',
-    support: 'REPORT / VERSION',
-    title: '版本化结论',
-    description:
-      '研究产物、质量门禁和反馈形成可比较的版本链。新结论追加而来，旧证据和仍待解决的分支继续可见。',
-  },
+  { id: 'problem', index: '01', support: 'PROBLEM / BOUNDARY', title: '定义问题', headline: ['每一次发现，', '始于一个好问题。'], description: '从一个模糊的念头开始。梳理目标、范围与未知，让值得探索的问题慢慢浮现。', detail: '让好奇心，有一个清晰的起点。', word: 'WONDER' },
+  { id: 'evidence', index: '02', support: 'EVIDENCE / TRACE', title: '追溯证据', headline: ['散落的线索，', '连成新的理解。'], description: '把论文、代码、笔记与实验放在一起。关键结论有据可查，每一次理解都有来处。', detail: '从看见信息，到看见关系。', word: 'CONNECT' },
+  { id: 'control', index: '03', support: 'EXECUTION / GATE', title: '受控执行', headline: ['大胆探索，', '从容掌控。'], description: '先形成计划，再由你决定开始。重要动作停下来确认，让研究的节奏始终在你手中。', detail: '向前的每一步，都心中有数。', word: 'INTENTION' },
+  { id: 'version', index: '04', support: 'REPORT / VERSION', title: '版本化结论', headline: ['让今天的理解，', '成为明天的起点。'], description: '保留证据、限制和每一版结论。新的发现不断生长，走过的研究路径依然清晰。', detail: '研究会前进，依据不消失。', word: 'EVOLVE' },
 ] as const
 
-export function WelcomeChapters({
-  activeChapter,
-  containerRef,
-}: WelcomeChaptersProps) {
-  return (
-    <>
-      <div ref={containerRef} className="mo-welcome-chapters">
-        {chapters.map((chapter, index) => {
-          const active = activeChapter === index
-          return (
-            <section
-              key={chapter.id}
-              className="mo-welcome-chapter"
-              data-welcome-chapter={chapter.id}
-              data-active={active ? 'true' : 'false'}
-              aria-current={active ? 'step' : undefined}
-              aria-labelledby={`welcome-${chapter.id}-title`}
-            >
-              <div className="mo-welcome-chapter-copy">
-                <div className="mo-welcome-chapter-marker" aria-hidden="true">
-                  {chapter.index}
-                </div>
-                <p className="mo-welcome-chapter-support hidden sm:block">
-                  {chapter.support}
-                </p>
-                <h2 id={`welcome-${chapter.id}-title`}>{chapter.title}</h2>
-                <p className="mo-welcome-chapter-description">
-                  {chapter.description}
-                </p>
-              </div>
-              <div className="mo-welcome-chapter-axis" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </div>
-            </section>
-          )
-        })}
-      </div>
+function Chapter({ chapter, index, active }: { chapter: typeof chapters[number]; index: number; active: boolean }) {
+  const ref = useRef<HTMLElement>(null)
+  const visible = useInView(ref, { amount: .3 })
+  return <section ref={ref} className={`film-chapter film-chapter-${chapter.id}`} data-welcome-chapter={chapter.id} data-visible={visible} data-active={active} aria-current={active ? 'step' : undefined} aria-labelledby={`welcome-${chapter.id}-title`}>
+    <div className="film-chapter-watermark" aria-hidden="true">{chapter.word}</div>
+    <div className="film-chapter-copy">
+      <div className="film-chapter-kicker"><span>{chapter.index}</span><h2 id={`welcome-${chapter.id}-title`}>{chapter.title}</h2></div>
+      <p className="film-chapter-headline"><span>{chapter.headline[0]}</span><span>{chapter.headline[1]}</span></p>
+      <p className="film-chapter-description">{chapter.description}</p>
+      <p className="film-chapter-detail"><i />{chapter.detail}</p>
+    </div>
+    <div className="film-chapter-visual" aria-hidden="true"><WelcomeFilmArt chapter={index} /></div>
+    <footer className="film-chapter-footer"><p className="hidden sm:block">{chapter.support}</p><span>{chapter.index} / 04</span><div aria-hidden="true">{chapters.map(c => <i key={c.id} data-current={c.id === chapter.id} />)}</div></footer>
+  </section>
+}
 
-      <WelcomeClosing />
-    </>
-  )
+export function WelcomeChapters({ activeChapter, containerRef }: WelcomeChaptersProps) {
+  return <><div ref={containerRef} className="film-chapters">{chapters.map((chapter, index) => <Chapter key={chapter.id} chapter={chapter} index={index} active={activeChapter === index} />)}</div><WelcomeClosing /></>
 }

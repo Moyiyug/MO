@@ -9,6 +9,11 @@ import {
   type WelcomeSceneComponent,
 } from './WelcomeSceneBoundary'
 
+vi.mock('motion/react', async (importOriginal) => ({
+  ...await importOriginal<typeof import('motion/react')>(),
+  useInView: () => true,
+}))
+
 function renderWelcome(Scene: WelcomeSceneComponent) {
   return render(
     <MemoryRouter>
@@ -18,7 +23,7 @@ function renderWelcome(Scene: WelcomeSceneComponent) {
 }
 
 function expectDomNarrative() {
-  expect(screen.getByRole('heading', { level: 1, name: 'MO' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 1, name: /把好奇，\s*变成发现。/ })).toBeInTheDocument()
   expect(screen.getByRole('link', { name: '开始 Agent 对话' })).toHaveAttribute(
     'href',
     '/agent/new',
@@ -115,13 +120,17 @@ describe('WelcomeSceneBoundary', () => {
     ).toHaveLength(1)
   })
 
-  it('renders the grain canvas and no raster artwork', () => {
+  it('keeps the fallback stage lightweight and page artwork decorative', () => {
     const PendingScene = lazy(
       () => new Promise<{ default: ComponentType }>(() => undefined),
     )
     const { container } = renderWelcome(PendingScene)
     const stage = screen.getByTestId('welcome-artwork-stage')
     expect(stage).toHaveClass('mo-grain')
-    expect(container.querySelectorAll('img')).toHaveLength(0)
+    expect(stage.querySelectorAll('img')).toHaveLength(0)
+    for (const image of container.querySelectorAll('img')) {
+      expect(image).toHaveAttribute('alt', '')
+      expect(image.closest('[aria-hidden="true"]')).not.toBeNull()
+    }
   })
 })

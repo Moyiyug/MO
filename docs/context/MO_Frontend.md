@@ -59,7 +59,7 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 
 ## 2. 视觉规范：Material 3 + NotebookLM
 
-- **范围**：除 `/welcome` 外全站统一。欢迎页保留自己的美术方向（Three/R3F，route-split，工作台不加载 Three）。
+- **范围**：除 `/welcome` 外全站统一。欢迎页保留自己的美术方向，按路由分包；当前默认使用原创位图、SVG、CSS和已有motion，不挂载旧蓝图背景或Three/R3F。旧场景边界仍供显式场景注入使用，工作台不加载欢迎页美术。
 - **令牌**：`src/styles/m3.css` 最后导入，`:root` 定义 `--m3-*` 色调令牌（seed/primary 钴蓝 `#2F4FD0`，surface 容器层级、outline、`warn/ok/error/info` 反馈面）、圆角 `--m3-r-*`、动效时长 `--m3-t*`。`src/index.css` 的 `@theme inline` 把它们暴露为 Tailwind 工具类，如 `text-m3-on-surface`、`bg-m3-warn-surface`、`border-m3-outline-variant`。
 - **旧令牌桥**：`m3.css` 末尾的 “Legacy bridge” 把仍在使用的 `--mo-*` / `--ui-*` 变量和旧组件类映射到 M3 值。新代码直接用 `--m3-*` / `m3-*`，不要新增旧令牌；改旧组件时顺手迁到 M3。
 - **组件**：按钮、分段按钮、菜单、对话框、加载器、骨架屏在 `components/ui/`。`menu.tsx` 的弹出层 portal 到 `document.body`，不会被滚动容器裁切；新的浮层（菜单、tooltip）同样用 portal。
@@ -252,3 +252,13 @@ S3 学习：引导学习显示当前目标、步骤、反馈和合法下一步�
 欢迎页结尾动效补充：拆分展示组件 `WelcomeClosing`，复用已有 motion 依赖；加入进入视口时的分层展开、雕塑悬浮、双轨光点、淡色流光、鼠标弹簧视差、标题强调与按钮扫光。底部以提问/求证/推进组成静态流程装饰。通过可见性观察暂停离屏持续动画，系统减少动态效果时保留静态完整画面。文字与按钮不随鼠标位移，原有入口路径保持不变，无新增依赖、后端或业务状态修改。
 
 验证：Windows桌面四种尺寸布局检查通过；`output/welcome-motion-check.json`记录鼠标视差、离屏暂停、减少动态效果与真实入口点击通过；`npx.cmd --no-install vitest run src/features/welcome/WelcomeChapters.test.tsx --maxWorkers=2`两项通过，`npm.cmd run build`通过（既有分包提示保留）。组件测试初次因JSDOM缺少IntersectionObserver失败，已只在该测试中模拟可见性，真实观察器另由浏览器检查覆盖。未做手机窄屏或后端验收。
+
+### 欢迎页整页艺术化（2026-11-14）
+
+按用户最新范围只改欢迎页本身，不制作宣传片、不增加播放/录制/沉浸模式。首屏改为品牌页眉、大字号双行标题与原创纸雕；四个章节使用浅紫问题纸页、薄荷证据网络、整屏钴蓝计划卡、叠层版本书页，交替构图并以大幅轮廓字、细标注及章节刻度串联。结尾沿用动态圆环。正文简化为用户可读的介绍；概念图明确标注示意，不伪造真实任务或验收结果。原笔记本/任务入口及章节锚点保留，R-001/R-003/R-004不受影响。
+
+组件分工：`WelcomeView`负责首屏，`WelcomeChapters`负责章节文案和可见性，`WelcomeFilmArt`提供展示图形，`welcome-film.css`只作用于欢迎页。虽然内部命名含film，但没有播放或录制功能。进入视口时文字/图形分层显现，背景轨道、证据连线和纸页轻微运动；离屏暂停持续CSS动画，系统减少动态效果时静态显示。没有新增依赖。
+
+设计参考：鹰角[《终末地》官方宣传视觉](https://endfield.hypergryph.com/)的非对称构图与精细标注；[Pentagram Re-Source](https://www.pentagram.com/work/re-source)的字体尺度；[BUCK / IBM Design Language](https://buck.co/work/ibm-design-language)的图形秩序与动效节奏；[PORTO ROCHA / Gemini](https://portorocha.com/Gemini)的产品表达。仅参考设计原则，未复制角色、标志或素材。新图 `apps/web/src/assets/welcome/film-gateway.png`由内置图像工具生成（约1.34MB），提示词主题为象牙白连续折纸拱门、悬浮钴蓝球、薄荷玻璃片与浅紫轨道，三分之四视角、透明背景、无文字；其余复用项目原有原创素材。
+
+验证：`npx.cmd --no-install vitest run src/features/welcome/WelcomeChapters.test.tsx src/features/welcome/WelcomeSceneBoundary.test.tsx --maxWorkers=2`，8项通过；`npm.cmd run build`通过，保留既有分包大小提示。浏览器在1920×1080、1440×900、1280×680、1024×650逐屏检查6个画面，共24个布局，另验证章节锚点、减少动态效果及笔记本入口跳转；记录 `output/welcome-editorial-check.json`，截图 `output/welcome-editorial-<width>-<0..5>.png`。原“整页无位图”断言已按新的原创美术设计改为“兜底场景无位图，装饰图片不进入无障碍内容”。未做手机窄屏、后端或真实模型测试。

@@ -1,0 +1,14 @@
+import { BookOpen, Braces, Check, FileText, GitBranch, LockKeyhole, ArrowUpRight } from 'lucide-react'
+import questionArt from '@/assets/art/proposal-orbit.png'
+
+export function WelcomeFilmArt({ chapter }: { chapter: number }) {
+  if (chapter === 0) return <div className="film-question-art"><div className="film-question-ring" /><img src={questionArt} alt="" loading="lazy" /><span className="film-float-note film-question-one">如果，换一个角度？</span><span className="film-float-note film-question-two"><i />让问题逐渐清晰</span><span className="film-question-mark">?</span></div>
+  if (chapter === 1) return <div className="film-evidence-art">
+    <svg className="film-evidence-lines" viewBox="0 0 600 500" fill="none"><path d="M100 90C100 250 300 130 300 250M500 100C500 220 300 130 300 250M110 400C110 260 300 360 300 250M490 400C490 290 300 370 300 250" /><circle cx="300" cy="250" r="146" /></svg>
+    <div className="film-source-node film-source-one"><FileText /><span>论文</span><small>问题的来处</small></div><div className="film-source-node film-source-two"><Braces /><span>代码</span><small>机制的实现</small></div><div className="film-source-node film-source-three"><BookOpen /><span>笔记</span><small>理解的积累</small></div><div className="film-source-node film-source-four"><GitBranch /><span>实验</span><small>可追溯的记录</small></div>
+    <div className="film-evidence-center"><span>连接，才有</span><strong>洞见</strong><i /></div>
+    <span className="film-demo-label">来源关系 · 概念演示</span>
+  </div>
+  if (chapter === 2) return <div className="film-plan-art"><div className="film-plan-shadow" /><div className="film-plan-sheet"><div className="film-sheet-top"><span>RESEARCH PLAN</span><LockKeyhole size={17} /></div><h3>让每一步，<br />都有方向。</h3><div className="film-plan-row"><span>01</span><div><strong>明确研究目标</strong><small>先定义问题与边界</small></div><Check size={18} /></div><div className="film-plan-row"><span>02</span><div><strong>形成可检查的计划</strong><small>范围、资源与验收标准</small></div><Check size={18} /></div><div className="film-plan-row film-plan-gate"><LockKeyhole size={18} /><div><strong>由你决定下一步</strong><small>批准后，再开始执行</small></div><ArrowUpRight size={18} /></div><p>流程示意 / 不执行真实任务</p></div><span className="film-float-note film-plan-note">探索自由，行动有界。</span></div>
+  return <div className="film-report-art"><div className="film-report-back film-report-back-two" /><div className="film-report-back" /><div className="film-report-sheet"><div className="film-sheet-top"><span>RESEARCH / EVOLUTION</span><FileText size={18} /></div><span className="film-report-index">Aa</span><h3>结论不是终点。<br />而是下一次发现的起点。</h3><div className="film-report-rule" /><p>保留依据，呈现限制，<br />让新的理解持续生长。</p><div className="film-version-trail"><span>V.01</span><i /><span>V.02</span><i /><strong>V.03 ↗</strong></div><small>版本演进 · 概念演示</small></div><span className="film-report-star">✦</span></div>
+}

@@ -1,80 +1,36 @@
 import { useRef } from 'react'
-import { ArrowDown } from 'lucide-react'
+import { ArrowDown, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
-
+import { motion, useInView } from 'motion/react'
 import { routePaths } from '@/app/routePaths'
 import { MoLockup } from '@/components/brand/MoLogo'
 import { useMotionSafe } from '@/components/common/visual/useMotionSafe'
-
+import heroArt from '@/assets/welcome/film-gateway.png'
 import { WelcomeChapters } from './WelcomeChapters'
-import {
-  WelcomeSceneBoundary,
-  type WelcomeSceneComponent,
-} from './WelcomeSceneBoundary'
+import { WelcomeSceneBoundary, type WelcomeSceneComponent } from './WelcomeSceneBoundary'
 import { useWelcomeProgress } from './useWelcomeProgress'
+import './welcome-film.css'
 
-interface WelcomeViewProps {
-  Scene?: WelcomeSceneComponent
-}
-
-export function WelcomeView({ Scene }: WelcomeViewProps) {
-  const chapterContainerRef = useRef<HTMLDivElement>(null)
+export function WelcomeView({ Scene }: { Scene?: WelcomeSceneComponent }) {
+  const hero = useRef<HTMLElement>(null)
+  const chapters = useRef<HTMLDivElement>(null)
+  const visible = useInView(hero, { amount: .25 })
   const { prefersReducedMotion } = useMotionSafe()
-  const reducedMotion = prefersReducedMotion === true
-  const { activeChapter, progress } = useWelcomeProgress(
-    chapterContainerRef,
-    reducedMotion,
-  )
-
-  return (
-    <div className="mo-welcome relative isolate min-h-full overflow-x-clip text-slate-950">
-      <WelcomeSceneBoundary
-        Scene={Scene}
-        activeChapter={activeChapter}
-        chapterProgress={progress}
-        staticOnly={reducedMotion}
-      />
-
-      <div className="relative z-10 mx-auto w-full max-w-[1600px]">
-        <section
-          className="mo-welcome-hero"
-          aria-labelledby="welcome-title"
-        >
-          <p className="mo-welcome-coordinate">
-            你的研究，从这里开始
-          </p>
-          <h1 id="welcome-title"><MoLockup className="mo-welcome-lockup" title="MO" /></h1>
-          <p className="mo-welcome-lead">
-            读懂代码，整理来源，把一个问题推进成有依据的研究结果。
-          </p>
-          <div className="mo-welcome-actions">
-            <Link
-              className="mo-welcome-action-primary"
-              to={routePaths.agent.new()}
-            >
-              开始 Agent 对话
-            </Link>
-            <Link
-              className="mo-welcome-action-secondary"
-              to={routePaths.tasks.new()}
-            >
-              新建研究任务
-            </Link>
-          </div>
-          <a
-            className="mo-welcome-next"
-            href="#welcome-problem-title"
-            aria-label="下一章：定义问题"
-          >
-            <span aria-hidden="true">01 / 定义问题</span>
-            <ArrowDown aria-hidden="true" size={16} strokeWidth={1.75} />
-          </a>
-        </section>
-        <WelcomeChapters
-          activeChapter={activeChapter}
-          containerRef={chapterContainerRef}
-        />
+  const { activeChapter, progress } = useWelcomeProgress(chapters, !!prefersReducedMotion)
+  return <div className="mo-welcome welcome-cinema">
+    {Scene && <WelcomeSceneBoundary Scene={Scene} activeChapter={activeChapter} chapterProgress={progress} staticOnly={!!prefersReducedMotion} />}
+    <section ref={hero} className="film-hero" data-visible={visible} aria-labelledby="welcome-title">
+      <header className="film-masthead"><MoLockup title="MO" /><span>THE ART OF RESEARCH</span><span>好奇 / 有据 / 向前</span></header>
+      <div className="film-hero-lines" aria-hidden="true"><i /><i /><i /></div>
+      <div className="film-hero-copy">
+        <p className="film-eyebrow"><span />你的研究，从这里开始</p>
+        <h1 id="welcome-title"><span className="film-title-line">把好奇，</span><span className="film-title-line film-title-accent">变成发现。</span></h1>
+        <p className="film-hero-description">读懂代码，连接证据。<br />让一个问题，走向有依据的研究结果。</p>
+        <div className="film-actions"><Link className="film-primary" to={routePaths.agent.new()}>开始 Agent 对话<ArrowUpRight size={18} aria-hidden="true" /></Link><Link className="film-secondary" to={routePaths.tasks.new()}>新建研究任务</Link></div>
       </div>
-    </div>
-  )
+      <div className="film-hero-art" aria-hidden="true"><div className="film-art-disc" /><div className="film-art-orbit" /><motion.img src={heroArt} alt="" width="1024" height="1024" fetchPriority="high" initial={false} animate={visible && !prefersReducedMotion ? { y: [0, -14, 0], rotate: [-2, 1, -2] } : { y: 0, rotate: 0 }} transition={{ duration: 10, repeat: Infinity, ease: 'easeInOut' }} /><span className="film-art-label"><i />A NEW PERSPECTIVE</span></div>
+      <footer className="film-hero-footer"><a href="#welcome-problem-title" aria-label="下一章：定义问题"><ArrowDown size={16} />向下探索</a><span>从灵感到依据，从理解到行动</span><span>MO — RESEARCH, REIMAGINED.</span></footer>
+    </section>
+    <WelcomeChapters activeChapter={activeChapter} containerRef={chapters} />
+  </div>
 }
