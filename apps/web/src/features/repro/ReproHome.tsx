@@ -1,7 +1,7 @@
-import { History, Plus } from 'lucide-react'
+import { History, Plus, Blocks } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
-import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
+import { StudioPageHeader } from '@/components/common/StudioPageHeader'
 import { routePaths } from '@/app/routePaths'
 
 import { ReproHistory } from './ReproHistory'
@@ -13,9 +13,8 @@ export function ReproHome() {
   const position = useReproHistoryPosition()
   const history = hash !== '#repro-url' && new URLSearchParams(search).get('view') === 'history'
   return (
-    <div className="repro-page" data-testid="repro-home">
-      <WorkspaceHeader title="复现工作台" />
-      <p className="repro-home-description">确认来源与目标，再生成待审阅计划。</p>
+    <div className="repro-page m3-studio-repro" data-testid="repro-home">
+      <StudioPageHeader title="复现工作台" eyebrow="从代码到证据" description="确认来源与目标，让每一次尝试都有迹可循。" emblem={<Blocks />} />
       <nav aria-label="复现工作台视图" className="repro-home-nav" data-view={history ? 'history' : 'new'}>
         <span className="repro-home-nav-indicator" aria-hidden="true" />
         <Link to={routePaths.repro.list()} aria-current={history ? undefined : 'page'}

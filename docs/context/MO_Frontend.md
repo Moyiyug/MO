@@ -204,3 +204,11 @@ S3 学习：引导学习显示当前目标、步骤、反馈和合法下一步�
 采用已确认的C版薄荷绿/浅紫配色与宽松布局：桌面主区上限960px，两行标题与透明纸张雕塑主视觉形成左右构图；窄屏缩小装饰并保持文字可读。白色书写区与浅紫操作区分层，快速探索/深入讨论使用带图标的选择卡，主操作右对齐；下方历史卡片采用浅紫、薄荷、暖白底色和清晰的标题/阶段/更新时间层级；参考笔记页使用彩色向白色渐变、内缘高光与柔和投影，悬停时轻微抬升，增强纸卡层次。示例使用简短标签，点击仍填入完整问题，不自动提交。美术素材随前端本地打包，不参与交互；样式使用m3-studio令牌。沿用原创建、历史、输入保留和中文输入法处理逻辑，不扩大其他页面范围。
 
 验证：`npx.cmd --no-install vitest run src/features/proposal/ProposalListView.test.tsx --maxWorkers=2`（12项通过）、`npm.cmd run build`（通过，保留已有分包大小提示）；离线浏览器`proposal-palette`与`proposal-entry`两项通过，检查1440px桌面和390px窄屏，未出现页面异常。截图与记录位于`output/playwright/frontend-s4-s5/proposal-editorial-v2/`。真实手机软键盘和原生中文输入法仍由用户手动验收，本次未运行后端或真实模型测试。
+
+### 主要入口页的美术统一（2026-11-14）
+
+延续已确认的薄荷绿、浅紫和暖白纸卡方向，覆盖笔记本首页、研究任务列表、复现准备/历史入口、设置分区。新增仅用于入口页的`StudioPageHeader`和`studio-pages.css`：笔记本使用本地生成的书本插画，并提供明确的新建入口；研究任务和复现使用轻量叠层图标；卡片采用彩色向白色的渐变、内缘高光和柔和投影。设置收紧导航与正文的距离，服务卡片保持独立高度，展开表单不拉长相邻卡片。窄屏缩小美术区，保持表单与标题可读；正文阅读与会话工作区不增加大幅装饰。
+
+这是现有笔记本入口、F-001任务入口、F-013历史列表及复现/设置页面的视觉改进，不增加后端能力，也不改变R-001至R-004的流程。参考：[NotebookLM设计案例](https://jasonspielman.com/notebooklm)的来源/工作区组织，以及[Linear界面更新](https://linear.app/now/behind-the-latest-design-refresh)的主次层级。新增插画为本项目生成，未使用参考产品的美术资源。
+
+验证：`npx.cmd --no-install vitest run src/features/notebook/NotebookListView.test.tsx src/features/repro/ReproHome.test.tsx src/features/settings/SettingsView.test.tsx --maxWorkers=2`，3个文件26项通过；`npm.cmd run build`通过，仍有既有分包大小提示。离线浏览器`studio-pages-gallery`覆盖四页1440px/390px截图和横向溢出检查；`s4-home-cards-motion`、`s5-task-reading`、`s45-visual-smoke`均通过，未发现页面运行异常。最终预览位于`output/playwright/frontend-s4-s5/studio-pages-final/`，操作检查位于`studio-pages-v1/`。未运行后端、真实模型或真实手机输入法验收。

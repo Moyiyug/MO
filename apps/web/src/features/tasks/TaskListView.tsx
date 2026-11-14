@@ -1,12 +1,12 @@
 import { Fragment, useMemo, useState } from 'react'
-import { MoreVertical, Plus, Trash2 } from 'lucide-react'
+import { MoreVertical, Plus, Trash2, FlaskConical } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { routePaths } from '@/app/routePaths'
 import { useDeleteAllTasks, useDeleteTask, useRerunTask, useTasks } from '@/api/tasks'
 import { QueryState } from '@/components/common/QueryState'
-import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
+import { StudioPageHeader } from '@/components/common/StudioPageHeader'
 import { Button } from '@/components/ui/button'
 import { Menu } from '@/components/ui/menu'
 import {
@@ -96,7 +96,7 @@ export function TaskListView() {
   }, [all])
   return (
     <div className="m3-page mo-tasks-page m3-fixed-task-index min-w-0">
-      <WorkspaceHeader title="研究任务" className="m3-fixed-task-page-heading" actions={
+      <StudioPageHeader title="研究任务" eyebrow="让探索有序发生" description="从研究计划到最终报告，专注当前最重要的一步。" emblem={<FlaskConical />} actions={
         <div className="m3-fixed-task-actions">
           <Link to={routePaths.tasks.new()} className="m3-btn m3-btn--filled">
             <Plus aria-hidden />

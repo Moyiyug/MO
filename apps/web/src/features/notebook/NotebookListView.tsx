@@ -1,4 +1,4 @@
-import { ChevronDown, FolderGit2, LayoutGrid, List, MoreVertical, Pencil, ScrollText, Search, Trash2 } from 'lucide-react'
+import { ChevronDown, Plus, FolderGit2, LayoutGrid, List, MoreVertical, Pencil, ScrollText, Search, Trash2 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -9,7 +9,8 @@ import { notebookKeys, useNotebooks, useRenameNotebook, useTaskOptions } from '@
 import { routePaths } from '@/app/routePaths'
 import { ActionFeedback } from '@/components/common/ActionFeedback'
 import { QueryState } from '@/components/common/QueryState'
-import { WorkspaceHeader } from '@/components/common/WorkspaceHeader'
+import { StudioPageHeader } from '@/components/common/StudioPageHeader'
+import libraryArt from '@/assets/art/library-book.png'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -63,7 +64,8 @@ export function NotebookListView() {
 
   return (
     <div className="mo-nb-list-page m3-notebook-list">
-      <WorkspaceHeader title="笔记本" />
+      <StudioPageHeader title="笔记本" eyebrow="你的知识收藏室" description="让零散的来源，慢慢长成自己的知识。" artwork={libraryArt}
+        actions={<Link to={routePaths.agent.new()} className="m3-btn m3-btn--filled"><Plus aria-hidden="true" />新建笔记本</Link>} />
       <div className="mo-filterbar">
         <label className="mo-filter-search">
           <Search aria-hidden="true" />
