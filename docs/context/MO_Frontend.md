@@ -33,7 +33,7 @@ React 19 + Vite 8 + TypeScript；React Router 7 对象路由 + 集中 `app/route
 路由（`app/router.tsx`，全部挂在 `GlobalShell` 导航栏下，按路由 lazy 加载）：
 
 ```text
-/                         -> 重定向到 /agent
+/                         -> 重定向到 /welcome（默认打开产品展示页）
 /welcome                  -> 产品展示（唯一不使用 M3 的页面）
 /agent                    -> 笔记本列表（NotebookListView）
 /agent/new                -> 新建笔记本（NotebookCreateView，确认后创建）

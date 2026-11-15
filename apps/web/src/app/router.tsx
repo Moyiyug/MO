@@ -117,7 +117,7 @@ export const appRoutes: RouteObject[] = [
       {
         index: true,
         Component: RoutePendingPage,
-        loader: () => redirect(routePaths.agent.list()),
+        loader: () => redirect(routePaths.welcome()),
       },
       {
         path: 'welcome',

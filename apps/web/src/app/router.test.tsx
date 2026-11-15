@@ -59,7 +59,7 @@ describe('object router redirects', () => {
 
   it.each([
     ['/settings', '/settings/learning'],
-    ['/', '/agent'],
+    ['/', '/welcome'],
     ['/history', '/tasks'],
     ['/tasks/task%2F1/report/full', '/tasks/task%2F1/report'],
     ['/tasks/task%2F1/report/data', '/tasks/task%2F1/artifacts'],
