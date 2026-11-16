@@ -348,6 +348,20 @@ async def test_reviewed_study_has_verified_subprocess_evidence(client, tmp_path,
     assert evidence_line.startswith('MO_RESEARCH_RESULT ')
     assert json.loads(evidence_line.removeprefix('MO_RESEARCH_RESULT '))['spec_hash'] == result['spec_hash']
 
+    brief_response = await client.post(f'/api/proposals/{cid}/brief/refresh')
+    assert brief_response.status_code == 200, brief_response.text
+    brief = brief_response.json()
+    assert len(brief['sections']) == 6
+    assert run['id'] in brief['markdown']
+    assert f"research-run:{run['id']}:{evidence['step_id']}" in brief['evidence_ids']
+    assert result['methods'][0]['label'] in brief['markdown']
+    saved = await client.patch(f'/api/proposals/{cid}/brief', json={
+        'base_version': brief['version'], 'sections': {'next_steps': '下一步增加一个不同条件，检查结论范围。'},
+    })
+    assert saved.status_code == 200, saved.text
+    updated_brief = (await client.post(f'/api/proposals/{cid}/brief/refresh')).json()
+    assert '下一步增加一个不同条件' in updated_brief['markdown']
+
     if case == 'bandit':
         evidence_id = f"research-run:{run['id']}:{evidence['step_id']}"
         claim = f"本次评估的固定窗口平均动态伪遗憾为 {result['methods'][1]['mean']:.2f}。"

@@ -17,11 +17,13 @@ from sqlmodel import Session
 
 from ..models.agent import ConversationCreateRequest
 from ..models.experiment_design import ExperimentDesign
+from ..models.research_brief import BriefPatch, ResearchBrief
 from ..models.research_draft import ResearchPatch, ResearchUndo
 from ..repro.service import ReproError
 from ..repro.sources import SourceError
 from ..services.conversation_service import ConversationService
 from ..services.proposal_service import ProposalError, ProposalService
+from ..services.research_brief import ResearchBriefService
 from ..services.research_experiments import (
     ExperimentBinding, ExperimentCreate, ExperimentEdit, ExperimentPrepare, ResearchExperiments,
 )
@@ -97,6 +99,7 @@ def _err(exc: ProposalError) -> JSONResponse:
         "WRONG_STAGE", "GATE_NOT_MET", "DEPTH_DOWNGRADE", "FRONTIER_OPEN", "LAST_STAGE",
         "EXPERIMENT_DESIGN_BLOCKED", "EXPERIMENT_DESIGN_NEEDS_INFORMATION", "PROPOSAL_ARCHIVED", "PROPOSAL_BUSY",
         "EXPERIMENT_CHANGED", "EXPERIMENT_BLOCKED", "RESEARCH_CONFLICT", "RESEARCH_VERSION_MISMATCH", "RESEARCH_EVALUATION_REUSED",
+        "BRIEF_CONFLICT",
     ) else 422
     return JSONResponse(status_code=code, content={"error": exc.code, "detail": exc.message, "resolution": exc.resolution})
 
@@ -209,6 +212,30 @@ def read_research_guide(cid: str, topic: str, session: Session = Depends(get_ses
     if proposal is None or proposal.state.get("mode") != "discussion" or topic not in GUIDES:
         return _err(ProposalError("NOT_FOUND", "找不到这份内置方法说明。"))
     return GUIDES[topic]
+
+
+@router.get("/{cid}/brief", response_model=ResearchBrief)
+def read_brief(cid: str, session: Session = Depends(get_session)):
+    try:
+        return ResearchBriefService(session).get(cid)
+    except ProposalError as exc:
+        return _err(exc)
+
+
+@router.post("/{cid}/brief/refresh", response_model=ResearchBrief)
+def refresh_brief(cid: str, session: Session = Depends(get_session)):
+    try:
+        return ResearchBriefService(session).refresh(cid)
+    except ProposalError as exc:
+        return _err(exc)
+
+
+@router.patch("/{cid}/brief", response_model=ResearchBrief)
+def edit_brief(cid: str, body: BriefPatch, session: Session = Depends(get_session)):
+    try:
+        return ResearchBriefService(session).patch(cid, body)
+    except ProposalError as exc:
+        return _err(exc)
 
 
 @router.get("/{cid}/experiments")

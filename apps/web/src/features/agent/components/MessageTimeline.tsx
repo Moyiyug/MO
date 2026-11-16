@@ -265,6 +265,7 @@ function ProcessBlock({
   const persisted = item.steps.flatMap((step) => step.kind === 'tools' ? step.messages.map((message) => toolModel(message, toolCardsById)) : [])
   const live = item.live ? liveToolCards : []
   const models = [...persisted, ...live]
+  const reproIds = [...new Set(models.flatMap((model) => model.reproRunId ? [model.reproRunId] : []))]
   const attention = models.some((model) => model.status === 'failed' || model.status === 'waiting_user')
   const creatingTask = models.some((model) => model.toolName === 'task_manage.create_task')
   const choices = creatingTask ? [] : models.flatMap((model) => model.choices ?? [])
@@ -301,6 +302,11 @@ function ProcessBlock({
         </div>
       ) : null}
       {choices.length > 1 ? <TaskChoices choices={choices} onChoose={onChooseTask} /> : null}
+      {!open && reproIds.map((id) => (
+        <Link key={id} to={`/repro/${encodeURIComponent(id)}`} className="mo-chip-link">
+          打开复现工作台
+        </Link>
+      ))}
     </div>
   )
 }

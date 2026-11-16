@@ -119,6 +119,9 @@ export function ToolCallCard({ model }: ToolCallCardProps) {
           ) : null}
         </div>
       </details>
+      {model.reproRunId ? <Link to={`/repro/${encodeURIComponent(model.reproRunId)}`} className="m3-btn m3-btn--text">
+        打开复现工作台 <ExternalLink aria-hidden="true" className="size-3" />
+      </Link> : null}
     </article>
   )
 }

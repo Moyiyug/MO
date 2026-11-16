@@ -161,6 +161,7 @@ class AgentToolCallPresentation(BaseModel):
     summary: str
     next_action: str | None = None
     choices: list["AgentToolChoicePresentation"] = Field(default_factory=list)
+    repro_run_id: str | None = None
 
 
 class AgentToolChoicePresentation(BaseModel):

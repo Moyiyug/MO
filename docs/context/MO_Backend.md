@@ -272,7 +272,11 @@ M14 research artifact/report API 已在上表固化为 typed routes；不得复�
 - 结果卡发起的只读讨论在消息首行标明「本轮只讨论已有结果。」并在第二行指定一到两次运行。模型读取选中运行的已核对汇总。在图上明确选点时，第三行指定横轴位置，服务端只提供该点按方法标明的读数。当前轮禁用工具调用和自动记录学习记忆，保留原模型工具列表以维持前缀。普通讨论按用户意图继续使用现有提案和审批流程。
 - `0023_research_experiments` 新增 `research_experiments` 保存提案版本，执行绑定现有 Repro 计划及审批，结果来自经协议和日志哈希核对的测量。受控执行的支持范围见 [本地复现实验](MO_Repro.md)。
 
+- 开题两种模式均组合 `reproduction-workbench@1`。`repro.prepare/list_runs/inspect/start/recover` 经 facade 调用 `ProposalReproService`，归属从可信对话上下文注入，模型不得传 `notebook_id`。准备使用持久调用 ID 去重；开始/恢复绑定 `plan_version` 与 `plan_hash`。三项写操作先出 Agent 审批卡，计划批准仍使用原 Repro 接口。工具展示投影增加可空 `repro_run_id`，只从成功的 `repro.*` 结果中提取合法运行 ID。`repro-run:` 证据在生成回答时重新核查日志，详见 [MO_Repro](MO_Repro.md)。
+
 ## 5. 数据与状态
+
+2026-11-16：`GET /api/proposals/{cid}/brief` 读取研究简报；`POST /brief/refresh` 从已有摘要、资料、用户笔记及可核查运行整理六节，不调用模型、不执行实验；`PATCH /brief` 提交 `{base_version, sections}`，节内容为 null 时恢复自动内容。`ResearchBriefService` 复用开题 JSON 的 `brief` 与追加事件保存版本，原开题写入保留该字段。刷新保留人工编辑，读取时重新核对已关联的运行证据，失效则提示并撤下自动实测结论。结果含 Markdown 导出文本，暂无 PDF 导出。
 
 主业务 SQLite 表：
 

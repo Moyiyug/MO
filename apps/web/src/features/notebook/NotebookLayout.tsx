@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, BookOpen, ChevronDown, CornerDownRight, FlaskConical, FolderGit2, GraduationCap, Layers, Lightbulb, MessagesSquare, MoreVertical, Plus, RefreshCw, Settings2, Telescope } from 'lucide-react'
+import { ArrowDown, ArrowLeft, BookOpen, ChevronDown, CornerDownRight, FileText, FlaskConical, FolderGit2, GraduationCap, Layers, Lightbulb, MessagesSquare, MoreVertical, Plus, RefreshCw, Settings2, Telescope } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
@@ -58,6 +58,7 @@ import { ProposalStageRail } from '@/features/proposal/ProposalStageRail'
 import { ProposalEmptyState } from '@/features/proposal/ProposalEmptyState'
 import { ResearchDialogs, ResearchGuideDialog, ResearchWelcome } from '@/features/proposal/ResearchDiscussion'
 import { ResearchLearningPanel } from '@/features/proposal/ResearchLearningPanel'
+import { ResearchBriefPanel } from '@/features/proposal/ResearchBriefPanel'
 import { ResearchExperimentIndex, ResearchOverview } from '@/features/proposal/ResearchOverview'
 import { ResearchStudyCard } from '@/features/proposal/ResearchStudyCard'
 import type { ProposalStage } from '@/types/proposal'
@@ -129,6 +130,7 @@ function NotebookWorkspace({
   onCompact,
 }: NotebookLayoutProps) {
   const { state: entryState } = useLocation()
+  const navigate = useNavigate()
   const [entrySample] = useState(() => (entryState as ResearchEntryState | null)?.researchSample)
   const [researchBookmark] = useState(() => useAgentUiStore.getState().researchWorkspace[conversationId])
   const sources = useNotebookSources(conversationId)
@@ -243,6 +245,8 @@ function NotebookWorkspace({
   const [openNoteId, setOpenNoteId] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
   const isProposal = destination === 'proposal'
+  const [briefOpen, setBriefOpen] = useState(false)
+  const briefTrigger = useRef<HTMLButtonElement>(null)
   const proposal = useProposal(conversationId, isProposal, isProposal && activeTurn)
   const discussion = isProposal && proposal.data?.mode === 'discussion'
   const [seenDiscussion, setSeenDiscussion] = useState(discussion)
@@ -347,6 +351,10 @@ function NotebookWorkspace({
     [taskOptions.data],
   )
   const sourceList = useMemo(() => sources.data ?? [], [sources.data])
+  const briefMaterialsRevision = useMemo(() => [
+    sourceList.map(({ id, updated_at, status, enabled, title }) => [id, updated_at, status, enabled, title]),
+    notes.data?.filter(note => note.origin === 'manual').map(({ id, updated_at }) => [id, updated_at]),
+  ], [sourceList, notes.data])
   const enabled = sourceList.filter((source) => source.enabled)
   const generation = useStudioGeneration(
     conversationId, notes.data ?? [], enabled.length, archived || runBlocked,
@@ -444,6 +452,11 @@ function NotebookWorkspace({
   const researchDraft = proposal.data?.research
   const researchTitle = researchDraft?.fields.question.value || proposal.data?.seed || title
   const experimentRows = experiments.data?.experiments ?? []
+  const experimentBriefRevision = experimentRows.map(experiment => [
+    experiment.id, experiment.revision, experiment.status,
+    ...experiment.versions.flatMap(version => version.runs.map(run =>
+      [run.id, run.status, run.evidence_missing, run.result?.evidence.sha256].join(':'))),
+  ].join(':')).join('|')
   const comparableRuns = experimentRows.flatMap(item => item.versions.flatMap(version => version.runs.filter(run => run.result))).length
   const missingEntrySample = entrySample && !entrySample.experimentId && experiments.data && !experimentRows.some(experiment =>
     experiment.versions[0].spec.domain === entrySample.domain)
@@ -508,6 +521,11 @@ function NotebookWorkspace({
     onAsk={archived ? undefined : askFromResearch}
     onCompare={comparableRuns >= 2 ? run => openResearchDialog('compare', run) : undefined} />
   function openDiscussionEvidence(evidenceId: string) {
+    const repro = /^repro-run:([0-9a-f]{12}):[0-9a-f]{12}$/.exec(evidenceId)
+    if (repro) {
+      void navigate(`/repro/${repro[1]}`)
+      return
+    }
     if (discussion && evidenceId.startsWith('research-guide:')) {
       setGuideTopic(evidenceId.slice('research-guide:'.length))
       return
@@ -606,12 +624,22 @@ function NotebookWorkspace({
           streamConnection={streamConnection}
           archived={archived}
           isProposal={isProposal}
+          briefAction={isProposal ? <button ref={briefTrigger} type="button" className="m3-btn m3-btn--tonal"
+            aria-haspopup="dialog" onClick={() => setBriefOpen(true)}>
+            <FileText size={16} aria-hidden="true" /> 研究简报
+          </button> : undefined}
           researchActions={discussion ? <div className="ir-top-actions">
             <button type="button" className="m3-btn m3-btn--text" onClick={() => showSideFromMain('left')}><BookOpen size={16} /> 资料 <span>{sourceList.length}</span></button>
             <button type="button" className="m3-btn m3-btn--text" onClick={() => openResearch('experiments')}><FlaskConical size={16} /> 实验 <span>{experimentRows.length}</span></button>
           </div> : null}
         />
       </HeaderPortal>
+      {isProposal ? <ResearchBriefPanel key={conversationId} cid={conversationId} archived={archived} open={briefOpen}
+        trigger={briefTrigger} onClose={() => setBriefOpen(false)}
+        revision={JSON.stringify([
+          activeTurn, proposalSeq, completedReplyId, proposalStage, proposal.data?.contract.version,
+          researchDraft?.version, experimentBriefRevision, briefMaterialsRevision,
+        ])} /> : null}
       {isProposal && !discussion && proposal.data ? <ProposalCurrentStage view={proposal.data} visiblePanels={layout.panels} onOpen={(panel) => {
         setViewingStage(null)
         panelButtons.current[panel]?.focus({ preventScroll: true })
@@ -713,7 +741,7 @@ function NotebookWorkspace({
                     evidenceIds={message.evidence_ids}
                     chunks={chunks}
                     onSourceRef={openRef}
-                    onEvidence={discussion ? openDiscussionEvidence : onEvidence}
+                    onEvidence={isProposal ? openDiscussionEvidence : onEvidence}
                     className="mo-msg-prose"
                     readable={ANSWER_READABLE}
                   />
@@ -902,6 +930,7 @@ function NotebookHeader({
   archived,
   isProposal = false,
   researchActions,
+  briefAction,
 }: {
   notebookId: string
   title: string
@@ -910,6 +939,7 @@ function NotebookHeader({
   archived: boolean
   isProposal?: boolean
   researchActions?: ReactNode
+  briefAction?: ReactNode
 }) {
   const rename = useRenameNotebook()
   const [editing, setEditing] = useState(false)
@@ -958,6 +988,7 @@ function NotebookHeader({
         <>
           {streamConnection === 'reconnecting' ? <span role="status" className="ui-tag"><RefreshCw className="size-3 animate-spin" aria-hidden="true" />正在重新连接…</span> : null}
           {researchActions}
+          {briefAction}
           {archived ? <span className="ui-tag">此笔记本已归档（只读）</span> : null}
         </>
       )}

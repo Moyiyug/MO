@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "apps/api"))
 from mo_api.agents.skills.catalog import build_skill_catalog  # noqa: E402
 
-FLOW = {"proposal-mentor": "proposal", "research-discussion": "proposal", "guided-tutor": "guided", "task-workflow": "report",
+FLOW = {"proposal-mentor": "proposal", "research-discussion": "proposal", "reproduction-workbench": "proposal", "guided-tutor": "guided", "task-workflow": "report",
         "literature-scout": "report", "report-critic": "report", "research-design": "repo",
         "evidence-qa": "qa", "notebook-qa": "qa"}
 REASONING = {"research-design", "report-critic"}

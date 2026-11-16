@@ -59,6 +59,7 @@ async def test_registry_contains_all_initial_domain_actions() -> None:
     registry = build_agent_tool_registry(facade)
 
     assert {tool.qualified_name for tool in registry.all()} == {
+        "repro.prepare@1", "repro.list_runs@1", "repro.inspect@1", "repro.start@1", "repro.recover@1",
         "task_manage.create_task@1",
         "task_manage.get_task@1",
         "task_manage.list_tasks@1",

@@ -111,6 +111,23 @@ Windows 上原目录无法设置隔离所需的低完整性标签时，服务会
 - 同一开题中，已启动的评估会绑定领域、根种子与执行方案。修改方法或协议后，可用探索种子流，或为评估选择新的根种子。准备和领取执行权时都会校验。相同方案的重试仍按既有权限和预算规则处理。
 - 运行结束后按协议验证数值、单位和适用条件，绑定原始 stdout 步骤及哈希。记录可含种子间波动、图表数据和解释限制；证据丢失时停止显示对应实测项。相同评估协议的结果可比较，指标输出协议通过表示观测有效。方法是否改善由观测、波动和范围共同判断。
 
+## 开题对话调用工作台（2026-11-16，IR-03/04/07）
+
+`reproduction-workbench@1` 是可组合能力，工具和规则同时挂入 `research-discussion` 与 `proposal-mentor`，kernel profile 与旧 catalog 一致。LLM 可调用：
+
+| 工具 | 行为 |
+|---|---|
+| `repro.prepare` | 将用户提供的 HTTPS 仓库或本地目录、讨论目标交给现有来源导入与计划服务；只生成待审阅计划。没有明确验收命令时尝试建议 README 最小验证，不能把它视为整个科研问题的验证。 |
+| `repro.list_runs` / `repro.inspect` | 找回当前开题最近 20 条关联记录，读取状态、阻断条件、当前允许操作和可核查结果。 |
+| `repro.start` | 启动已批准的具体计划，绑定版本与哈希；仍通过 Agent 开始审批卡。 |
+| `repro.recover` | 复用原恢复流程，创建新的待审阅计划，不直接重跑。 |
+
+调用链为领域工具 → `AgentDomainServiceFacade` → `ProposalReproService` → 既有 `ReproService`。准备、开始、恢复均为高风险工具，准备审批不等于批准执行。计划审阅、计划批准、额外安装/下载及运行中提问仍在 `/repro/{id}` 完成；这次接入不增加环境兼容范围，也不改变内置实验的单独预算与审批。
+
+归属取自可信 conversation_id，所有读取与操作都校验 `ReproProject.notebook_id`。准备使用会话与持久工具调用 ID 去重，重启后可找回；更换工具调用 ID 的新请求不是同一次重放。网络/计划等待前释放会话事务。结果返回 `repro-run:{run_id}:{step_id}` 引用，回答落库前重新核对当前归属和日志哈希；日志失效时不再将其作为有效证据。准备后的工作台入口会随工具消息持久显示，过程折叠后仍可打开。
+
+验证记录见 [2026-11-16 技能接入验证](../testing/2026-11-16-proposal-repro-skill.md)。
+
 ## 开源参考
 
 本轮核对 [DeepSeek Harness `fcc0ad46`](https://github.com/deepseek-ai/deepseek-harness/tree/fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159) 的 `packages/interaction/user-approval/src/index.ts`、`packages/plan/plan-mode/src/index.ts`、`packages/llm/llm-retry/src/index.ts`：借鉴窄范围授权、持久状态与可取消重试的设计分工。没有引入其运行时或复制源码。MO 保持“批准不执行”的产品契约，并更新现有内置指南，删除过时的固定 Python/CUDA 版本和自动切镜像建议。

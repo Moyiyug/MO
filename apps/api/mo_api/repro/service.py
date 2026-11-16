@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -686,10 +687,15 @@ class ReproService:
                              verification_target: dict | None = None,
                              experiment_design: ExperimentDesign | None = None,
                              approval_mode: ApprovalMode | None = None, propose_minimum: bool = False,
-                             research_study: dict | None = None) -> ReproRun | persistence.HistoricalRun:
+                             research_study: dict | None = None,
+                             creation_key: str | None = None) -> ReproRun | persistence.HistoricalRun:
         root = workspace_root()
         source_store = self.sources()
         project_id, run_id = uuid.uuid4().hex[:12], uuid.uuid4().hex[:12]
+        if creation_key is not None:
+            project_id = run_id = hashlib.sha256(creation_key.encode()).hexdigest()[:12]
+            if existing := persistence.get(run_id):
+                return existing
         if research_study is not None:
             project_id = research_project_id(research_study["experiment_id"], research_study["revision"])
             run_id = project_id
@@ -713,7 +719,7 @@ class ReproService:
         try:
             self._db_create(run)
         except Exception:
-            if research_study and (existing := persistence.get(run_id)):
+            if (research_study or creation_key) and (existing := persistence.get(run_id)):
                 return existing
             raise
         self.runs[run.id] = run

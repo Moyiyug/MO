@@ -62,6 +62,19 @@ function toolCall(): AgentToolCall {
 }
 
 describe('MessageTimeline', () => {
+  it('keeps the reproduction link visible after the tool process folds', () => {
+    render(<MemoryRouter><MessageTimeline messages={[
+      message('question', 1, 'user', '准备复现'),
+      message('tool', 2, 'tool', '{}', { turn_id: 'turn-repro', tool_call_id: 'call-repro', tool_presentation: {
+        tool_call_id: 'call-repro', skill_id: 'research-discussion', skill_version: '1',
+        tool_name: 'repro.prepare', tool_version: '1', status: 'completed', task_id: null,
+        evidence_ids: [], latency_ms: 1, error_code: null, summary: '等待审阅计划', next_action: null,
+        repro_run_id: 'abcdef012345',
+      } }),
+      message('answer', 3, 'assistant', '已准备，请审阅计划。', { turn_id: 'turn-repro' }),
+    ]} /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: '打开复现工作台' })).toHaveAttribute('href', '/repro/abcdef012345')
+  })
   it('uses a centered research thread with compact user and editorial assistant messages', () => {
     render(
       <MemoryRouter>

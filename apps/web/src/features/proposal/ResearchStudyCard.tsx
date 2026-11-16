@@ -9,6 +9,7 @@ import { ActionFeedback } from '@/components/common/ActionFeedback'
 import type { ResearchExperiment, ResearchExperimentsView, ResearchField, StudyRun, StudySpec, StudyVersion } from '@/types/researchWorkspace'
 import { ResearchResult } from './ResearchResult'
 import { ResearchStudyEditor } from './ResearchStudyEditor'
+import { ResearchStudyLearning } from './ResearchStudyLearning'
 import { researchFieldLabels } from './researchLabels'
 
 const labels: Record<string, string> = {
@@ -194,6 +195,7 @@ export function ResearchStudyCard({ cid, experiment, examples, archived, limitRe
     {!editing && !run?.result && version.spec.rationale ? <p className="ir-limitation">
       <strong>参数依据</strong>{' '}{version.spec.rationale}
     </p> : null}
+    {!editing && !run?.result ? <ResearchStudyLearning key={`learning-${version.revision}`} version={version} onAsk={onAsk} disabled={askDisabled || pending} /> : null}
     {blockers.length > 0 ? <div className="ir-inline-alert" role="status"><TriangleAlert size={17} />
       <div><strong>方案还有待处理条件</strong><ul>{blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul></div>
     </div> : null}
@@ -210,11 +212,14 @@ export function ResearchStudyCard({ cid, experiment, examples, archived, limitRe
       <div className="ir-actions"><button ref={confirmFocus} type="button" className="m3-btn m3-btn--filled" onClick={() => change(confirm)}>{confirm === 'approve' ? '确认批准' : '开始此版本'}</button>
         <button type="button" className="m3-btn m3-btn--text" onClick={dismissConfirmation}>取消</button></div>
     </div> : null}
+    {!editing && run?.status === 'awaiting_approval' ? <p className="ir-limitation">
+      批准本方案将固定以上方法、参数和来源。CPU 环境检查最多 {run.preflight_seconds} 秒，实验最多 {run.command_seconds} 秒。批准后由你点击开始。
+    </p> : null}
     {!archived && !editing && !confirm ? <div className="ir-actions ir-card-actions">
       {!run && version.revision === experiment.revision && !blockers.length ? <button type="button" disabled={pending} className="m3-btn m3-btn--filled"
         onClick={() => action.mutate({ type: 'prepare', id: experiment.id, revision: version.revision })}><Code2 size={15} /> 准备执行方案</button> : null}
       {run?.status === 'awaiting_approval' && !run.blockers.length ? <button ref={actionTrigger} type="button" disabled={pending || limitReached} className="m3-btn m3-btn--filled"
-        onClick={() => setConfirm('approve')}><Check size={16} /> 批准方案</button> : null}
+        onClick={() => stale || version.revision !== experiment.revision ? setConfirm('approve') : change('approve')}><Check size={16} /> 批准方案</button> : null}
       {run?.status === 'approved' ? <button ref={actionTrigger} type="button" disabled={pending || limitReached} className="m3-btn m3-btn--filled"
         onClick={() => stale || version.revision !== experiment.revision ? setConfirm('start') : change('start')}><Play size={16} /> 开始实验</button> : null}
       {run?.can_recover && !run.result ? <button type="button" disabled={pending || limitReached} className="m3-btn m3-btn--tonal" onClick={() => change('recover')}>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from functools import lru_cache
 from typing import Any, Protocol
@@ -74,6 +75,15 @@ def _tool_result_presentation(call) -> tuple[str, str | None]:
     next_action = _safe_projection_text(next_action_candidate, fallback=None)
     assert summary is not None
     return summary, next_action
+
+
+def _tool_repro_run(call) -> str | None:
+    if not call.tool_name.startswith('repro.') or call.status.value != 'completed':
+        return None
+    result = call.result_summary if isinstance(call.result_summary, dict) else {}
+    data = result.get('data')
+    run_id = data.get('run_id') if isinstance(data, dict) else None
+    return run_id if isinstance(run_id, str) and re.fullmatch(r'[0-9a-f]{12}', run_id) else None
 
 
 def _model_moved_on(call, repository) -> bool:
@@ -281,6 +291,7 @@ class ConversationService:
                                 summary=summary,
                                 next_action=next_action,
                                 choices=_tool_choices(call, repository),
+                                repro_run_id=_tool_repro_run(call),
                             ),
                         }
                     )

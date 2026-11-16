@@ -103,7 +103,7 @@ _CODE_TOKEN = re.compile(
 )
 
 
-_FORCED_ONLY_SKILLS = frozenset({"guided-tutor", "proposal-mentor", "research-discussion"})
+_FORCED_ONLY_SKILLS = frozenset({"guided-tutor", "proposal-mentor", "research-discussion", "reproduction-workbench"})
 
 # Deterministic routing for intents the LLM router gets wrong. A chapter rewrite asked
 # in plain words went to task-workflow, which cannot regenerate: the model kept calling
@@ -1841,7 +1841,7 @@ class AgentTurnRuntime:
                     resolved.append(str(raw))
             claim.evidence_ids = resolved
             only_sources = bool(resolved) and all(
-                item.startswith(("nbchunk:", "research-run:", GUIDE_PREFIX)) for item in resolved
+                item.startswith(("nbchunk:", "research-run:", "repro-run:", GUIDE_PREFIX)) for item in resolved
             )
             if not claim.task_id and bound and not only_sources:
                 claim.task_id = bound
@@ -1907,6 +1907,19 @@ class AgentTurnRuntime:
                     evidence[evidence_id] = EvidenceDescriptor(
                         id=evidence_id, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type="run_log",
                     )
+        if self.notebook is not None:
+            from ..services.proposal_repro import ProposalReproService
+            from ..repro.service import ReproError
+
+            refs = {ref for claim in reply.claims for ref in claim.evidence_ids if ref.startswith('repro-run:')}
+            run_ids = {ref.split(':')[1] for ref in refs if ref.count(':') == 2}
+            for run_id in run_ids:
+                try:
+                    checked = ProposalReproService(self.notebook.session).inspect(turn.conversation_id, run_id)
+                except ReproError:
+                    continue
+                for ref in refs.intersection(checked['evidence_ids']):
+                    evidence[ref] = EvidenceDescriptor(id=ref, task_id=NOTEBOOK_EVIDENCE_SCOPE, source_type='run_log')
         for claim in reply.claims:
             # The model sometimes sets claims_reproduction_success on a plain code-reading
             # claim ("loss is computed in ComputeLoss"). Without any reproduction wording the
@@ -2569,8 +2582,12 @@ class AgentTurnRuntime:
             "只问一个真正阻碍下一步的条件，允许跳过学习。以这轮研究摘要和实测证据为准。"
             "理解概念、读图、讨论结果和口头探索下一步时，先解答；需要时问一个可跳过的观察或判断问题。"
             "这些请求本身不表示同意修改摘要或创建实验卡。"
+            "用户不熟悉技术参数时先解释比较目的、指标含义和一个关键取舍；用户委托后代拟运行参数并说明依据，不逐项索要种子或重复次数。"
+            "实验前可邀请一句预测，结果后请用户尝试一句有范围的结论，都允许跳过。讲过不等于学会，不把预测写成实测。"
+            "项目的研究简报会从已保存的问题、方案与运行记录整理，人工编辑会保留；提醒用户可在研究简报查看、修改和导出阶段性成果。"
             "入门、试跑和调参用 exploration，用户明确要求留出评估才用 evaluation。"
-            "提案、代码准备、获批和开始实验是不同状态。请使用界面按钮审批和开始，工具不会执行。"
+            "提案、代码准备、获批和开始实验是不同状态。内置实验使用原实验卡审批和开始。"
+            "真实仓库可调用 repro.prepare 准备复现；用户在工作台批准计划后，可明确要求 repro.start 开始，仍需开始审批。"
             "基于结果讨论时指出对应运行的设定、观测、波动和限制。用给出的 research-run:… 值作为 claim evidence_ids，"
             "正文用实测卡指向证据。具体轮次值只能引用 samples 中实际存在的 x 和对应观测，不要插值或估算成实测。没有已验证结果时不能报实验数值。"
             "比较两次运行前检查各自的 protocol_hash。不同协议只解释条件差异和各自的观测；不要计算跨运行差值、提升或排序。"
@@ -2618,7 +2635,8 @@ class AgentTurnRuntime:
                 "保留用户给出的数值和限制；缺少不可安全推定的条件就留空。把真实数据与合成近似说清楚。"
                 "比较双方的表现留给实测。没有证据时，将哪个更宽、更稳或更接近标称值明确写成待检验的预测。"
                 "在区间实验中，标称置信水平是输入，测得的覆盖率是结果；内层重采样次数关系到区间估计的数值波动，不能保证实际覆盖率。"
-                "当前执行器只支持所列实验族，遇到不相符的问题先按原主题讨论；需使用合成类比时先说明差异并让用户选择，"
+                "内置实验执行器只支持所列实验族；真实仓库或本地项目使用 repro.* 技能准备和查看通用复现，不要求用户重填讨论过的目标。"
+                "没有代码来源时先按原主题讨论；需使用合成类比时先说明差异并让用户选择，"
                 "不要把任意新主题硬套成预设。"
                 "清楚确定的新研究决定可以调用 proposal.sync_research；values 引用用户明确决定的原话，不拼接内容或改标点。"
                 "提问、观察、假设和猜测不能当成决定。推测可以在对话中说明。"

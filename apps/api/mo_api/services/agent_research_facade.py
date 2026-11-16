@@ -610,6 +610,10 @@ class AgentDomainServiceFacade:
             arguments["idempotency_key"] = mutation_id
         task_id = arguments.get("task_id")
         try:
+            if action.startswith("repro."):
+                from .proposal_repro import ProposalReproService
+
+                return await ProposalReproService(self.session).invoke(action, arguments, mutation_id=mutation_id)
             if action == "task_manage.create_task":
                 payload = dict(arguments)
                 payload.pop("idempotency_key", None)

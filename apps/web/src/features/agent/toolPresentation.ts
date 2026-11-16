@@ -30,6 +30,11 @@ const MAX_METADATA_ITEMS = 24
 const MAX_METADATA_STRING = 240
 
 const TOOL_LABELS: Record<string, string> = {
+  'repro.prepare': '准备仓库复现',
+  'repro.list_runs': '查找本开题的复现',
+  'repro.inspect': '查看复现进度与结果',
+  'repro.start': '开始已批准的复现',
+  'repro.recover': '准备复现恢复计划',
   'task_manage.create_task': '创建研究任务',
   'task_manage.get_task': '读取研究任务',
   'task_manage.list_tasks': '查找研究任务',

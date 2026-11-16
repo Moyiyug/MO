@@ -19,6 +19,9 @@ class ApprovalDetail(BaseModel):
 
 
 ACTION_TITLES = {
+    "repro.prepare": "准备仓库复现",
+    "repro.start": "开始已批准的复现",
+    "repro.recover": "准备复现恢复计划",
     "task_manage.create_task": "创建研究任务",
     "research_read.scout_papers": "论文调研补证据",
     "report_manage.request_regeneration": "重新生成报告章节",
@@ -69,7 +72,27 @@ def approval_details(tool_name: str, arguments: dict[str, Any], session: Any = N
     task_label = _task_label(session, arguments.get("task_id"))
     if task_label:
         details.append(ApprovalDetail(label="研究任务", value=task_label))
-    if tool_name == "report_manage.rewrite_sentence":
+    if tool_name == "repro.prepare":
+        from pathlib import PureWindowsPath, PurePosixPath
+
+        source = str(arguments.get("source") or "")
+        if arguments.get("source_kind") == "local":
+            source = PureWindowsPath(source).name or PurePosixPath(source).name
+        details.append(ApprovalDetail(label="来源", value=_clean(source)))
+        details.append(ApprovalDetail(label="目标与限制", value=_clean(arguments.get("goal"), 1600)))
+        target = arguments.get('verification_target')
+        if isinstance(target, dict):
+            details.append(ApprovalDetail(label="验收目标", value=_clean(target.get('description'))))
+        details.append(ApprovalDetail(label="影响", value="获取并导入独立来源快照，检查环境并生成待审阅计划。不会执行仓库代码；执行计划仍需单独批准。"))
+    elif tool_name in {"repro.start", "repro.recover"}:
+        details.append(ApprovalDetail(label="复现记录", value=_clean(arguments.get("run_id"))))
+        details.append(ApprovalDetail(label="计划版本", value=_clean(arguments.get("plan_version"))))
+        details.append(ApprovalDetail(label="计划指纹", value=_clean(arguments.get("plan_hash"))))
+        details.append(ApprovalDetail(label="影响", value=(
+            "启动此版本的已批准计划，可能调用付费模型。额外命令、安装和下载仍在复现工作台单独确认。"
+            if tool_name == "repro.start" else "创建新的待审阅恢复计划，保留已有记录；不会立即重新执行。"
+        )))
+    elif tool_name == "report_manage.rewrite_sentence":
         section = _section_title(arguments.get("section_key"))
         if section:
             details.append(ApprovalDetail(label="章节", value=section))

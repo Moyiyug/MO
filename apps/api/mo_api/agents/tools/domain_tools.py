@@ -11,6 +11,7 @@ from ...models.agent import AgentToolResult
 from ...models.experiment_design import ExperimentDesign
 from ...models.research_draft import ResearchField, ResearchValue
 from ...repro.research_examples import StudySpec
+from ...repro.contracts import VerificationTarget
 from .contracts import AgentToolContext, AgentToolDefinition
 from .registry import AgentToolRegistry
 
@@ -31,6 +32,25 @@ class JsonData(RootModel[dict[str, Any]]):
 
 class EmptyArgs(BaseModel):
     pass
+
+
+class ReproPrepareArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(min_length=1, max_length=4000, description="Repository HTTPS URL or local project directory supplied by the user.")
+    source_kind: Literal["git", "local"] = "git"
+    goal: str = Field(default="", max_length=4000, description="Discussed goal and constraints. This is not an assertion that the goal is already verified.")
+    mode: Literal["reproduce", "diagnose"] = "reproduce"
+    verification_target: VerificationTarget | None = Field(default=None, description="Only when grounded in supplied source. Otherwise omit to propose a minimum README validation.")
+
+
+class ReproRunArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: str = Field(pattern=r"^[0-9a-f]{12}$")
+
+
+class ReproBindingArgs(ReproRunArgs):
+    plan_version: int = Field(ge=1)
+    plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ResearchSyncArgs(BaseModel):
@@ -428,6 +448,11 @@ def _notebook_handler(
 def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
     registry = AgentToolRegistry()
     definitions: list[tuple[str, type[BaseModel], str, bool, str]] = [
+        ("repro.prepare", ReproPrepareArgs, "high", True, "Import the discussed repository/local source and prepare a reproduction plan (approval required). Never starts execution. Returns the real workbench run_id and blockers; omit technical target to propose a minimum example."),
+        ("repro.list_runs", EmptyArgs, "low", False, "Find recent reproduction runs belonging to this proposal, including recovery attempts. Use before asking for a run ID or creating another reproduction."),
+        ("repro.inspect", ReproRunArgs, "low", False, "Read this proposal's reproduction status, plan binding, verified metrics and report. Rechecks log availability; provides evidence IDs only for verifiable target results."),
+        ("repro.start", ReproBindingArgs, "high", True, "Start a plan already approved by the user in the reproduction workbench. Requires separate explicit start approval and the inspected version/hash. Never approves a plan."),
+        ("repro.recover", ReproBindingArgs, "high", True, "Prepare a recovery attempt for this proposal's reproduction using the inspected version/hash. Requires approval; returns a new plan to review, does not execute it."),
         ("task_manage.create_task", CreateTaskArgs, "high", True, "Create a NEW fixed research task in PlanMode (requires approval). Only when the user asks for a new research task; never to list, explain or advance existing ones"),
         ("task_manage.get_task", TaskIdArgs, "low", False, "Read one task"),
         ("task_manage.list_tasks", ListTasksArgs, "low", False, "List research tasks"),
@@ -493,7 +518,7 @@ def build_agent_tool_registry(facade: AgentDomainFacade) -> AgentToolRegistry:
                 mutating=mutating,
                 handler=(
                     _notebook_handler(facade, name)
-                    if name.startswith(("source_read.", "learning.", "proposal."))
+                    if name.startswith(("source_read.", "learning.", "proposal.", "repro."))
                     else _handler(facade, name)
                 ),
             )

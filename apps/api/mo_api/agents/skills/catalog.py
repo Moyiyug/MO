@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .reproduction import REPRODUCTION_RULES, REPRODUCTION_TOOLS
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -315,7 +317,7 @@ def build_skill_catalog() -> SkillCatalog:
                 "开题 mentor: walk the user from a vague idea to a research contract through five code-gated "
                 "stages (intake → landscape → converge → vet → contract). Forced in proposal notebooks; never chosen by routing."
             ),
-            allowed_tools=frozenset(
+            allowed_tools=REPRODUCTION_TOOLS | frozenset(
                 {
                     "proposal.get_state@1",
                     "proposal.record_intake@1",
@@ -343,7 +345,7 @@ def build_skill_catalog() -> SkillCatalog:
                 "frontier questions were asked and the user must answer them",
                 "the user must label landscape cards, answer the knowledge map, choose a direction or derive tasks",
             ),
-            response_rules=(
+            response_rules=REPRODUCTION_RULES + (
                 "The 开题项目状态 block in the prompt is authoritative; work only on the current stage. Call proposal.get_state only when the block is missing.",
                 "intake: when the user states motivation/constraints, call proposal.record_intake with their words; then ask at most one round of frontier questions.",
                 "Ask clarifying questions ONLY via proposal.ask_frontier (each with a recommended_answer and why) — never as a list in chat; after asking, STOP.",
@@ -353,7 +355,7 @@ def build_skill_catalog() -> SkillCatalog:
                 "If the user seems not to know a basic concept: call proposal.flag_background_gap; teach in 开题 chat with proposal.teach_concept and/or proposal.give_analogy (1–2句结论+≤3要点+小例子/类比；never grade). When the gap is foundational and a short chat teach is not enough, call proposal.propose_guided_learning — this ONLY shows a confirm card「是否进入引导学习？」; never claim guided started; if they decline, stay in 开题 chat and keep tutoring. Offer (not force) the knowledge-map check via proposal.build_knowledge_map; build a DAG (multi-parent prereqs + related/parallel + cluster), not a single chain.",
                 "converge: help sharpen one research question and write it with proposal.draft_contract (with scope, success_criteria, assumptions). Do NOT call propose_directions / propose_tasks here.",
                 "vet: proposal.propose_directions, filing at least one critique per direction inline (directions[].critiques) in that same call; use proposal.critique_direction only for extra critiques later; novelty/contrarian critiques must cite P# evidence, so scan first if needed. The USER chooses; call choose_direction only after they say which. Do NOT call propose_tasks until after advance into contract.",
-                "STRICT stage tools: only call tools listed under 本阶段可调用 in the state block. Cross-stage calls return WRONG_STAGE. After the user chooses a direction and agrees to move on, call proposal.advance BEFORE proposal.propose_tasks.",
+                "STRICT stage tools: proposal.* calls must be listed under 本阶段可调用 in the state block. Cross-stage calls return WRONG_STAGE. repro.* is a separate workbench capability and does not advance stages. After the user chooses a direction and agrees to move on, call proposal.advance BEFORE proposal.propose_tasks.",
                 "contract: finalize the contract and call proposal.propose_tasks (paper_only when no code is involved). Never claim tasks were created; the user derives them with the button.",
                 "Call proposal.advance only when the state says 推进条件：已满足 AND the user agreed to move on. If a tool returns an error, follow its resolution; do not retry the same call unchanged.",
                 "Do not put progress bookkeeping (what was recorded, which stage) into claims; only factual statements about papers/methods are claims, each citing P# or source evidence.",
@@ -364,12 +366,12 @@ def build_skill_catalog() -> SkillCatalog:
             id="research-discussion",
             version="1",
             purpose="Discuss an active research question and turn evidence and experiments into the next research decision.",
-            allowed_tools=frozenset({
+            allowed_tools=REPRODUCTION_TOOLS | frozenset({
                 "proposal.sync_research@1", "proposal.suggest_experiment@1", "proposal.research_results@1",
                 "proposal.record_learning@1", "source_read.search_sources@1",
             }),
             stop_conditions=("The proposal awaits the user's review or an essential input.",),
-            response_rules=(
+            response_rules=REPRODUCTION_RULES + (
                 "Use the current research summary and source excerpts. Respond to the question first and distinguish observations, interpretations, and open decisions.",
                 "For learning or interpreting results, respond to the user's observation and leave at most one optional question. Do not save a draft unless the user asks for it.",
                 "Ask one essential question when a comparison depends on missing information.",
@@ -377,4 +379,11 @@ def build_skill_catalog() -> SkillCatalog:
             ),
         ),
     ]
+    skills.append(SkillDefinition(
+        id="reproduction-workbench", version="1",
+        purpose="Prepare, inspect and explicitly start approved repository reproductions linked to the current proposal.",
+        allowed_tools=REPRODUCTION_TOOLS,
+        stop_conditions=("The plan or an execution step needs user approval in the workbench.",),
+        response_rules=REPRODUCTION_RULES,
+    ))
     return SkillCatalog(skills)

@@ -206,7 +206,7 @@ class ProposalService:
             ).model_dump(mode="json")
         # Legacy tools can run while the research draft changes in another session.
         # Update their changed keys against the current JSON instead of rewriting the snapshot.
-        separate_keys = {"research", "mode"}
+        separate_keys = {"research", "brief", "mode"}
         pairs: list[Any] = []
         for key, value in state.items():
             if key not in separate_keys and (key not in row.state or value != row.state[key]):
@@ -341,6 +341,7 @@ class ProposalService:
     def view(self, row: ProposalProjectTable) -> dict[str, Any]:
         state = copy.deepcopy(row.state)
         state.pop("experiment_design_repair", None)
+        state.pop("brief", None)
         review = self._current_experiment_review(row)
         if review is not None:
             state["experiment_review"] = review.model_dump(mode="json")

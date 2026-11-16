@@ -9,11 +9,11 @@ def _key(cat):
 
 def test_yaml_profiles_equal_legacy_catalog():
     assert _key(profile_catalog()) == _key(build_skill_catalog())
-    assert len(load_profiles()) == 9
+    assert len(load_profiles()) == 10
 
 
 def test_flow_map_and_hints_match_runtime_literals():
-    assert SKILL_FLOW == {"proposal-mentor": "proposal", "research-discussion": "proposal", "guided-tutor": "guided", "task-workflow": "report",
+    assert SKILL_FLOW == {"proposal-mentor": "proposal", "research-discussion": "proposal", "reproduction-workbench": "proposal", "guided-tutor": "guided", "task-workflow": "report",
                           "literature-scout": "report", "report-critic": "report", "research-design": "repo",
                           "evidence-qa": "qa", "notebook-qa": "qa"}
     hints = {p.id: p.model for p in load_profiles()}

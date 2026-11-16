@@ -61,7 +61,11 @@ POST /api/tasks（PLANNING）
 
 提案由 `services/research_experiments.py` 关联研究版本，使用受审阅的老虎机和置信区间覆盖率实验。准备固定源与评估协议，复用 Repro 计划、批准、执行权、恢复和证据。已核查测量回到原讨论。`memory/research.py` 从现有记忆和概念记录提供本项目的辅导偏好和学习线索。详见 [后端接口](MO_Backend.md#44-交互式研究开题ir-01ir-08) 与 [执行边界](MO_Repro.md)。
 
+开题还可组合 `reproduction-workbench@1` 技能调用通用仓库复现。`services/proposal_repro.py` 校验会话归属并复用 Repro 的准备、查询、开始和恢复；计划仍在工作台批准，开始独立审批。结果以重新核查日志的 `repro-run:` 引用返回讨论。详见 [MO_Repro](MO_Repro.md)。
+
 ## 2. 技术栈
+
+研究简报由 `services/research_brief.py` 汇集既有资料和实验记录，复用开题 JSON/事件存储。`ResearchBriefPanel` 在开题内提供编辑、更新和 Markdown 导出，自动内容与人工修改分别保留，无新增数据库表。
 
 | 层 | 当前实现 | 入口 |
 |---|---|---|

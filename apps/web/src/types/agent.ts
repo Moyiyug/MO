@@ -190,6 +190,7 @@ export interface Conversation {
 }
 
 export interface AgentToolCallPresentation {
+  repro_run_id?: string | null
   tool_call_id: string
   skill_id: string
   skill_version: string

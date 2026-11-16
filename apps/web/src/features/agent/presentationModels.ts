@@ -44,6 +44,7 @@ function approvalDetails(value: unknown): AgentApprovalDetail[] {
 export type ToolCardStatus = ToolCallStatus | 'recorded'
 
 export interface ToolCardModel {
+  reproRunId?: string | null
   id: string
   label: string
   status: ToolCardStatus
@@ -153,6 +154,7 @@ export function toolCardFromPresentation(
     evidenceIds: [...call.evidence_ids],
     toolName: call.tool_name,
     choices: call.choices ?? [],
+    reproRunId: call.repro_run_id && /^[0-9a-f]{12}$/.test(call.repro_run_id) ? call.repro_run_id : null,
     technicalMetadata: {
       skill_id: safeBusinessText(call.skill_id, '—'),
       skill_version: safeBusinessText(call.skill_version, '—'),
