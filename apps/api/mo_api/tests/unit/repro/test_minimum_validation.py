@@ -34,7 +34,7 @@ def test_third_party_dependency_in_local_source_is_reported(tmp_path):
     (tmp_path / 'README.md').write_text(
         '```python\nimport engine\nprint(42) # prints 42\n```\n', encoding='utf-8')
     proposal, target = propose(tmp_path, '.')
-    assert proposal['status'] == 'needs_input' and target is None
+    assert proposal['status'] == 'proposed' and target is not None
     assert any('torch' in item for item in proposal['inputs'])
 
 

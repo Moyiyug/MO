@@ -40,7 +40,7 @@ class ReproPrepareArgs(BaseModel):
     source_kind: Literal["git", "local"] = "git"
     goal: str = Field(default="", max_length=4000, description="Discussed goal and constraints. This is not an assertion that the goal is already verified.")
     mode: Literal["reproduce", "diagnose"] = "reproduce"
-    verification_target: VerificationTarget | None = Field(default=None, description="Only when grounded in supplied source. Otherwise omit to propose a minimum README validation.")
+    verification_target: VerificationTarget | None = Field(default=None, description="Only when grounded in supplied source. Otherwise omit to propose a documented README example or asserted repository test.")
 
 
 class ReproRunArgs(BaseModel):

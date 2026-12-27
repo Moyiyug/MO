@@ -63,6 +63,8 @@ POST /api/tasks（PLANNING）
 
 开题还可组合 `reproduction-workbench@1` 技能调用通用仓库复现。`services/proposal_repro.py` 校验会话归属并复用 Repro 的准备、查询、开始和恢复；计划仍在工作台批准，开始独立审批。结果以重新核查日志的 `repro-run:` 引用返回讨论。详见 [MO_Repro](MO_Repro.md)。
 
+2026-11-16：通用复现的自动目标发现扩展到 README 带参数脚本/模块、输出段落和仓库 pytest/unittest 断言；静态依赖未知改为环境准备条件。`repro/source_analysis.py` 负责有界导入追踪，`test_validation.py` 负责最小测试选择；验收和历史读取同时保护测试摘要所用 stderr 证据。没有新增执行器或安装器。
+
 ## 2. 技术栈
 
 研究简报由 `services/research_brief.py` 汇集既有资料和实验记录，复用开题 JSON/事件存储。`ResearchBriefPanel` 在开题内提供编辑、更新和 Markdown 导出，自动内容与人工修改分别保留，无新增数据库表。

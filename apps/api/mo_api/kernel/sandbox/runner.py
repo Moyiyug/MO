@@ -29,6 +29,7 @@ class ExecResult:
     backend: str | None
     mode: str
     stdout_at_limit: bool = False
+    stderr_at_limit: bool = False
 
 
 async def run_confined(argv: list[str], policy: SandboxPolicy, provider: SandboxProvider, *,
@@ -124,7 +125,8 @@ async def run_confined(argv: list[str], policy: SandboxPolicy, provider: Sandbox
     outcome, detail = classify(code, stderr, confined, stdout)
     return ExecResult(code, stdout, stderr, outcome, detail,
                       confined.enforcement if confined else None,
-                      confined.backend if confined else None, policy.mode, len(out) >= max_output)
+                      confined.backend if confined else None, policy.mode,
+                      stdout_at_limit=len(out) >= max_output, stderr_at_limit=len(err) >= max_output)
 
 
 def _collect_output(dest, chunk, limit, name, sink):

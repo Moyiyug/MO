@@ -6,6 +6,8 @@
 
 ## 0. Context Check
 
+2026-11-16 自动复现目标补充：`VerificationTarget` 增加可选 `test_framework: pytest | unittest`，限 `test_suite`、退出码 0 和对应 `python -m` 命令，可替代 stdout 正则/数值指标。`propose_minimum` 可自动提出带文档输出的 Python 示例或含断言的仓库测试；返回的 `minimum_validation.inputs/warnings` 说明尚待准备的环境，不能作为依赖已安装的证明。接口无需迁移，旧目标仍按原有断言验证。完整范围见 [MO_Repro](MO_Repro.md)。
+
 2026-11-11 复现实验补充：当前 `/repro` API 与固定任务 `/api/tasks` 分开。来源快照、版本审批、显式执行、日志读取、环境计划修订、历史和资料包的契约集中在 [MO_Repro](MO_Repro.md)。新增迁移为 `0020_repro_checkpoints`，不在 `db.py` 追加 ALTER。该局部校准不代表旧章节全部重新验收。
 
 2026-11-13 S4 接口补充：新增 `0021_repro_requests`，设计修订和带请求 ID 的续接保存持久接受回执；同 ID 同输入重放，同 ID 不同输入409。历史支持全范围查询与稳定游标分页。详情返回类型化允许动作和缺失输入，执行入口仍独立核验。具体请求、响应及兼容边界见 [MO_Repro](MO_Repro.md)。验证使用临时数据库与离线样本，不代表真实模型或大规模性能验收。

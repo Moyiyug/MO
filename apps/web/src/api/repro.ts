@@ -23,7 +23,7 @@ export interface ReproSourceSnapshot extends Omit<ReproSourcePreview, 'preview_i
 export interface ReproPlan {
   version: number; hash: string; source_id?: string; source_manifest_hash?: string; notes?: string
   target?: ReproVerificationTarget | null
-  minimum_validation?: { status: 'proposed' | 'needs_input'; inputs: string[]; reason?: string; expected_output?: string[] }
+  minimum_validation?: { status: 'proposed' | 'needs_input'; inputs: string[]; warnings?: string[]; reason?: string; expected_output?: string[] }
   authorization: Record<string, unknown> & { approval_mode?: ReproApprovalMode }
   repository?: { readme_commands?: string[]; entrypoints?: string[]; open_questions?: string[] }
   environment?: {
@@ -54,6 +54,7 @@ export interface ReproObservation {
 export type ReproVerificationTarget = ({ cmd: string; argv?: never } | { cmd?: never; argv: string[] }) & {
   kind: 'readme_example' | 'test_suite'; description: string; source_ref: string; source_files: string[]; cwd?: string
   expected_exit_code?: number; setting?: string | null
+  test_framework?: 'pytest' | 'unittest' | null
   metrics?: { name: string; value: number; tolerance?: number; unit?: 'number' | 'percent'; stdout_line?: number | null }[]; stdout_regex?: string
 }
 export interface ReproQuestion {

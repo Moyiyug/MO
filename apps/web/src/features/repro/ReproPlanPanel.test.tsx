@@ -110,6 +110,21 @@ it('explains missing evidence before a proposed minimum validation can be review
   expect(screen.getByRole('button', { name: '批准此计划' })).toBeDisabled()
 })
 
+it.each(['pytest', 'unittest'] as const)('explains %s acceptance before approval without requiring an output regex', (framework) => {
+  render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!,
+    minimum_validation: { status: 'proposed', inputs: [], warnings: ['源码布局需要先批准安装项目。'] },
+    target: { kind: 'test_suite', description: '运行仓库测试', argv: ['python', '-m', framework],
+      source_ref: 'tests/test_example.py', source_files: ['tests/test_example.py'], test_framework: framework },
+  } }} />)
+  expect(screen.getByText(/至少一项测试实际通过/)).toBeVisible()
+  expect(screen.getByText(/全部跳过或未发现测试不算通过/)).toBeVisible()
+  expect(screen.getByText(/最终测试摘要/)).toBeVisible()
+  expect(screen.getByText('源码布局需要先批准安装项目。')).toBeVisible()
+  expect(screen.queryByText('输出检查：')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '批准此计划' })).toBeEnabled()
+  expect(execute).not.toHaveBeenCalled()
+})
+
 it('shows the Python snippet as readable code for an inline minimum validation command', () => {
   const snippet = 'from engine import Value\nprint(Value(42).data)'
   render(<ReproPlanPanel run={{ ...run, plan: { ...run.plan!,

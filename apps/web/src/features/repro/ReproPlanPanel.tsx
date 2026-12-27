@@ -127,6 +127,7 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
             <h5 className="font-medium">所需输入</h5>
             {minimum.inputs.length ? <ul className="list-disc pl-5">{minimum.inputs.map((input) => <li key={input}>{input}</li>)}</ul>
               : <p>无需额外输入。</p>}
+            {minimum.warnings?.length ? <ul className="repro-muted list-disc pl-5">{minimum.warnings.filter((warning) => !minimum.inputs.includes(warning)).map((warning) => <li key={warning}>{warning}</li>)}</ul> : null}
             <h5 className="font-medium">通过条件</h5>
             <p className="repro-muted">预期退出码：{plan.target.expected_exit_code ?? 0}</p>
             {minimum.expected_output?.length ? <div>
@@ -138,6 +139,7 @@ export function ReproPlanPanel({ run, onRevised, onRefresh }: {
             <li key={m.name}>{m.name}：{m.value}{m.unit === 'percent' ? '%' : ''}，容差 {m.tolerance ?? 0}</li>
           ))}</ul> : null}
           {plan.target.stdout_regex ? <p className="repro-muted break-all">输出检查：<code>{plan.target.stdout_regex}</code></p> : null}
+          {plan.target.test_framework ? <p className="repro-muted">测试通过条件：退出码为 0，最终测试摘要确认至少一项测试实际通过，且无失败、错误或意外通过；全部跳过或未发现测试不算通过。</p> : null}
         </div>
       ) : <>
         {missingProposal ? <>

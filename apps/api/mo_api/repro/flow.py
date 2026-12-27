@@ -108,7 +108,8 @@ class Flow:
         recorded = self.evidence if evidence is None else evidence
         def meaningful(stages):
             return any(e.verified and e.stage in stages and
-                       (e.metrics or e.checks.get("regex") or e.target_checks.get("target:assertion"))
+                       (e.metrics or e.checks.get("regex") or e.target_checks.get("target:assertion")
+                        or e.target_checks.get("target:test_framework"))
                        for e in recorded)
         exp = target_verified or meaningful(("experiment",))
         smoke = meaningful(("smoke", "setup"))

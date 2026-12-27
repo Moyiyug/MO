@@ -384,13 +384,16 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
     metrics = {o["metric"]: o["value"] for o in observations}
     for m in a.expect.metrics:
         checks[f"metric:{m}"] = m in metrics
-    acceptance = target_checks(run, target, result.get("stdout") or "", observations) if matched else {}
+    acceptance = target_checks(run, target, result.get("stdout") or "", observations,
+                               stderr=result.get("stderr") or "") if matched else {}
     if matched:
         acceptance["target:sources"] = bound_sources and acceptance["target:sources"]
         acceptance["target:approved_snapshot"] = approved_snapshot
         acceptance["target:environment"] = target.env_refs == a.env_refs
         acceptance["target:exit_code"] = exit_code == target.expected_exit_code
         acceptance["target:stdout_complete"] = not result.get("stdout_at_limit", False)
+        if target.test_framework:
+            acceptance["target:stderr_complete"] = not result.get("stderr_at_limit", False)
     checks.update(acceptance)
     versions = None
     if dependency_probe:
@@ -404,7 +407,7 @@ async def _run_and_verify(ctx: ToolContext, a: RunVerifyArgs) -> dict:
                "logs": logs, "observations": observations,
                "metrics": metrics, "stdout_tail": (result.get("stdout") or "")[-3000:],
                "stderr_tail": (result.get("stderr") or "")[-3000:]}
-    for key in ("network_blocked", "escalation", "escalated_from", "detail", "stdout_at_limit"):
+    for key in ("network_blocked", "escalation", "escalated_from", "detail", "stdout_at_limit", "stderr_at_limit"):
         if key in result:
             payload[key] = result[key]
     if result.get("outcome") == "timeout":

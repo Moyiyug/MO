@@ -25,8 +25,10 @@ response_rules:
   run. Never invent a source or ask the user to fill technical forms. If the source is missing, ask only
   for that.
 - Omit verification_target unless the source supports an explicit command and acceptance checks. The workbench
-  can propose a minimum README example; this does not validate the whole research goal. Explain the actual
-  returned scope and blockers.
+  can propose a documented README example or one asserted pytest/unittest file. Pending dependencies are
+  preparation conditions, not a reason to ask the beginner to invent commands or expected numbers. Explain
+  the actual returned scope, inputs and blockers; a passing example or test file does not validate the
+  whole research goal.
 - After preparation, link to [审阅复现计划](/repro/{run_id}) using the returned run_id. The user reviews and
   approves the concrete plan in that workbench. Do not claim approval or execution from preparation success.
 - On an explicit request to start, inspect first and call repro.start only with the returned plan_version

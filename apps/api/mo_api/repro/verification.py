@@ -193,10 +193,49 @@ def logs_intact(workspace: Path, logs: dict) -> bool:
         return False
 
 
-def target_checks(run, target: VerificationTarget, stdout: str, observations: list[dict]) -> dict[str, bool]:
+def _test_framework_passed(framework: str, stdout: str, stderr: str) -> bool:
+    # pytest owns stdout; the standard unittest runner owns stderr. Do not let
+    # sample output on stdout override unittest's actual (possibly incomplete) result.
+    text = stdout if framework == "pytest" else stderr if stderr.strip() else stdout
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    if framework == "pytest":
+        summaries = []
+        for line in text.splitlines():
+            summary = re.fullmatch(r"(.+?) in \d+(?:\.\d+)?s(?: \([\d:]+\))?", line.strip().strip("=").strip())
+            if summary is not None:
+                summaries.append(summary[1])
+        if not summaries:
+            return False
+        counts = {}
+        for item in summaries[-1].split(", "):
+            count = re.fullmatch(r"(\d{1,10}) (passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?|reruns?)", item)
+            if count is None or count[2] in counts:
+                return False
+            counts[count[2]] = int(count[1])
+        return counts.get("passed", 0) > 0 and not any(counts.get(key, 0) for key in ("failed", "error", "errors", "xpassed"))
+    summaries = list(re.finditer(r"^Ran (\d{1,10}) tests? in \d+(?:\.\d+)?s\s*$", text, re.M))
+    if not summaries:
+        return False
+    latest = summaries[-1]
+    total = int(latest[1])
+    status = re.fullmatch(r"\s*OK(?: \(([^\r\n]+)\))?\s*", text[latest.end():])
+    if status is None or total == 0:
+        return False
+    counts = {}
+    for item in status[1].split(", ") if status[1] else ():
+        count = re.fullmatch(r"(skipped|expected failures)=(\d{1,10})", item)
+        if count is None or count[1] in counts:
+            return False
+        counts[count[1]] = int(count[2])
+    return total > sum(counts.values())
+
+
+def target_checks(run, target: VerificationTarget, stdout: str, observations: list[dict], stderr: str = "") -> dict[str, bool]:
     checks = {"target:sources": sources_intact(run)}
     if target.stdout_regex:
         checks["target:assertion"] = re.search(target.stdout_regex, stdout, re.M) is not None
+    if target.test_framework:
+        checks["target:test_framework"] = _test_framework_passed(target.test_framework, stdout, stderr)
     values = {o["metric"]: o for o in observations}
     for metric in target.metrics:
         obs = values.get(metric.name)

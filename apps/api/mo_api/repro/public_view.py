@@ -179,6 +179,10 @@ def _live_unavailable_evidence(workspace, steps: list[dict]) -> list[str]:
         streams = {obs.get("stream", "stdout") for obs in step.get("observations", []) if obs.get("log")}
         if step.get("target_checks") and (logs.get("stdout") or {}).get("sha256"):
             streams.add("stdout")
+        if "target:test_framework" in (step.get("target_checks") or {}):
+            # unittest writes its result to stderr. Both streams are part of
+            # framework acceptance, including a missing/deleted stderr log.
+            streams.update(("stdout", "stderr"))
         if any(read_verified_log(workspace, step["id"], stream, logs.get(stream, {}), _LOG_LIMIT) is None
                for stream in streams):
             unavailable.append(step["id"])

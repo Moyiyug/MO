@@ -54,6 +54,8 @@ def _payload(res: ExecResult, *, escalated_from: str | None = None) -> dict:
         out["detail"] = res.detail
     if res.stdout_at_limit:
         out["stdout_at_limit"] = True
+    if res.stderr_at_limit:
+        out["stderr_at_limit"] = True
     if escalated_from:
         out["escalated_from"] = escalated_from
     return out
